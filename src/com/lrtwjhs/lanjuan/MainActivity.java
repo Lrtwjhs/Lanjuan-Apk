@@ -19,6 +19,7 @@ import com.lrtwjhs.lanjuan.data.StorageAccess;
 import com.lrtwjhs.lanjuan.ui.Dialogs;
 import com.lrtwjhs.lanjuan.ui.FilesPage;
 import com.lrtwjhs.lanjuan.ui.SearchPage;
+import com.lrtwjhs.lanjuan.ui.TypesPage;
 import com.lrtwjhs.lanjuan.ui.Ui;
 import com.lrtwjhs.lanjuan.util.Format;
 
@@ -65,6 +66,7 @@ public class MainActivity extends Activity {
     private IndexStore store;
     private FilesPage filesPage;
     private SearchPage searchPage;
+    private TypesPage typesPage;
     private int currentTab = TAB_FILES;
     private boolean permissionApplied = false;
 
@@ -75,6 +77,9 @@ public class MainActivity extends Activity {
             updateStorageSummary();
             if (searchPage != null) {
                 searchPage.onIndexReady();
+            }
+            if (typesPage != null) {
+                typesPage.onIndexReady();
             }
         }
 
@@ -118,6 +123,19 @@ public class MainActivity extends Activity {
         }
     };
 
+    private final TypesPage.Shell typesShell = new TypesPage.Shell() {
+        @Override
+        public void openFolder(String path) {
+            selectTab(TAB_FILES);
+            filesPage.openPath(new File(path));
+        }
+
+        @Override
+        public void toast(String text) {
+            Ui.toast(MainActivity.this, text);
+        }
+    };
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -144,6 +162,7 @@ public class MainActivity extends Activity {
                 (LinearLayout) findViewById(R.id.crumbHost),
                 findViewById(R.id.btnUp));
         searchPage = new SearchPage(this, searchShell, contentHost, store);
+        typesPage = new TypesPage(this, typesShell, contentHost, store);
 
         bindNav();
         bindHeader();
@@ -179,6 +198,10 @@ public class MainActivity extends Activity {
     public void onBackPressed() {
         if (currentTab == TAB_FILES && filesPage.visible() && filesPage.canGoUp()) {
             filesPage.goUpOneLevel();
+            return;
+        }
+        if (currentTab == TAB_TYPES && typesPage.canGoBack()) {
+            typesPage.goBack();
             return;
         }
         if (currentTab != TAB_FILES) {
@@ -290,6 +313,7 @@ public class MainActivity extends Activity {
 
         if (filesTab) {
             searchPage.hide();
+            typesPage.hide();
             if (hasPermission()) {
                 hideEmpty();
                 filesPage.show();
@@ -302,6 +326,7 @@ public class MainActivity extends Activity {
 
         filesPage.hide();
         if (tab == TAB_SEARCH) {
+            typesPage.hide();
             hideEmpty();
             searchPage.show();
             return;
@@ -309,9 +334,16 @@ public class MainActivity extends Activity {
         searchPage.hide();
         switch (tab) {
             case TAB_TYPES:
-                showEmpty("分类卷册整理中", null, null);
+                if (hasPermission()) {
+                    hideEmpty();
+                    typesPage.show();
+                } else {
+                    typesPage.hide();
+                    showPermissionHint();
+                }
                 break;
             case TAB_SETTINGS:
+                typesPage.hide();
                 showEmpty("设置项筹备中", null, null);
                 break;
             default:

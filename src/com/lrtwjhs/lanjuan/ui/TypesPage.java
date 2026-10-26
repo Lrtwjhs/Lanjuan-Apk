@@ -1,0 +1,592 @@
+package com.lrtwjhs.lanjuan.ui;
+
+import android.app.Activity;
+import android.graphics.drawable.ColorDrawable;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import com.lrtwjhs.lanjuan.R;
+import com.lrtwjhs.lanjuan.core.FileEntry;
+import com.lrtwjhs.lanjuan.core.FileFilterSpec;
+import com.lrtwjhs.lanjuan.core.FileKind;
+import com.lrtwjhs.lanjuan.core.SortSpec;
+import com.lrtwjhs.lanjuan.core.TypeRegistry;
+import com.lrtwjhs.lanjuan.data.IndexStore;
+import com.lrtwjhs.lanjuan.util.Format;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * 分类页：按类型统计、日期筛选、最近文件，以及单个分类的文件清单。
+ *
+ * Author: 一苇杭之 · Copyright @Lrtwjhs
+ */
+public final class TypesPage {
+
+    public interface Shell {
+        void openFolder(String path);
+
+        void toast(String text);
+    }
+
+    private static final long DAY = 24L * 60 * 60 * 1000;
+    private static final int DETAIL_LIMIT = 2000;
+    private static final int RECENT_LIMIT = 24;
+    private static final FileKind[] KINDS = {
+            FileKind.IMAGE, FileKind.VIDEO, FileKind.AUDIO, FileKind.DOCUMENT,
+            FileKind.ARCHIVE, FileKind.APK, FileKind.CODE, FileKind.OTHER};
+    private static final String[] DATE_LABELS = {"全部日期", "今天", "近 7 天", "近 30 天", "今年"};
+
+    private final Activity activity;
+    private final Shell shell;
+    private final IndexStore store;
+    private final FrameLayout page;
+    private final ScrollView overviewScroll;
+    private final LinearLayout overviewBox;
+    private final LinearLayout detailBox;
+    private final ListView detailList;
+    private final TextView detailTitle;
+    private final TextView detailHint;
+    private final TextView[] dateChips = new TextView[DATE_LABELS.length];
+    private final FileAdapter detailAdapter;
+
+    private int dateMode = 0;
+    private FileKind selectedKind = null;
+    private int overviewGeneration = 0;
+    private int detailGeneration = 0;
+    private boolean visible = false;
+
+    public TypesPage(Activity activity, Shell shell, FrameLayout contentHost, IndexStore store) {
+        this.activity = activity;
+        this.shell = shell;
+        this.store = store;
+
+        page = new FrameLayout(activity);
+        page.setBackgroundColor(color(R.color.paper));
+        page.setVisibility(View.GONE);
+        contentHost.addView(page, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        LinearLayout column = new LinearLayout(activity);
+        column.setOrientation(LinearLayout.VERTICAL);
+        page.addView(column, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        // 日期筛选
+        LinearLayout dateRow = new LinearLayout(activity);
+        dateRow.setOrientation(LinearLayout.HORIZONTAL);
+        dateRow.setPadding(0, dp(3), 0, dp(2));
+        for (int i = 0; i < DATE_LABELS.length; i++) {
+            final int index = i;
+            TextView chip = chip(DATE_LABELS[i]);
+            dateChips[i] = chip;
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    dateMode = index;
+                    updateDateChips();
+                    refresh();
+                }
+            });
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            params.setMarginStart(dp(index == 0 ? 14 : 7));
+            params.setMarginEnd(dp(index == DATE_LABELS.length - 1 ? 14 : 0));
+            dateRow.addView(chip, params);
+        }
+        HorizontalScrollView dateScroll = new HorizontalScrollView(activity);
+        dateScroll.setHorizontalScrollBarEnabled(false);
+        dateScroll.addView(dateRow, new HorizontalScrollView.LayoutParams(
+                HorizontalScrollView.LayoutParams.WRAP_CONTENT,
+                HorizontalScrollView.LayoutParams.WRAP_CONTENT));
+        column.addView(dateScroll);
+
+        FrameLayout body = new FrameLayout(activity);
+        column.addView(body, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // 概览
+        overviewScroll = new ScrollView(activity);
+        overviewBox = new LinearLayout(activity);
+        overviewBox.setOrientation(LinearLayout.VERTICAL);
+        overviewBox.setPadding(dp(18), dp(4), dp(18), dp(20));
+        overviewScroll.addView(overviewBox, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        body.addView(overviewScroll, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        // 单个分类的清单
+        detailBox = new LinearLayout(activity);
+        detailBox.setOrientation(LinearLayout.VERTICAL);
+        detailBox.setVisibility(View.GONE);
+        body.addView(detailBox, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        LinearLayout header = new LinearLayout(activity);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(12), dp(4), dp(14), dp(4));
+        TextView back = new TextView(activity);
+        back.setText("‹ 分类");
+        back.setTextSize(13);
+        back.setTextColor(color(R.color.jade));
+        back.setPadding(dp(6), dp(7), dp(10), dp(7));
+        back.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                goBack();
+            }
+        });
+        header.addView(back);
+        detailTitle = new TextView(activity);
+        detailTitle.setTextSize(15);
+        detailTitle.setTextColor(color(R.color.ink));
+        detailTitle.setSingleLine(true);
+        detailTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        header.addView(detailTitle, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        detailBox.addView(header, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout detailBody = new LinearLayout(activity);
+        detailBody.setOrientation(LinearLayout.VERTICAL);
+        detailBox.addView(detailBody, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        detailAdapter = new FileAdapter(activity, false, new FileAdapter.Listener() {
+            @Override
+            public void onOpen(FileEntry entry) {
+                openEntry(entry);
+            }
+        }, true);
+        detailList = new ListView(activity);
+        detailList.setDivider(new ColorDrawable(color(R.color.lineSoft)));
+        detailList.setDividerHeight(dp(0.5f));
+        detailList.setPadding(0, dp(2), 0, dp(8));
+        detailList.setClipToPadding(false);
+        detailList.setAdapter(detailAdapter);
+        detailBody.addView(detailList, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        detailHint = new TextView(activity);
+        detailHint.setTextSize(12);
+        detailHint.setTextColor(color(R.color.ink3));
+        detailHint.setGravity(Gravity.CENTER);
+        detailHint.setVisibility(View.GONE);
+        detailBody.addView(detailHint, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        updateDateChips();
+    }
+
+    public void show() {
+        visible = true;
+        selectedKind = null;
+        page.setVisibility(View.VISIBLE);
+        overviewScroll.setVisibility(View.VISIBLE);
+        detailBox.setVisibility(View.GONE);
+        refresh();
+    }
+
+    public void hide() {
+        visible = false;
+        page.setVisibility(View.GONE);
+    }
+
+    public void onIndexReady() {
+        if (visible) {
+            refresh();
+        }
+    }
+
+    public boolean canGoBack() {
+        return selectedKind != null;
+    }
+
+    public void goBack() {
+        selectedKind = null;
+        detailGeneration++;
+        detailBox.setVisibility(View.GONE);
+        overviewScroll.setVisibility(View.VISIBLE);
+        refresh();
+    }
+
+    private void refresh() {
+        if (selectedKind == null) {
+            refreshOverview();
+        } else {
+            loadDetail();
+        }
+    }
+
+    // ---------------- 概览 ----------------
+
+    private void refreshOverview() {
+        if (!store.isReady()) {
+            overviewBox.removeAllViews();
+            TextView loading = new TextView(activity);
+            loading.setText("正在编目全盘文件…");
+            loading.setTextSize(12);
+            loading.setTextColor(color(R.color.ink3));
+            loading.setPadding(0, dp(24), 0, 0);
+            overviewBox.addView(loading);
+            return;
+        }
+        final int gen = ++overviewGeneration;
+        final FileFilterSpec filter = buildFilter();
+        final long since = Math.max(System.currentTimeMillis() - 30 * DAY, filter.dateFrom);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                Map<FileKind, long[]> stats = new EnumMap<>(FileKind.class);
+                for (FileKind kind : FileKind.values()) {
+                    stats.put(kind, new long[]{0, 0});
+                }
+                for (FileEntry entry : store.entries()) {
+                    if (entry.directory || !filter.accept(entry)) {
+                        continue;
+                    }
+                    long[] slot = stats.get(entry.kind());
+                    if (slot != null) {
+                        slot[0]++;
+                        slot[1] += entry.size;
+                    }
+                }
+                List<FileEntry> recent = new ArrayList<>();
+                for (FileEntry entry : store.recentFiles(RECENT_LIMIT, since)) {
+                    if (filter.accept(entry)) {
+                        recent.add(entry);
+                    }
+                }
+                final Map<FileKind, long[]> resultStats = stats;
+                final List<FileEntry> resultRecent = recent;
+                activity.runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (gen == overviewGeneration && visible) {
+                            buildOverview(resultStats, resultRecent);
+                        }
+                    }
+                });
+            }
+        }, "lanjuan-types").start();
+    }
+
+    private void buildOverview(Map<FileKind, long[]> stats, List<FileEntry> recent) {
+        overviewBox.removeAllViews();
+
+        TextView section = new TextView(activity);
+        section.setText("按类型");
+        section.setTextSize(11);
+        section.setTextColor(color(R.color.ink3));
+        section.setLetterSpacing(0.12f);
+        section.setPadding(0, dp(6), 0, dp(8));
+        overviewBox.addView(section);
+
+        for (int start = 0; start < KINDS.length; start += 3) {
+            LinearLayout row = new LinearLayout(activity);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            for (int i = 0; i < 3; i++) {
+                int index = start + i;
+                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                        0, dp(72), 1f);
+                if (i > 0) {
+                    params.setMarginStart(dp(8));
+                }
+                if (index >= KINDS.length) {
+                    row.addView(new View(activity), params);
+                    continue;
+                }
+                FileKind kind = KINDS[index];
+                long[] slot = stats.get(kind);
+                row.addView(buildTile(kind, slot == null ? 0 : slot[0],
+                        slot == null ? 0 : slot[1]), params);
+            }
+            LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            rowParams.topMargin = dp(2);
+            rowParams.bottomMargin = dp(8);
+            overviewBox.addView(row, rowParams);
+        }
+
+        LinearLayout recentHeader = new LinearLayout(activity);
+        recentHeader.setOrientation(LinearLayout.HORIZONTAL);
+        recentHeader.setGravity(Gravity.CENTER_VERTICAL);
+        recentHeader.setPadding(0, dp(8), 0, dp(2));
+        TextView recentTitle = new TextView(activity);
+        recentTitle.setText("最近文件");
+        recentTitle.setTextSize(11);
+        recentTitle.setTextColor(color(R.color.ink3));
+        recentTitle.setLetterSpacing(0.12f);
+        recentHeader.addView(recentTitle, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView recentCount = new TextView(activity);
+        recentCount.setText(recent.isEmpty() ? "近 30 天" : "近 30 天 · " + recent.size() + " 项");
+        recentCount.setTextSize(10);
+        recentCount.setTextColor(color(R.color.ink3));
+        recentHeader.addView(recentCount);
+        overviewBox.addView(recentHeader);
+
+        if (recent.isEmpty()) {
+            TextView empty = new TextView(activity);
+            empty.setText("近 30 天尚无新卷");
+            empty.setTextSize(12);
+            empty.setTextColor(color(R.color.ink3));
+            empty.setPadding(0, dp(16), 0, dp(8));
+            overviewBox.addView(empty);
+            return;
+        }
+        for (FileEntry entry : recent) {
+            View divider = new View(activity);
+            divider.setBackgroundColor(color(R.color.lineSoft));
+            overviewBox.addView(divider, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, 1));
+            overviewBox.addView(buildRecentRow(entry));
+        }
+    }
+
+    private View buildTile(final FileKind kind, long count, long size) {
+        LinearLayout tile = new LinearLayout(activity);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setBackgroundResource(R.drawable.bg_card);
+        tile.setPadding(dp(11), dp(10), dp(11), dp(9));
+        tile.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                selectedKind = kind;
+                overviewScroll.setVisibility(View.GONE);
+                detailBox.setVisibility(View.VISIBLE);
+                loadDetail();
+            }
+        });
+
+        LinearLayout top = new LinearLayout(activity);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        View dot = new View(activity);
+        dot.setBackground(Ui.roundRect(activity, TypeRegistry.colorOf(kind), 4, 0, 0));
+        top.addView(dot, new LinearLayout.LayoutParams(dp(8), dp(8)));
+        TextView label = new TextView(activity);
+        label.setText(kind.label);
+        label.setTextSize(13);
+        label.setTextColor(color(R.color.ink));
+        label.setPadding(dp(6), 0, 0, 0);
+        top.addView(label);
+        tile.addView(top);
+
+        TextView countView = new TextView(activity);
+        countView.setText(count == 0 ? "暂无" : count(count) + " 项");
+        countView.setTextSize(12);
+        countView.setTextColor(color(R.color.ink2));
+        countView.setPadding(0, dp(6), 0, 0);
+        tile.addView(countView);
+
+        TextView sizeView = new TextView(activity);
+        sizeView.setText(count == 0 ? "—" : Format.size(size));
+        sizeView.setTextSize(10);
+        sizeView.setTextColor(color(R.color.ink3));
+        sizeView.setPadding(0, dp(1), 0, 0);
+        tile.addView(sizeView);
+        return tile;
+    }
+
+    private View buildRecentRow(final FileEntry entry) {
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(9), 0, dp(9));
+        row.setBackgroundColor(color(R.color.paper));
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openEntry(entry);
+            }
+        });
+
+        FrameLayout iconHost = new FrameLayout(activity);
+        TextView badge = new TextView(activity);
+        if (entry.directory) {
+            ImageView folder = new ImageView(activity);
+            folder.setImageResource(R.drawable.ic_folder);
+            Ui.tint(folder, TypeRegistry.colorOf(FileKind.FOLDER));
+            folder.setPadding(dp(3), dp(3), dp(3), dp(3));
+            iconHost.addView(folder, new FrameLayout.LayoutParams(dp(36), dp(36)));
+        } else {
+            FileKind kind = entry.kind();
+            badge.setText(extensionOf(entry.ext));
+            badge.setTextSize(10);
+            badge.setGravity(Gravity.CENTER);
+            badge.setBackground(Ui.roundRect(activity,
+                    Ui.blend(TypeRegistry.colorOf(kind), color(R.color.paper), 0.86f), 10, 0, 0));
+            badge.setTextColor(kind == FileKind.OTHER ? color(R.color.ink3)
+                    : TypeRegistry.colorOf(kind));
+            iconHost.addView(badge, new FrameLayout.LayoutParams(dp(36), dp(36)));
+        }
+        row.addView(iconHost, new LinearLayout.LayoutParams(dp(36), dp(36)));
+
+        LinearLayout text = new LinearLayout(activity);
+        text.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        textParams.setMarginStart(dp(11));
+        row.addView(text, textParams);
+
+        TextView name = new TextView(activity);
+        name.setText(entry.name);
+        name.setTextSize(14);
+        name.setTextColor(color(R.color.ink));
+        name.setSingleLine(true);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        text.addView(name);
+
+        TextView meta = new TextView(activity);
+        meta.setText(entry.directory
+                ? "文件夹 · " + Format.relativeTime(entry.modified, System.currentTimeMillis())
+                : Format.size(entry.size) + " · " + entry.parentPath());
+        meta.setTextSize(10);
+        meta.setTextColor(color(R.color.ink3));
+        meta.setSingleLine(true);
+        meta.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        meta.setPadding(0, dp(2), 0, 0);
+        text.addView(meta);
+        return row;
+    }
+
+    // ---------------- 分类清单 ----------------
+
+    private void loadDetail() {
+        if (selectedKind == null) {
+            return;
+        }
+        if (!store.isReady()) {
+            detailHint.setText("正在编目全盘文件…");
+            detailHint.setVisibility(View.VISIBLE);
+            detailList.setVisibility(View.GONE);
+            detailTitle.setText(selectedKind.label);
+            return;
+        }
+        final int gen = ++detailGeneration;
+        final FileKind kind = selectedKind;
+        final FileFilterSpec filter = buildFilter();
+        final SortSpec sort = new SortSpec(SortSpec.Field.DATE, false, true);
+        detailTitle.setText(kind.label + " · 筛选中…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final List<FileEntry> files = store.byKind(kind, filter, sort, DETAIL_LIMIT);
+                activity.runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (gen != detailGeneration || selectedKind != kind) {
+                            return;
+                        }
+                        detailAdapter.setEntries(files);
+                        String suffix = files.size() >= DETAIL_LIMIT
+                                ? " · 仅显示前 " + DETAIL_LIMIT + " 项" : "";
+                        detailTitle.setText(kind.label + " · " + count(files.size()) + " 项" + suffix);
+                        if (files.isEmpty()) {
+                            detailList.setVisibility(View.GONE);
+                            detailHint.setText("此分类在所选日期内没有文件");
+                            detailHint.setVisibility(View.VISIBLE);
+                        } else {
+                            detailHint.setVisibility(View.GONE);
+                            detailList.setVisibility(View.VISIBLE);
+                            detailList.setSelection(0);
+                        }
+                    }
+                });
+            }
+        }, "lanjuan-types-detail").start();
+    }
+
+    private void openEntry(FileEntry entry) {
+        if (entry.directory) {
+            shell.openFolder(entry.path);
+        } else {
+            FileInfo.show(activity, entry);
+        }
+    }
+
+    // ---------------- 通用 ----------------
+
+    private FileFilterSpec buildFilter() {
+        FileFilterSpec filter = new FileFilterSpec();
+        filter.includeDirs = false;
+        if (dateMode > 0) {
+            filter.dateFrom = dateFrom();
+        }
+        return filter;
+    }
+
+    private long dateFrom() {
+        Calendar calendar = Calendar.getInstance();
+        calendar.set(Calendar.HOUR_OF_DAY, 0);
+        calendar.set(Calendar.MINUTE, 0);
+        calendar.set(Calendar.SECOND, 0);
+        calendar.set(Calendar.MILLISECOND, 0);
+        long today = calendar.getTimeInMillis();
+        switch (dateMode) {
+            case 1:
+                return today;
+            case 2:
+                return today - 6 * DAY;
+            case 3:
+                return today - 29 * DAY;
+            case 4:
+                calendar.set(Calendar.DAY_OF_YEAR, 1);
+                return calendar.getTimeInMillis();
+            default:
+                return 0;
+        }
+    }
+
+    private TextView chip(String text) {
+        TextView chip = new TextView(activity);
+        chip.setText(text);
+        chip.setTextSize(11);
+        chip.setSingleLine(true);
+        chip.setGravity(Gravity.CENTER);
+        chip.setPadding(dp(11), dp(5), dp(11), dp(5));
+        Ui.styleChip(chip, false);
+        return chip;
+    }
+
+    private void updateDateChips() {
+        for (int i = 0; i < dateChips.length; i++) {
+            Ui.styleChip(dateChips[i], i == dateMode);
+        }
+    }
+
+    private static String extensionOf(String ext) {
+        if (ext == null || ext.isEmpty()) {
+            return "·";
+        }
+        String upper = ext.toUpperCase(Locale.US);
+        return upper.length() <= 4 ? upper : upper.substring(0, 4);
+    }
+
+    private static String count(long value) {
+        return String.format(Locale.US, "%,d", value);
+    }
+
+    private int dp(float value) {
+        return Ui.dp(activity, value);
+    }
+
+    private int color(int id) {
+        return activity.getResources().getColor(id);
+    }
+}
