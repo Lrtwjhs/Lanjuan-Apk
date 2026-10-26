@@ -23,7 +23,9 @@ import com.lrtwjhs.lanjuan.util.Format;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 文件页：目录浏览、面包屑、列表与 3/4/5 宫格、类型与日期筛选、排序、缩略图。
@@ -65,6 +67,10 @@ public final class FilesPage {
     private final FileAdapter listAdapter;
     private final FileAdapter gridAdapter;
     private final List<FileEntry> current = new ArrayList<>();
+    private final Set<String> selection = new LinkedHashSet<>();
+    private LinearLayout selectionBar;
+    private TextView selectionCount;
+    private boolean selecting = false;
 
     private List<StorageRoots.Root> roots = new ArrayList<>();
     private File currentDir;
@@ -99,7 +105,11 @@ public final class FilesPage {
         FileAdapter.LongPressListener longPress = new FileAdapter.LongPressListener() {
             @Override
             public void onLongPress(FileEntry entry) {
-                showEntryMenu(entry);
+                if (selecting) {
+                    toggleSelection(entry);
+                } else {
+                    enterSelection(entry);
+                }
             }
         };
         listAdapter.setLongPressListener(longPress);
@@ -130,6 +140,7 @@ public final class FilesPage {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         page.addView(gridView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        buildSelectionBar();
         page.setVisibility(View.GONE);
         contentHost.addView(page, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
@@ -163,6 +174,7 @@ public final class FilesPage {
     public void hide() {
         visible = false;
         page.setVisibility(View.GONE);
+        exitSelection();
     }
 
     /** 权限变化或外部存储卷变化后调用 */
@@ -315,6 +327,7 @@ public final class FilesPage {
     }
 
     private void navigate(File dir) {
+        exitSelection();
         currentDir = dir;
         rebuildCrumbs();
         updateUpState();
@@ -348,11 +361,307 @@ public final class FilesPage {
     }
 
     private void openEntry(FileEntry entry) {
+        if (selecting) {
+            toggleSelection(entry);
+            return;
+        }
         if (entry.directory) {
             navigate(new File(entry.path));
             return;
         }
         FileInfo.show(activity, entry);
+    }
+
+    // ---------------- 多选 ----------------
+
+    private static final int ACTION_OPEN = 0;
+    private static final int ACTION_SHARE = 1;
+    private static final int ACTION_RENAME = 2;
+    private static final int ACTION_COPY = 3;
+    private static final int ACTION_MOVE = 4;
+    private static final int ACTION_DELETE = 5;
+    private static final int ACTION_INFO = 6;
+    private static final String[] ACTION_LABELS = {
+            "打开", "分享", "重命名", "复制", "移动", "删除", "信息"};
+
+    private void buildSelectionBar() {
+        selectionBar = new LinearLayout(activity);
+        selectionBar.setOrientation(LinearLayout.VERTICAL);
+        selectionBar.setBackgroundColor(activity.getResources().getColor(
+                com.lrtwjhs.lanjuan.R.color.card));
+        selectionBar.setVisibility(View.GONE);
+
+        View line = new View(activity);
+        line.setBackgroundColor(activity.getResources().getColor(
+                com.lrtwjhs.lanjuan.R.color.line));
+        selectionBar.addView(line, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(activity, 1)));
+
+        LinearLayout head = new LinearLayout(activity);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        head.setPadding(Ui.dp(activity, 16), Ui.dp(activity, 8), Ui.dp(activity, 10), 0);
+
+        selectionCount = new TextView(activity);
+        selectionCount.setTextSize(13);
+        selectionCount.setTextColor(activity.getResources().getColor(
+                com.lrtwjhs.lanjuan.R.color.ink));
+        head.addView(selectionCount, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView cancel = new TextView(activity);
+        cancel.setText("取消");
+        cancel.setTextSize(12);
+        cancel.setTextColor(activity.getResources().getColor(
+                com.lrtwjhs.lanjuan.R.color.jade));
+        cancel.setPadding(Ui.dp(activity, 10), Ui.dp(activity, 5),
+                Ui.dp(activity, 10), Ui.dp(activity, 5));
+        cancel.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                exitSelection();
+            }
+        });
+        head.addView(cancel);
+        selectionBar.addView(head);
+
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(Ui.dp(activity, 12), Ui.dp(activity, 2), Ui.dp(activity, 12),
+                Ui.dp(activity, 8));
+        for (int i = 0; i < ACTION_LABELS.length; i++) {
+            final int action = i;
+            TextView chip = new TextView(activity);
+            chip.setText(ACTION_LABELS[i]);
+            chip.setTextSize(12);
+            chip.setSingleLine(true);
+            chip.setGravity(android.view.Gravity.CENTER);
+            chip.setPadding(Ui.dp(activity, 12), Ui.dp(activity, 6),
+                    Ui.dp(activity, 12), Ui.dp(activity, 6));
+            Ui.styleChip(chip, false);
+            if (action == ACTION_DELETE) {
+                chip.setTextColor(activity.getResources().getColor(
+                        com.lrtwjhs.lanjuan.R.color.vermilion));
+            }
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    runSelectionAction(action);
+                }
+            });
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            if (i > 0) {
+                params.setMarginStart(Ui.dp(activity, 6));
+            }
+            row.addView(chip, params);
+        }
+
+        TextView selectAll = new TextView(activity);
+        selectAll.setText("全选");
+        selectAll.setTextSize(12);
+        selectAll.setGravity(android.view.Gravity.CENTER);
+        selectAll.setPadding(Ui.dp(activity, 12), Ui.dp(activity, 6),
+                Ui.dp(activity, 12), Ui.dp(activity, 6));
+        Ui.styleChip(selectAll, true);
+        selectAll.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                selectAllEntries();
+            }
+        });
+        LinearLayout.LayoutParams allParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        allParams.setMarginStart(Ui.dp(activity, 6));
+        row.addView(selectAll, allParams);
+
+        HorizontalScrollView scroll = new HorizontalScrollView(activity);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.addView(row, new HorizontalScrollView.LayoutParams(
+                HorizontalScrollView.LayoutParams.WRAP_CONTENT,
+                HorizontalScrollView.LayoutParams.WRAP_CONTENT));
+        selectionBar.addView(scroll);
+
+        FrameLayout.LayoutParams barParams = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        barParams.gravity = android.view.Gravity.BOTTOM;
+        page.addView(selectionBar, barParams);
+    }
+
+    private void enterSelection(FileEntry entry) {
+        selecting = true;
+        selection.clear();
+        selection.add(entry.path);
+        updateSelectionBar();
+    }
+
+    private void toggleSelection(FileEntry entry) {
+        if (!selection.remove(entry.path)) {
+            selection.add(entry.path);
+        }
+        if (selection.isEmpty()) {
+            exitSelection();
+            return;
+        }
+        updateSelectionBar();
+    }
+
+    private void selectAllEntries() {
+        for (FileEntry entry : current) {
+            selection.add(entry.path);
+        }
+        updateSelectionBar();
+    }
+
+    private void exitSelection() {
+        selecting = false;
+        selection.clear();
+        updateSelectionBar();
+    }
+
+    /** 由返回键调用，处于多选时退选并吃掉事件 */
+    public boolean cancelSelection() {
+        if (!selecting) {
+            return false;
+        }
+        exitSelection();
+        return true;
+    }
+
+    private void updateSelectionBar() {
+        if (selectionBar == null) {
+            return;
+        }
+        selectionBar.setVisibility(selecting ? View.VISIBLE : View.GONE);
+        selectionCount.setText("已选 " + selection.size() + " 项");
+        listAdapter.setSelection(selecting, selection);
+        gridAdapter.setSelection(selecting, selection);
+        int bottom = Ui.dp(activity, selecting ? 96 : 8);
+        listView.setPadding(0, Ui.dp(activity, 2), 0, bottom);
+        gridView.setPadding(Ui.dp(activity, 6), Ui.dp(activity, 4),
+                Ui.dp(activity, 6), bottom);
+    }
+
+    private List<FileEntry> selectedEntries() {
+        List<FileEntry> result = new ArrayList<>();
+        for (FileEntry entry : current) {
+            if (selection.contains(entry.path)) {
+                result.add(entry);
+            }
+        }
+        return result;
+    }
+
+    private List<File> selectedFiles() {
+        List<File> files = new ArrayList<>();
+        for (FileEntry entry : selectedEntries()) {
+            files.add(new File(entry.path));
+        }
+        return files;
+    }
+
+    private void runSelectionAction(int action) {
+        List<FileEntry> entries = selectedEntries();
+        if (entries.isEmpty()) {
+            exitSelection();
+            return;
+        }
+        if (action == ACTION_OPEN) {
+            if (entries.size() != 1) {
+                shell.toast("打开仅支持单选");
+                return;
+            }
+            FileEntry entry = entries.get(0);
+            exitSelection();
+            openEntry(entry);
+        } else if (action == ACTION_SHARE) {
+            List<File> files = new ArrayList<>();
+            int dirCount = 0;
+            for (FileEntry entry : entries) {
+                if (entry.directory) {
+                    dirCount++;
+                } else {
+                    files.add(new File(entry.path));
+                }
+            }
+            if (files.isEmpty()) {
+                shell.toast("文件夹无法分享");
+                return;
+            }
+            if (dirCount > 0) {
+                shell.toast("已跳过 " + dirCount + " 个文件夹");
+            }
+            exitSelection();
+            FileOps.shareMany(activity, files);
+        } else if (action == ACTION_RENAME) {
+            if (entries.size() != 1) {
+                shell.toast("重命名仅支持单选");
+                return;
+            }
+            final FileEntry entry = entries.get(0);
+            exitSelection();
+            FileOps.rename(activity, entry, new FileOps.Done() {
+                @Override
+                public void onDone() {
+                    refresh();
+                }
+            });
+        } else if (action == ACTION_COPY || action == ACTION_MOVE) {
+            final List<File> files = selectedFiles();
+            final boolean move = action == ACTION_MOVE;
+            File start = currentDir;
+            if (start == null) {
+                start = roots.isEmpty() ? null : roots.get(0).dir;
+            }
+            if (start == null) {
+                shell.toast("尚未定位当前目录");
+                return;
+            }
+            exitSelection();
+            DirPicker.show(activity, move ? "移动到" : "复制到", start,
+                    new DirPicker.Listener() {
+                        @Override
+                        public void onPicked(File dir) {
+                            if (!validateTargets(files, dir)) {
+                                return;
+                            }
+                            FileOps.transfer(activity, files, dir, move, new FileOps.Done() {
+                                @Override
+                                public void onDone() {
+                                    refresh();
+                                }
+                            });
+                        }
+                    });
+        } else if (action == ACTION_DELETE) {
+            final List<File> files = selectedFiles();
+            exitSelection();
+            FileOps.delete(activity, files, new FileOps.Done() {
+                @Override
+                public void onDone() {
+                    refresh();
+                }
+            });
+        } else if (action == ACTION_INFO) {
+            if (entries.size() != 1) {
+                shell.toast("详细信息仅支持单选");
+                return;
+            }
+            FileEntry entry = entries.get(0);
+            exitSelection();
+            FileInfo.show(activity, new File(entry.path));
+        }
+    }
+
+    private boolean validateTargets(List<File> files, File targetDir) {
+        for (File file : files) {
+            if (file.isDirectory() && FileOps.isInside(targetDir, file)) {
+                shell.toast("不能复制或移动到自身目录内");
+                return false;
+            }
+        }
+        return true;
     }
 
     // ---------------- 文件操作 ----------------

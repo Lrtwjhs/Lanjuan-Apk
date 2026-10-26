@@ -196,6 +196,9 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (currentTab == TAB_FILES && filesPage.cancelSelection()) {
+            return;
+        }
         if (currentTab == TAB_FILES && filesPage.visible() && filesPage.canGoUp()) {
             filesPage.goUpOneLevel();
             return;

@@ -2,6 +2,7 @@ package com.lrtwjhs.lanjuan.ui;
 
 import android.app.Activity;
 import android.graphics.Bitmap;
+import android.graphics.Color;
 import android.graphics.Typeface;
 import android.text.SpannableString;
 import android.text.Spanned;
@@ -23,9 +24,11 @@ import com.lrtwjhs.lanjuan.util.Format;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 文件列表 / 宫格适配器：类型色签、图片缩略图、名称与元信息。
@@ -49,6 +52,9 @@ public final class FileAdapter extends BaseAdapter {
     private LongPressListener longPressListener;
     private final List<FileEntry> entries = new ArrayList<>();
     private final Map<String, SearchHit> hitMap = new HashMap<>();
+    private final Set<String> selectedPaths = new HashSet<>();
+    private boolean selectionMode = false;
+    private final int selectionColor;
     private final int thumbPx;
     private final int paperColor;
     private final int ink3Color;
@@ -68,6 +74,16 @@ public final class FileAdapter extends BaseAdapter {
         this.paperColor = activity.getResources().getColor(R.color.paper);
         this.ink3Color = activity.getResources().getColor(R.color.ink3);
         this.highlightColor = activity.getResources().getColor(R.color.vermilion);
+        this.selectionColor = activity.getResources().getColor(R.color.jadeSoft);
+    }
+
+    public void setSelection(boolean on, Set<String> paths) {
+        selectionMode = on;
+        selectedPaths.clear();
+        if (paths != null) {
+            selectedPaths.addAll(paths);
+        }
+        notifyDataSetChanged();
     }
 
     public void setLongPressListener(LongPressListener listener) {
@@ -130,6 +146,11 @@ public final class FileAdapter extends BaseAdapter {
         }
         final FileEntry entry = entries.get(position);
         bind(holder, entry);
+        if (selectionMode && selectedPaths.contains(entry.path)) {
+            convertView.setBackgroundColor(selectionColor);
+        } else {
+            convertView.setBackgroundColor(Color.TRANSPARENT);
+        }
         convertView.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {

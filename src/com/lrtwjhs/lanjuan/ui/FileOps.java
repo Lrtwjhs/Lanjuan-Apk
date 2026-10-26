@@ -21,6 +21,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -72,6 +73,34 @@ public final class FileOps {
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         try {
             activity.startActivity(Intent.createChooser(intent, "分享「" + file.getName() + "」"));
+        } catch (Exception e) {
+            Ui.toast(activity, "没有可分享的程序");
+        }
+    }
+
+    /** 多文件分享 */
+    public static void shareMany(Activity activity, List<File> files) {
+        if (files == null || files.isEmpty()) {
+            return;
+        }
+        if (files.size() == 1) {
+            share(activity, files.get(0));
+            return;
+        }
+        String type = mimeOf(files.get(0));
+        ArrayList<Uri> uris = new ArrayList<>();
+        for (File file : files) {
+            if (!type.equals(mimeOf(file))) {
+                type = "*/*";
+            }
+            uris.add(ShareProvider.uriFor(file));
+        }
+        Intent intent = new Intent(Intent.ACTION_SEND_MULTIPLE);
+        intent.setType(type);
+        intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            activity.startActivity(Intent.createChooser(intent, "分享 " + files.size() + " 个文件"));
         } catch (Exception e) {
             Ui.toast(activity, "没有可分享的程序");
         }
