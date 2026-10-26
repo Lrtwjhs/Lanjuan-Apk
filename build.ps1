@@ -1,7 +1,7 @@
 ﻿param([switch]$Deliver)
 
-# 揽卷 APK 构建脚本（原生 Java，aapt2 + javac + d8 + zipalign + apksigner，无需 Gradle）
-# 用法：.\build.ps1            仅本地编译校验，产物留在 build\
+# 揽卷 APK 构建脚本（原生 Java：aapt2 + javac + d8 + zipalign + apksigner，无需 Gradle）
+# 用法：.\build.ps1            本地编译校验，产物留在 build\
 #       .\build.ps1 -Deliver   正式出品，按 APP_VER 后缀路由到 APP测试发布版 / APP正式发布版
 
 $ErrorActionPreference = "Stop"
@@ -35,6 +35,24 @@ $Keytool     = Join-Path $JavaHome "bin\keytool.exe"
 $env:JAVA_HOME = $JavaHome
 $env:PATH = (Join-Path $JavaHome "bin") + ";" + $env:PATH
 
+# 外部工具统一入口：屏蔽 stderr 被当成终止错误，只以退出码判断成败
+function Invoke-Tool {
+    param([string]$Title, [scriptblock]$Action, [switch]$Quiet)
+    Write-Host $Title -ForegroundColor Cyan
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & $Action 2>&1 | ForEach-Object {
+            if (!$Quiet) { Write-Host $_ }
+        }
+    }
+    finally {
+        $ErrorActionPreference = $prev
+    }
+    $code = $LASTEXITCODE
+    if ($code -ne 0) { throw "$Title 失败（exit $code）" }
+}
+
 # ---------- 版本 ----------
 $InfoFile = Join-Path $SrcDir "com\lrtwjhs\lanjuan\BuildInfo.java"
 if (!(Test-Path $InfoFile)) { throw "BuildInfo.java not found: $InfoFile" }
@@ -54,11 +72,12 @@ foreach ($t in @($Aapt2, $D8, $Zipalign, $Apksigner, $Javac, $JarTool, $Platform
 
 # ---------- 签名密钥（仅首次生成，不入库） ----------
 if (!(Test-Path $Keystore)) {
-    Write-Host "[0/6] 生成签名密钥 $Keystore" -ForegroundColor Yellow
-    & $Keytool -genkeypair -v -keystore $Keystore -alias $KsAlias -keyalg RSA -keysize 2048 -validity 10950 `
-        -storepass $KsPass -keypass $KsPass `
-        -dname "CN=Lanjuan, OU=Lrtwjhs, O=Yiwei Hangzhi, L=Shanghai, S=Shanghai, C=CN" 2>&1 | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "keytool 生成密钥失败" }
+    Write-Host "[0/6] 生成签名密钥…" -ForegroundColor Yellow
+    Invoke-Tool "      keytool genkeypair" {
+        & $Keytool -genkeypair -v -keystore $Keystore -alias $KsAlias -keyalg RSA -keysize 2048 -validity 10950 `
+            -storepass $KsPass -keypass $KsPass `
+            -dname "CN=Lanjuan, OU=Lrtwjhs, O=Yiwei Hangzhi, L=Shanghai, S=Shanghai, C=CN"
+    } -Quiet
 }
 
 # ---------- 清理 ----------
@@ -68,33 +87,32 @@ New-Item -ItemType Directory -Path $GenDir, $ClassDir, $DexDir -Force | Out-Null
 Write-Host "版本 $AppVer / versionCode $AppCode" -ForegroundColor Yellow
 
 # ---------- 1. 资源编译 ----------
-Write-Host "[1/6] aapt2 compile 资源…" -ForegroundColor Cyan
 $ResZip = Join-Path $BuildDir "res.zip"
-& $Aapt2 compile --dir $ResDir -o $ResZip
-if ($LASTEXITCODE -ne 0) { throw "aapt2 compile 失败" }
+Invoke-Tool "[1/6] aapt2 compile 资源…" { & $Aapt2 compile --dir $ResDir -o $ResZip }
 
 # ---------- 2. 资源链接，产出基础 APK 与 R.java ----------
-Write-Host "[2/6] aapt2 link…" -ForegroundColor Cyan
 $BaseApk = Join-Path $BuildDir "base.apk"
-& $Aapt2 link -o $BaseApk -I $PlatformJar --manifest $Manifest --java $GenDir `
-    --min-sdk-version 24 --target-sdk-version 34 `
-    --version-code $AppCode --version-name "$VerNum" --auto-add-overlay $ResZip
-if ($LASTEXITCODE -ne 0) { throw "aapt2 link 失败" }
+Invoke-Tool "[2/6] aapt2 link…" {
+    & $Aapt2 link -o $BaseApk -I $PlatformJar --manifest $Manifest --java $GenDir `
+        --min-sdk-version 24 --target-sdk-version 34 `
+        --version-code $AppCode --version-name "$VerNum" --auto-add-overlay $ResZip
+}
 
 # ---------- 3. javac 编译 Java 源码 ----------
-Write-Host "[3/6] javac 编译…" -ForegroundColor Cyan
 $Sources = @(Get-ChildItem -Path $SrcDir, $GenDir -Recurse -Filter *.java | ForEach-Object { $_.FullName })
-& $Javac -encoding UTF-8 -source 8 -target 8 -bootclasspath $PlatformJar -classpath $PlatformJar `
-    -d $ClassDir $Sources
-if ($LASTEXITCODE -ne 0) { throw "javac 编译失败" }
+Invoke-Tool "[3/6] javac 编译…" {
+    & $Javac -encoding UTF-8 -source 8 -target 8 -bootclasspath $PlatformJar -classpath $PlatformJar `
+        -d $ClassDir $Sources
+}
 
 # ---------- 4. dex ----------
-Write-Host "[4/6] d8 生成 classes.dex…" -ForegroundColor Cyan
 $ClassesJar = Join-Path $BuildDir "classes.jar"
-& $JarTool cf $ClassesJar -C $ClassDir .
-if ($LASTEXITCODE -ne 0) { throw "打包 classes.jar 失败" }
-& $D8 --lib $PlatformJar --min-api 24 --output $DexDir $ClassesJar
-if ($LASTEXITCODE -ne 0) { throw "d8 失败" }
+Invoke-Tool "[4/6] jar + d8 生成 classes.dex…" {
+    & $JarTool cf $ClassesJar -C $ClassDir .
+}
+Invoke-Tool "      d8" {
+    & $D8 --lib $PlatformJar --min-api 24 --output $DexDir $ClassesJar
+}
 $DexFile = Join-Path $DexDir "classes.dex"
 if (!(Test-Path $DexFile)) { throw "未生成 classes.dex" }
 
@@ -115,27 +133,28 @@ try {
     $zip.Dispose()
     $zipStream.Close()
 }
-
 $AlignedApk = Join-Path $BuildDir "aligned.apk"
-& $Zipalign -f -p 4 $MergedApk $AlignedApk | Out-Null
-if ($LASTEXITCODE -ne 0) { throw "zipalign 失败" }
+Invoke-Tool "      zipalign" { & $Zipalign -f -p 4 $MergedApk $AlignedApk } -Quiet
 
 # ---------- 6. 签名与校验 ----------
-Write-Host "[6/6] 签名与校验…" -ForegroundColor Cyan
 if ($Deliver) { New-Item -ItemType Directory -Path $OutDir -Force | Out-Null }
 if (Test-Path $OutApk) { Remove-Item $OutApk -Force }
-& $Apksigner sign --ks $Keystore --ks-key-alias $KsAlias `
-    --ks-pass "pass:$KsPass" --key-pass "pass:$KsPass" `
-    --out $OutApk $AlignedApk 2>&1 | Out-Null
-if ($LASTEXITCODE -ne 0) { throw "apksigner 签名失败" }
+Invoke-Tool "[6/6] 签名…" {
+    & $Apksigner sign --ks $Keystore --ks-key-alias $KsAlias `
+        --ks-pass "pass:$KsPass" --key-pass "pass:$KsPass" `
+        --out $OutApk $AlignedApk
+} -Quiet
 
+$prev = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
 $verify = (& $Apksigner verify --verbose $OutApk 2>&1 | Out-String)
+$badging = (& $Aapt2 dump badging $OutApk 2>&1 | Out-String)
+$ErrorActionPreference = $prev
+
 if ($verify -notmatch "Verifies") {
     Write-Host $verify
     throw "签名校验失败"
 }
-
-$badging = (& $Aapt2 dump badging $OutApk 2>&1 | Out-String)
 if ($badging -notmatch "versionCode='$AppCode'") { throw "APK versionCode 未同步" }
 if ($badging -notmatch [regex]::Escape("versionName='$VerNum'")) { throw "APK versionName 未同步" }
 

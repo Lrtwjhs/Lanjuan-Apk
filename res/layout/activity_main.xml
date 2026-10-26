@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/root"
     android:layout_width="match_parent"
@@ -25,13 +25,13 @@
             android:orientation="vertical">
 
             <TextView
-                style="@style/Text.Title"
+                style="@style/LanjuanTitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/app_name" />
 
             <TextView
-                style="@style/Text.Tagline"
+                style="@style/LanjuanTagline"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
@@ -182,14 +182,14 @@
 
             <TextView
                 android:id="@+id/chipType"
-                style="@style/Chip"
+                style="@style/LanjuanChip"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/chip_type" />
 
             <TextView
                 android:id="@+id/chipDate"
-                style="@style/Chip"
+                style="@style/LanjuanChip"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
@@ -197,7 +197,7 @@
 
             <TextView
                 android:id="@+id/chipSort"
-                style="@style/Chip"
+                style="@style/LanjuanChip"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
@@ -205,7 +205,7 @@
 
             <TextView
                 android:id="@+id/chipView"
-                style="@style/Chip"
+                style="@style/LanjuanChip"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
@@ -276,7 +276,7 @@
 
             <TextView
                 android:id="@+id/navFilesLabel"
-                style="@style/NavLabel"
+                style="@style/LanjuanNavLabel"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/tab_files" />
@@ -299,7 +299,7 @@
 
             <TextView
                 android:id="@+id/navTypesLabel"
-                style="@style/NavLabel"
+                style="@style/LanjuanNavLabel"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/tab_types" />
@@ -322,7 +322,7 @@
 
             <TextView
                 android:id="@+id/navSearchLabel"
-                style="@style/NavLabel"
+                style="@style/LanjuanNavLabel"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/tab_search" />
@@ -345,7 +345,7 @@
 
             <TextView
                 android:id="@+id/navSettingsLabel"
-                style="@style/NavLabel"
+                style="@style/LanjuanNavLabel"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/tab_settings" />
