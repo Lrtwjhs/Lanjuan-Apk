@@ -80,6 +80,7 @@ public final class FilesPage {
     private SortSpec sort = SortSpec.DEFAULT;
     private int generation = 0;
     private boolean visible = false;
+    private boolean showHidden = false;
 
     public FilesPage(Activity activity, Shell shell, FrameLayout contentHost,
                      TextView chipType, TextView chipDate, TextView chipSort, TextView chipView,
@@ -203,6 +204,17 @@ public final class FilesPage {
         }
     }
 
+    /** 是否显示隐藏文件（设置页开关） */
+    public void setShowHidden(boolean on) {
+        if (showHidden == on) {
+            return;
+        }
+        showHidden = on;
+        if (visible) {
+            refresh();
+        }
+    }
+
     public void showRootPicker() {
         if (roots.isEmpty()) {
             reloadRoots();
@@ -242,7 +254,9 @@ public final class FilesPage {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                final LocalBrowser.Result result = LocalBrowser.list(dir, new FileFilterSpec(), spec);
+                FileFilterSpec filter = new FileFilterSpec();
+                filter.showHidden = showHidden;
+                final LocalBrowser.Result result = LocalBrowser.list(dir, filter, spec);
                 activity.runOnUiThread(new Runnable() {
                     @Override
                     public void run() {

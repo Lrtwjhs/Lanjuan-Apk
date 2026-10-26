@@ -19,6 +19,7 @@ import com.lrtwjhs.lanjuan.data.StorageAccess;
 import com.lrtwjhs.lanjuan.ui.Dialogs;
 import com.lrtwjhs.lanjuan.ui.FilesPage;
 import com.lrtwjhs.lanjuan.ui.SearchPage;
+import com.lrtwjhs.lanjuan.ui.SettingsPage;
 import com.lrtwjhs.lanjuan.ui.TypesPage;
 import com.lrtwjhs.lanjuan.ui.Ui;
 import com.lrtwjhs.lanjuan.util.Format;
@@ -67,6 +68,7 @@ public class MainActivity extends Activity {
     private FilesPage filesPage;
     private SearchPage searchPage;
     private TypesPage typesPage;
+    private SettingsPage settingsPage;
     private int currentTab = TAB_FILES;
     private boolean permissionApplied = false;
 
@@ -80,6 +82,9 @@ public class MainActivity extends Activity {
             }
             if (typesPage != null) {
                 typesPage.onIndexReady();
+            }
+            if (settingsPage != null) {
+                settingsPage.onIndexReady();
             }
         }
 
@@ -136,6 +141,23 @@ public class MainActivity extends Activity {
         }
     };
 
+    private final SettingsPage.Shell settingsShell = new SettingsPage.Shell() {
+        @Override
+        public void requestAccess() {
+            requestAccess();
+        }
+
+        @Override
+        public void rescan() {
+            rescanIndex();
+        }
+
+        @Override
+        public void toast(String text) {
+            Ui.toast(MainActivity.this, text);
+        }
+    };
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -163,6 +185,8 @@ public class MainActivity extends Activity {
                 findViewById(R.id.btnUp));
         searchPage = new SearchPage(this, searchShell, contentHost, store);
         typesPage = new TypesPage(this, typesShell, contentHost, store);
+        settingsPage = new SettingsPage(this, settingsShell, contentHost, store);
+        filesPage.setShowHidden(settingsPage.isShowHidden());
 
         bindNav();
         bindHeader();
@@ -192,6 +216,9 @@ public class MainActivity extends Activity {
         }
         refreshStorage();
         updateStorageSummary();
+        if (currentTab == TAB_SETTINGS) {
+            settingsPage.show();
+        }
     }
 
     @Override
@@ -323,6 +350,8 @@ public class MainActivity extends Activity {
         if (filesTab) {
             searchPage.hide();
             typesPage.hide();
+            settingsPage.hide();
+            filesPage.setShowHidden(settingsPage.isShowHidden());
             if (hasPermission()) {
                 hideEmpty();
                 filesPage.show();
@@ -336,6 +365,7 @@ public class MainActivity extends Activity {
         filesPage.hide();
         if (tab == TAB_SEARCH) {
             typesPage.hide();
+            settingsPage.hide();
             hideEmpty();
             searchPage.show();
             return;
@@ -343,6 +373,7 @@ public class MainActivity extends Activity {
         searchPage.hide();
         switch (tab) {
             case TAB_TYPES:
+                settingsPage.hide();
                 if (hasPermission()) {
                     hideEmpty();
                     typesPage.show();
@@ -353,7 +384,8 @@ public class MainActivity extends Activity {
                 break;
             case TAB_SETTINGS:
                 typesPage.hide();
-                showEmpty("设置项筹备中", null, null);
+                hideEmpty();
+                settingsPage.show();
                 break;
             default:
                 break;
