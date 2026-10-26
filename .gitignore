@@ -1,0 +1,18 @@
+# 构建产物
+build/
+*.apk
+*.aab
+*.idsig
+dist/
+checkpoints/
+
+# 密钥
+*.keystore
+*.jks
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+*.log
+.idea/
+.vscode/

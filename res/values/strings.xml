@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">揽卷</string>
+    <string name="tagline">万卷归宗 · 一搜即得</string>
+
+    <string name="tab_files">文件</string>
+    <string name="tab_types">分类</string>
+    <string name="tab_search">搜索</string>
+    <string name="tab_settings">设置</string>
+
+    <string name="storage_inner">内部存储</string>
+    <string name="storage_free">可用 %1$s / 共 %2$s</string>
+    <string name="storage_calc">统计中…</string>
+
+    <string name="chip_type">全部类型</string>
+    <string name="chip_date">全部日期</string>
+    <string name="chip_sort">名称 · 升序</string>
+    <string name="chip_view">列表</string>
+
+    <string name="empty_hint">此间尚空</string>
+</resources>
