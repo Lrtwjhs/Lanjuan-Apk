@@ -6,8 +6,10 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.LruCache;
 
-import java.util.HashSet;
-import java.util.Set;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.LinkedBlockingDeque;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -32,7 +34,8 @@ public final class ThumbCache {
                 }
             };
 
-    private static final Set<String> PENDING = new HashSet<>();
+    /** 正在解码的键 → 等待该结果的回调；同一张图只解码一次 */
+    private static final Map<String, List<Callback>> PENDING = new HashMap<>();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final ThreadPoolExecutor POOL = new ThreadPoolExecutor(2, 2, 30,
             TimeUnit.SECONDS, new LinkedBlockingDeque<Runnable>(256));
@@ -58,29 +61,39 @@ public final class ThumbCache {
             return;
         }
         synchronized (PENDING) {
-            if (PENDING.contains(key)) {
+            List<Callback> waiting = PENDING.get(key);
+            if (waiting != null) {
+                // 同一张图正在解码，登记后一起回填，避免后到的请求永远收不到结果
+                waiting.add(callback);
                 return;
             }
             if (POOL.getQueue().remainingCapacity() <= 0) {
                 return;
             }
-            PENDING.add(key);
+            waiting = new ArrayList<>(2);
+            waiting.add(callback);
+            PENDING.put(key, waiting);
         }
         POOL.execute(new Runnable() {
             @Override
             public void run() {
                 final Bitmap bitmap = decode(path, targetPx);
-                synchronized (PENDING) {
-                    PENDING.remove(key);
+                if (bitmap != null) {
+                    CACHE.put(key, bitmap);
                 }
-                if (bitmap == null) {
+                final List<Callback> batch;
+                synchronized (PENDING) {
+                    batch = PENDING.remove(key);
+                }
+                if (batch == null) {
                     return;
                 }
-                CACHE.put(key, bitmap);
                 MAIN.post(new Runnable() {
                     @Override
                     public void run() {
-                        callback.onThumb(path, bitmap);
+                        for (Callback callback : batch) {
+                            callback.onThumb(path, bitmap);
+                        }
                     }
                 });
             }

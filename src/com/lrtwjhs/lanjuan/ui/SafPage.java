@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * SAF 目录浏览：在未获全盘权限时，通过系统文件选择器挑选目录并只读浏览。
@@ -55,6 +56,8 @@ public final class SafPage {
     private final BaseAdapter adapter;
     private Uri treeUri;
     private boolean visible = false;
+    /** 目录加载序号：只允许最后一次请求的结果上屏 */
+    private int loadGeneration = 0;
 
     public SafPage(Activity activity, Shell shell, FrameLayout contentHost) {
         this.activity = activity;
@@ -220,39 +223,69 @@ public final class SafPage {
         load(documentId);
     }
 
-    private void load(String documentId) {
+    private void load(final String documentId) {
         if (treeUri == null) {
             return;
         }
-        entries.clear();
-        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, documentId);
-        ContentResolver resolver = activity.getContentResolver();
-        Cursor cursor = null;
-        try {
-            cursor = resolver.query(children, new String[]{
-                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                    DocumentsContract.Document.COLUMN_MIME_TYPE,
-                    DocumentsContract.Document.COLUMN_SIZE,
-                    DocumentsContract.Document.COLUMN_LAST_MODIFIED}, null, null, null);
-            while (cursor != null && cursor.moveToNext()) {
-                String mime = cursor.getString(2);
-                boolean directory = DocumentsContract.Document.MIME_TYPE_DIR.equals(mime);
-                entries.add(new SafEntry(cursor.getString(0), cursor.getString(1), mime,
-                        directory, cursor.getLong(3), cursor.getLong(4)));
+        final int generation = ++loadGeneration;
+        final Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, documentId);
+        final ContentResolver resolver = activity.getContentResolver();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final List<SafEntry> result = new ArrayList<>();
+                String message = null;
+                Cursor cursor = null;
+                try {
+                    cursor = resolver.query(children, new String[]{
+                            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                            DocumentsContract.Document.COLUMN_MIME_TYPE,
+                            DocumentsContract.Document.COLUMN_SIZE,
+                            DocumentsContract.Document.COLUMN_LAST_MODIFIED}, null, null, null);
+                    while (cursor != null && cursor.moveToNext()) {
+                        String mime = cursor.getString(2);
+                        boolean directory = DocumentsContract.Document.MIME_TYPE_DIR.equals(mime);
+                        result.add(new SafEntry(cursor.getString(0), cursor.getString(1), mime,
+                                directory, cursor.getLong(3), cursor.getLong(4)));
+                    }
+                } catch (Exception e) {
+                    message = "读取目录失败，请重新选择";
+                } finally {
+                    if (cursor != null) {
+                        cursor.close();
+                    }
+                }
+                final String error = message;
+                activity.runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        // 连续点击不同目录时只认最后一次请求的结果
+                        if (generation != loadGeneration) {
+                            return;
+                        }
+                        applyLoaded(result, error);
+                    }
+                });
             }
-        } catch (Exception e) {
-            shell.toast("读取目录失败，请重新选择");
+        }, "lanjuan-saf-load").start();
+    }
+
+    private void applyLoaded(List<SafEntry> result, String error) {
+        if (error != null) {
             stack.clear();
             entries.clear();
             treeUri = null;
             prefs.edit().remove(KEY_TREE).apply();
-        } finally {
-            if (cursor != null) {
-                cursor.close();
-            }
+            adapter.notifyDataSetChanged();
+            pathView.setText("");
+            listView.setVisibility(View.GONE);
+            hintView.setVisibility(View.VISIBLE);
+            hintView.setText("尚未选择目录。\n全盘权限不可用时，可在此挑选一个目录只读浏览。");
+            shell.toast(error);
+            return;
         }
-        Collections.sort(entries, new Comparator<SafEntry>() {
+        Collections.sort(result, new Comparator<SafEntry>() {
             @Override
             public int compare(SafEntry a, SafEntry b) {
                 if (a.directory != b.directory) {
@@ -261,6 +294,8 @@ public final class SafPage {
                 return names.compare(a.name, b.name);
             }
         });
+        entries.clear();
+        entries.addAll(result);
         adapter.notifyDataSetChanged();
 
         StringBuilder path = new StringBuilder();
@@ -310,7 +345,7 @@ public final class SafPage {
                     Ui.blend(color(R.color.jade), color(R.color.paper), 0.86f), 10, 0, 0));
         } else {
             String ext = TypeRegistry.extensionOf(entry.name);
-            badge.setText(ext.isEmpty() ? "·" : ext.toUpperCase());
+            badge.setText(ext.isEmpty() ? "·" : ext.toUpperCase(Locale.ROOT));
             badge.setTextColor(color(R.color.ink3));
             badge.setBackground(Ui.roundRect(activity,
                     Ui.blend(color(R.color.ink3), color(R.color.paper), 0.9f), 10, 0, 0));

@@ -262,9 +262,15 @@ public final class FileAdapter extends BaseAdapter {
         ThumbCache.request(entry.path, entry.modified, thumbPx, new ThumbCache.Callback() {
             @Override
             public void onThumb(String path, Bitmap bitmap) {
-                if (path.equals(holder.thumb.getTag())) {
-                    showThumb(holder, bitmap);
+                if (!path.equals(holder.thumb.getTag())) {
+                    return;
                 }
+                if (bitmap == null) {
+                    // 解码失败：清掉标记，保留后缀徽标，等下次绑定再试
+                    holder.thumb.setTag(null);
+                    return;
+                }
+                showThumb(holder, bitmap);
             }
         });
     }

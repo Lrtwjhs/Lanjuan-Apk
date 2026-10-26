@@ -348,6 +348,11 @@ public final class FilesPage {
     }
 
     private void navigate(File dir) {
+        if (dir == null || !dir.isDirectory()) {
+            shell.toast("目录不存在或不可访问");
+            refresh();
+            return;
+        }
         exitSelection();
         currentDir = dir;
         rebuildCrumbs();
@@ -389,7 +394,13 @@ public final class FilesPage {
             navigate(new File(entry.path));
             return;
         }
-        FileInfo.show(activity, entry);
+        File file = new File(entry.path);
+        if (!file.exists()) {
+            shell.toast("文件已不存在");
+            refresh();
+            return;
+        }
+        FileOps.open(activity, file);
     }
 
     // ---------------- 多选 ----------------
@@ -827,7 +838,7 @@ public final class FilesPage {
         chipDate.setText(DATE_LABELS[dateMode]);
         Ui.styleChip(chipDate, dateMode > 0);
 
-        chipSort.setText("排序方式");
+        chipSort.setText(sort.label());
         Ui.styleChip(chipSort, sort.field != SortSpec.Field.NAME || !sort.ascending);
 
         chipView.setText(VIEW_LABELS[viewMode]);

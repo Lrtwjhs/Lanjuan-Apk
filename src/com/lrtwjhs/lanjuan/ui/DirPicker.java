@@ -13,6 +13,8 @@ import android.widget.TextView;
 
 import com.lrtwjhs.lanjuan.R;
 import com.lrtwjhs.lanjuan.core.NaturalComparator;
+import com.lrtwjhs.lanjuan.data.IndexStore;
+import com.lrtwjhs.lanjuan.data.StorageRoots;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -38,6 +40,7 @@ public final class DirPicker {
                             final Listener listener) {
         final File[] current = {start};
         final List<File> dirs = new ArrayList<>();
+        final List<StorageRoots.Root> roots = StorageRoots.list(activity);
 
         int pad = Ui.dp(activity, 16);
         LinearLayout box = new LinearLayout(activity);
@@ -177,7 +180,8 @@ public final class DirPicker {
                     return;
                 }
                 File parentDir = current[0] == null ? null : current[0].getParentFile();
-                if (parentDir != null && parentDir.isDirectory() && parentDir.canRead()) {
+                if (parentDir != null && withinRoots(parentDir, roots)
+                        && parentDir.isDirectory() && parentDir.canRead()) {
                     current[0] = parentDir;
                     reload.run();
                 }
@@ -200,11 +204,32 @@ public final class DirPicker {
                                     return false;
                                 }
                                 File target = new File(current[0], name);
-                                if (target.exists() || !target.mkdirs()) {
-                                    Ui.toast(activity, "新建失败，可能同名或无权限");
+                                if (target.exists()) {
+                                    Ui.toast(activity, "同名文件夹已存在");
                                     return false;
                                 }
-                                reload.run();
+                                final File created = target;
+                                new Thread(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        final boolean ok = created.mkdirs();
+                                        if (ok) {
+                                            IndexStore index = IndexStore.get(activity);
+                                            index.addSubtree(created);
+                                            index.persist();
+                                        }
+                                        activity.runOnUiThread(new Runnable() {
+                                            @Override
+                                            public void run() {
+                                                if (ok) {
+                                                    reload.run();
+                                                } else {
+                                                    Ui.toast(activity, "新建失败，可能无权限");
+                                                }
+                                            }
+                                        });
+                                    }
+                                }, "lanjuan-mkdir").start();
                                 return true;
                             }
                         });
@@ -230,5 +255,23 @@ public final class DirPicker {
             }
         });
         dialog.show();
+    }
+
+    /** 只在存储根目录范围内允许上行，避免翻到 / 或不可读路径 */
+    private static boolean withinRoots(File dir, List<StorageRoots.Root> roots) {
+        if (dir == null) {
+            return false;
+        }
+        String path = dir.getAbsolutePath();
+        for (StorageRoots.Root root : roots) {
+            if (root.dir == null) {
+                continue;
+            }
+            String rootPath = root.dir.getAbsolutePath();
+            if (path.equals(rootPath) || path.startsWith(rootPath + "/")) {
+                return true;
+            }
+        }
+        return false;
     }
 }

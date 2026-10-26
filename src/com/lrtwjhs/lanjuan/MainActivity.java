@@ -368,6 +368,11 @@ public class MainActivity extends Activity {
     }
 
     private void selectTab(int tab) {
+        if ((tab == TAB_SEARCH || tab == TAB_TYPES) && !hasPermission()) {
+            // 无权限时索引为空，搜索与分类只会给出空结果，先引导授权
+            Ui.toast(this, "请先授予文件访问权限");
+            tab = TAB_FILES;
+        }
         currentTab = tab;
         if (safPage != null) {
             safPage.hide();
