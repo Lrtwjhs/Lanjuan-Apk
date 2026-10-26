@@ -24,6 +24,6 @@
     <color name="white">#FFFFFF</color>
     <color name="transparent">#00000000</color>
 
-    <color name="icon_bg">#3F6C5B</color>
+    <color name="icon_bg">#FDFBEC</color>
     <color name="barRest">#DCD4C0</color>
 </resources>
