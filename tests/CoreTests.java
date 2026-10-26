@@ -1,6 +1,7 @@
 import com.lrtwjhs.lanjuan.core.FileEntry;
 import com.lrtwjhs.lanjuan.core.FileFilterSpec;
 import com.lrtwjhs.lanjuan.core.FileKind;
+import com.lrtwjhs.lanjuan.core.IndexCodec;
 import com.lrtwjhs.lanjuan.core.NaturalComparator;
 import com.lrtwjhs.lanjuan.core.PinyinInitials;
 import com.lrtwjhs.lanjuan.core.SearchEngine;
@@ -39,6 +40,7 @@ public class CoreTests {
         testSearchSmart();
         testHighlight();
         testSearchEngine();
+        testIndexCodec();
         testPerformance();
 
         System.out.println();
@@ -297,6 +299,42 @@ public class CoreTests {
         List<SearchHit> empty = SearchEngine.search(list, SearchQuery.smart(""), new FileFilterSpec(),
                 SortSpec.DEFAULT, false, 0);
         check("空查询返回全部符合项", empty.size() == list.size());
+    }
+
+    private static void testIndexCodec() {
+        List<FileEntry> list = new ArrayList<>();
+        list.add(new FileEntry("报告.pdf", "/storage/emulated/0/Documents/报告.pdf", false, 12345, 1700000000000L));
+        list.add(new FileEntry("Download", "/storage/emulated/0/Download", true, 0, 1700000001000L));
+        list.add(new FileEntry("emoji 😀.jpg", "/storage/emulated/0/DCIM/emoji 😀.jpg", false, 1, 2));
+        try {
+            java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
+            IndexCodec.write(buffer, list);
+            IndexCodec.Snapshot snapshot = IndexCodec.read(new java.io.ByteArrayInputStream(buffer.toByteArray()));
+            eq("索引条数", 3, snapshot.entries.size());
+            eq("索引名称", "报告.pdf", snapshot.entries.get(0).name);
+            eq("索引路径", "/storage/emulated/0/Download", snapshot.entries.get(1).path);
+            check("索引目录标记", snapshot.entries.get(1).directory);
+            eq("索引大小", 12345L, snapshot.entries.get(0).size);
+            eq("索引时间", 1700000001000L, snapshot.entries.get(1).modified);
+            eq("索引表情符号", "emoji 😀.jpg", snapshot.entries.get(2).name);
+            check("索引保存时间非零", snapshot.savedAt > 0);
+
+            java.io.ByteArrayOutputStream empty = new java.io.ByteArrayOutputStream();
+            IndexCodec.write(empty, new ArrayList<FileEntry>());
+            eq("空索引可读", 0, IndexCodec.read(new java.io.ByteArrayInputStream(empty.toByteArray())).entries.size());
+
+            boolean thrown = false;
+            try {
+                byte[] broken = buffer.toByteArray();
+                broken[0] = 0;
+                IndexCodec.read(new java.io.ByteArrayInputStream(broken));
+            } catch (java.io.IOException e) {
+                thrown = true;
+            }
+            check("坏索引抛错不崩溃", thrown);
+        } catch (Exception e) {
+            check("索引序列化异常：" + e.getMessage(), false);
+        }
     }
 
     private static void testPerformance() {
