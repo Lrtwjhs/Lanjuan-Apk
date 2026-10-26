@@ -68,6 +68,8 @@
         android:layout_marginTop="8dp"
         android:layout_marginEnd="18dp"
         android:background="@drawable/bg_card"
+        android:clickable="true"
+        android:focusable="true"
         android:orientation="vertical"
         android:paddingStart="14dp"
         android:paddingTop="12dp"
@@ -114,10 +116,22 @@
                 android:layout_weight="1"
                 android:background="@drawable/bg_bar_used" />
         </LinearLayout>
+
+        <TextView
+            android:id="@+id/storageLegend"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:text="@string/storage_preparing"
+            android:textColor="@color/ink3"
+            android:textSize="10sp" />
     </LinearLayout>
 
     <!-- 路径与操作 -->
     <LinearLayout
+        android:id="@+id/pathRow"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginStart="12dp"
@@ -243,6 +257,19 @@
                 android:text="@string/empty_hint"
                 android:textColor="@color/ink3"
                 android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/emptyAction"
+                style="@style/LanjuanChip"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:background="@drawable/bg_chip_active"
+                android:clickable="true"
+                android:focusable="true"
+                android:textColor="@color/jade"
+                android:textSize="12sp"
+                android:visibility="gone" />
         </LinearLayout>
     </FrameLayout>
 

@@ -1,5 +1,8 @@
 package com.lrtwjhs.lanjuan.data;
 
+import android.os.Handler;
+import android.os.Looper;
+
 import com.lrtwjhs.lanjuan.core.FileEntry;
 import com.lrtwjhs.lanjuan.core.FileFilterSpec;
 import com.lrtwjhs.lanjuan.core.FileKind;
@@ -40,10 +43,12 @@ public final class IndexStore {
     private final File snapshotFile;
     private final File snapshotTemp;
     private final FileIndexer indexer = new FileIndexer();
+    private final Handler main = new Handler(Looper.getMainLooper());
     private volatile List<FileEntry> entries = Collections.emptyList();
     private volatile long snapshotSavedAt = 0;
     private volatile boolean ready = false;
     private volatile boolean loading = false;
+    private volatile int scanGeneration = 0;
 
     private IndexStore(File filesDir) {
         snapshotFile = new File(filesDir, SNAPSHOT_NAME);
@@ -88,14 +93,25 @@ public final class IndexStore {
         }
         loading = true;
         if (hasFreshSnapshot()) {
+            final int generation = scanGeneration;
             new Thread(new Runnable() {
                 @Override
                 public void run() {
-                    boolean ok = loadSnapshot();
+                    com.lrtwjhs.lanjuan.core.IndexCodec.Snapshot snapshot = loadSnapshot();
                     loading = false;
-                    if (ok) {
-                        ready = true;
-                        callback.onReady();
+                    if (snapshot != null) {
+                        // 载入期间若已开始重扫，则不覆盖新结果
+                        if (generation == scanGeneration) {
+                            entries = snapshot.entries;
+                            snapshotSavedAt = snapshot.savedAt;
+                            ready = true;
+                        }
+                        main.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                callback.onReady();
+                            }
+                        });
                         return;
                     }
                     rescan(context, callback);
@@ -112,6 +128,7 @@ public final class IndexStore {
         if (indexer.running()) {
             return;
         }
+        scanGeneration++;
         indexer.start(context.getApplicationContext(),
                 StorageRoots.list(context.getApplicationContext()), new FileIndexer.Listener() {
                     @Override
@@ -148,17 +165,13 @@ public final class IndexStore {
         return age >= 0 && age <= SNAPSHOT_TTL_MS;
     }
 
-    private boolean loadSnapshot() {
+    private com.lrtwjhs.lanjuan.core.IndexCodec.Snapshot loadSnapshot() {
         InputStream in = null;
         try {
             in = new java.io.BufferedInputStream(new java.io.FileInputStream(snapshotFile));
-            com.lrtwjhs.lanjuan.core.IndexCodec.Snapshot snapshot =
-                    com.lrtwjhs.lanjuan.core.IndexCodec.read(in);
-            entries = snapshot.entries;
-            snapshotSavedAt = snapshot.savedAt;
-            return !entries.isEmpty();
+            return com.lrtwjhs.lanjuan.core.IndexCodec.read(in);
         } catch (Exception e) {
-            return false;
+            return null;
         } finally {
             closeQuietly(in);
         }

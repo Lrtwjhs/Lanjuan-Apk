@@ -1,6 +1,7 @@
 package com.lrtwjhs.lanjuan;
 
 import android.app.Activity;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.StatFs;
@@ -11,12 +12,23 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import com.lrtwjhs.lanjuan.core.FileKind;
+import com.lrtwjhs.lanjuan.core.TypeRegistry;
+import com.lrtwjhs.lanjuan.data.IndexStore;
+import com.lrtwjhs.lanjuan.data.StorageAccess;
+import com.lrtwjhs.lanjuan.ui.Dialogs;
+import com.lrtwjhs.lanjuan.ui.FilesPage;
 import com.lrtwjhs.lanjuan.ui.Ui;
 import com.lrtwjhs.lanjuan.util.Format;
 
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
 /**
  * 主界面：文件浏览、分类、搜索、设置四区共用一屏。
- * 当前阶段仅搭建外壳与存储概览，后续阶段逐步填入。
  *
  * Author: 一苇杭之 · Copyright @Lrtwjhs
  */
@@ -27,6 +39,10 @@ public class MainActivity extends Activity {
     private static final int TAB_SEARCH = 2;
     private static final int TAB_SETTINGS = 3;
 
+    private static final FileKind[] SEGMENT_ORDER = {
+            FileKind.IMAGE, FileKind.VIDEO, FileKind.AUDIO, FileKind.DOCUMENT,
+            FileKind.ARCHIVE, FileKind.APK, FileKind.CODE, FileKind.OTHER};
+
     private final int[] navItemIds = {
             R.id.navFiles, R.id.navTypes, R.id.navSearch, R.id.navSettings};
     private final int[] navIconIds = {
@@ -35,12 +51,53 @@ public class MainActivity extends Activity {
             R.id.navFilesLabel, R.id.navTypesLabel, R.id.navSearchLabel, R.id.navSettingsLabel};
 
     private View chipScroll;
+    private View pathRow;
     private FrameLayout contentHost;
     private LinearLayout emptyView;
     private TextView emptyText;
+    private TextView emptyAction;
     private LinearLayout storageBarHost;
-    private View storageBarUsed;
+    private TextView storageLegend;
+    private TextView storageFree;
+
+    private IndexStore store;
+    private FilesPage filesPage;
     private int currentTab = TAB_FILES;
+    private boolean permissionApplied = false;
+
+    private final IndexStore.Callback indexCallback = new IndexStore.Callback() {
+        @Override
+        public void onReady() {
+            refreshStorage();
+            updateStorageSummary();
+        }
+
+        @Override
+        public void onProgress(int scanned, String currentDir) {
+            storageLegend.setText(getString(R.string.scan_progress, count(scanned)));
+        }
+    };
+
+    private final FilesPage.Shell shell = new FilesPage.Shell() {
+        @Override
+        public void showMessage(String text, String actionLabel, View.OnClickListener action) {
+            if (currentTab == TAB_FILES && hasPermission()) {
+                showEmpty(text, actionLabel, action);
+            }
+        }
+
+        @Override
+        public void clearMessage() {
+            if (currentTab == TAB_FILES && hasPermission()) {
+                hideEmpty();
+            }
+        }
+
+        @Override
+        public void toast(String text) {
+            Ui.toast(MainActivity.this, text);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -49,17 +106,84 @@ public class MainActivity extends Activity {
         Ui.lightBars(this, getResources().getColor(R.color.paper));
 
         chipScroll = findViewById(R.id.chipScroll);
+        pathRow = findViewById(R.id.pathRow);
         contentHost = findViewById(R.id.contentHost);
         emptyView = findViewById(R.id.emptyView);
         emptyText = findViewById(R.id.emptyText);
+        emptyAction = findViewById(R.id.emptyAction);
         storageBarHost = findViewById(R.id.storageBarHost);
-        storageBarUsed = findViewById(R.id.storageBarUsed);
+        storageLegend = findViewById(R.id.storageLegend);
+        storageFree = findViewById(R.id.storageFree);
+        storageBarHost.setClipToOutline(true);
+
+        store = IndexStore.get(this);
+        filesPage = new FilesPage(this, shell, contentHost,
+                (TextView) findViewById(R.id.chipType),
+                (TextView) findViewById(R.id.chipDate),
+                (TextView) findViewById(R.id.chipSort),
+                (TextView) findViewById(R.id.chipView),
+                (LinearLayout) findViewById(R.id.crumbHost),
+                findViewById(R.id.btnUp));
 
         bindNav();
         bindHeader();
+        bindStorageCard();
         refreshStorage();
         selectTab(TAB_FILES);
     }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        boolean granted = hasPermission();
+        if (granted && !permissionApplied) {
+            permissionApplied = true;
+            filesPage.reloadRoots();
+            ensureIndex();
+            if (currentTab == TAB_FILES) {
+                hideEmpty();
+                filesPage.show();
+            }
+        } else if (!granted) {
+            permissionApplied = false;
+            if (currentTab == TAB_FILES) {
+                filesPage.hide();
+                showPermissionHint();
+            }
+        }
+        refreshStorage();
+        updateStorageSummary();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (currentTab == TAB_FILES && filesPage.visible() && filesPage.canGoUp()) {
+            filesPage.goUpOneLevel();
+            return;
+        }
+        if (currentTab != TAB_FILES) {
+            selectTab(TAB_FILES);
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == StorageAccess.REQUEST_LEGACY) {
+            if (StorageAccess.granted(grantResults)) {
+                permissionApplied = true;
+                filesPage.reloadRoots();
+                ensureIndex();
+                selectTab(TAB_FILES);
+            } else {
+                Ui.toast(this, "未获授权，只能浏览应用自身目录");
+            }
+        }
+    }
+
+    // ---------------- 导航与标题区 ----------------
 
     private void bindNav() {
         for (int i = 0; i < navItemIds.length; i++) {
@@ -85,20 +209,43 @@ public class MainActivity extends Activity {
         more.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                Ui.toast(MainActivity.this, "更多功能随索引就绪");
+                Dialogs.choose(MainActivity.this, "更多",
+                        new String[]{getString(R.string.menu_rescan), getString(R.string.menu_about)},
+                        -1, new Dialogs.Chooser() {
+                            @Override
+                            public void onChosen(int index) {
+                                if (index == 0) {
+                                    rescanIndex();
+                                } else {
+                                    showAbout();
+                                }
+                            }
+                        });
             }
         });
         findViewById(R.id.btnRefresh).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 refreshStorage();
-                Ui.toast(MainActivity.this, "已重新统计存储空间");
+                updateStorageSummary();
+                filesPage.refreshCurrent();
             }
         });
-        findViewById(R.id.btnUp).setOnClickListener(new View.OnClickListener() {
+    }
+
+    private void bindStorageCard() {
+        findViewById(R.id.storageCard).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                Ui.toast(MainActivity.this, "已在存储根目录");
+                if (!hasPermission()) {
+                    selectTab(TAB_FILES);
+                    showPermissionHint();
+                    return;
+                }
+                if (currentTab != TAB_FILES) {
+                    selectTab(TAB_FILES);
+                }
+                filesPage.showRootPicker();
             }
         });
     }
@@ -107,6 +254,7 @@ public class MainActivity extends Activity {
         currentTab = tab;
         boolean filesTab = tab == TAB_FILES;
         chipScroll.setVisibility(filesTab ? View.VISIBLE : View.GONE);
+        pathRow.setVisibility(filesTab ? View.VISIBLE : View.GONE);
         findViewById(R.id.btnUp).setVisibility(filesTab ? View.VISIBLE : View.INVISIBLE);
         findViewById(R.id.btnRefresh).setVisibility(filesTab ? View.VISIBLE : View.GONE);
 
@@ -120,51 +268,203 @@ public class MainActivity extends Activity {
             label.setTextColor(on ? active : idle);
         }
 
-        emptyView.setVisibility(View.VISIBLE);
+        if (filesTab) {
+            if (hasPermission()) {
+                hideEmpty();
+                filesPage.show();
+            } else {
+                filesPage.hide();
+                showPermissionHint();
+            }
+            return;
+        }
+
+        filesPage.hide();
         switch (tab) {
             case TAB_TYPES:
-                emptyText.setText("分类卷册整理中");
+                showEmpty("分类卷册整理中", null, null);
                 break;
             case TAB_SEARCH:
-                emptyText.setText("全盘检索铺设中");
+                showEmpty("全盘检索铺设中", null, null);
                 break;
             case TAB_SETTINGS:
-                emptyText.setText("设置项筹备中");
+                showEmpty("设置项筹备中", null, null);
                 break;
             default:
-                emptyText.setText("正在梳理此间卷册…");
                 break;
         }
     }
 
-    /** 读取内部存储的已用与可用空间，按比例绘制进度条 */
+    // ---------------- 权限 ----------------
+
+    private boolean hasPermission() {
+        return StorageAccess.hasAllFiles(this);
+    }
+
+    private void showPermissionHint() {
+        showEmpty(getString(R.string.permission_hint), getString(R.string.permission_action),
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        requestAccess();
+                    }
+                });
+    }
+
+    private void requestAccess() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                startActivity(StorageAccess.allFilesIntent(this));
+            } catch (Exception e) {
+                Ui.toast(this, "无法打开权限设置页，请在系统设置中授予「所有文件访问」");
+            }
+        } else {
+            StorageAccess.requestLegacy(this);
+        }
+    }
+
+    // ---------------- 索引 ----------------
+
+    private void ensureIndex() {
+        if (!hasPermission()) {
+            return;
+        }
+        store.ensureReady(this, indexCallback);
+    }
+
+    private void rescanIndex() {
+        if (!hasPermission()) {
+            Ui.toast(this, getString(R.string.scan_need_permission));
+            return;
+        }
+        if (store.scanning()) {
+            Ui.toast(this, "正在编目…");
+            return;
+        }
+        Ui.toast(this, getString(R.string.scan_started));
+        storageLegend.setText(R.string.storage_preparing);
+        store.rescan(this, indexCallback);
+    }
+
+    private void showAbout() {
+        String text = "版本 " + BuildInfo.APP_VER + "\n"
+                + "已收录 " + count(store.size()) + " 项 · 索引 "
+                + Format.size(store.sizeBytes()) + "\n\n"
+                + "作者 " + BuildInfo.AUTHOR;
+        Dialogs.message(this, getString(R.string.about_title), text);
+    }
+
+    // ---------------- 存储概览 ----------------
+
+    private void showEmpty(String text, String actionLabel, View.OnClickListener action) {
+        emptyView.setVisibility(View.VISIBLE);
+        emptyText.setText(text);
+        if (actionLabel == null || action == null) {
+            emptyAction.setVisibility(View.GONE);
+            emptyAction.setOnClickListener(null);
+        } else {
+            emptyAction.setText(actionLabel);
+            emptyAction.setVisibility(View.VISIBLE);
+            emptyAction.setOnClickListener(action);
+        }
+    }
+
+    private void hideEmpty() {
+        emptyView.setVisibility(View.GONE);
+    }
+
     private void refreshStorage() {
         try {
             StatFs stat = new StatFs(Environment.getExternalStorageDirectory().getAbsolutePath());
             long total = stat.getBlockCountLong() * stat.getBlockSizeLong();
             long free = stat.getAvailableBlocksLong() * stat.getBlockSizeLong();
             long used = Math.max(0, total - free);
-            TextView freeView = findViewById(R.id.storageFree);
-            freeView.setText(getString(R.string.storage_free, Format.size(free), Format.size(total)));
-            setStorageBar(used, Math.max(1, total - used));
+            storageFree.setText(getString(R.string.storage_free,
+                    Format.size(free), Format.size(total)));
+            storageBarHost.removeAllViews();
+            long counted = 0;
+            if (store.isReady()) {
+                Map<FileKind, long[]> stats = store.statistics();
+                for (FileKind kind : SEGMENT_ORDER) {
+                    long[] slot = stats.get(kind);
+                    if (slot == null || slot[1] <= 0) {
+                        continue;
+                    }
+                    addBarSegment(slot[1], TypeRegistry.colorOf(kind));
+                    counted += slot[1];
+                }
+            } else {
+                addBarSegment(used, getResources().getColor(R.color.jade));
+                counted = used;
+            }
+            addBarSegment(Math.max(0, used - counted), getResources().getColor(R.color.barRest));
+            addBarSegment(Math.max(0, free), getResources().getColor(R.color.paperDeep));
         } catch (Exception e) {
-            TextView freeView = findViewById(R.id.storageFree);
-            freeView.setText(R.string.storage_calc);
+            storageFree.setText(R.string.storage_calc);
         }
     }
 
-    private void setStorageBar(long usedWeight, long freeWeight) {
-        storageBarHost.removeAllViews();
-        LinearLayout.LayoutParams usedParams = new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, usedWeight));
-        storageBarUsed.setLayoutParams(usedParams);
-        storageBarHost.addView(storageBarUsed);
+    private void addBarSegment(long weight, int color) {
+        if (weight <= 0) {
+            return;
+        }
+        View segment = new View(this);
+        segment.setBackgroundColor(color);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.MATCH_PARENT, weight);
+        storageBarHost.addView(segment, params);
+    }
 
-        View spacer = new View(this);
-        spacer.setBackgroundColor(getResources().getColor(R.color.paperDeep));
-        LinearLayout.LayoutParams spacerParams = new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, freeWeight));
-        spacer.setLayoutParams(spacerParams);
-        storageBarHost.addView(spacer);
+    private void updateStorageSummary() {
+        if (!hasPermission()) {
+            storageLegend.setText(R.string.storage_no_permission);
+            return;
+        }
+        if (!store.isReady()) {
+            storageLegend.setText(R.string.storage_preparing);
+            return;
+        }
+        int total = store.size();
+        if (total == 0) {
+            storageLegend.setText(R.string.storage_summary_empty);
+            return;
+        }
+        Map<FileKind, long[]> stats = store.statistics();
+        List<FileKind> ranked = new ArrayList<>();
+        for (FileKind kind : SEGMENT_ORDER) {
+            long[] slot = stats.get(kind);
+            if (slot != null && slot[1] > 0) {
+                ranked.add(kind);
+            }
+        }
+        java.util.Collections.sort(ranked, new Comparator<FileKind>() {
+            @Override
+            public int compare(FileKind a, FileKind b) {
+                return Long.compare(statsOf(b), statsOf(a));
+            }
+
+            private long statsOf(FileKind kind) {
+                long[] slot = stats.get(kind);
+                return slot == null ? 0 : slot[1];
+            }
+        });
+        StringBuilder detail = new StringBuilder();
+        int shown = Math.min(3, ranked.size());
+        for (int i = 0; i < shown; i++) {
+            if (i > 0) {
+                detail.append(" · ");
+            }
+            FileKind kind = ranked.get(i);
+            detail.append(kind.label).append(' ').append(Format.size(stats.get(kind)[1]));
+        }
+        if (detail.length() == 0) {
+            storageLegend.setText(getString(R.string.storage_summary_plain, count(total)));
+        } else {
+            storageLegend.setText(getString(R.string.storage_summary, count(total), detail.toString()));
+        }
+    }
+
+    private static String count(int value) {
+        return String.format(Locale.US, "%,d", value);
     }
 }

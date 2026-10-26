@@ -8,7 +8,10 @@ import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
 import android.widget.ImageView;
+import android.widget.TextView;
 import android.widget.Toast;
+
+import com.lrtwjhs.lanjuan.R;
 
 /**
  * 通用界面工具：尺寸换算、圆角底板、图标着色、系统栏配色。
@@ -38,6 +41,23 @@ public final class Ui {
 
     public static void tint(ImageView view, int color) {
         view.setColorFilter(color);
+    }
+
+    /** 两色按比例混合，ratio 为 to 的占比（0–1） */
+    public static int blend(int from, int to, float ratio) {
+        float r = Math.max(0f, Math.min(1f, ratio));
+        int a = (int) (0xFF * (1 - r) + ((to >>> 24) & 0xFF) * r);
+        int red = (int) (((from >> 16) & 0xFF) * (1 - r) + ((to >> 16) & 0xFF) * r);
+        int green = (int) (((from >> 8) & 0xFF) * (1 - r) + ((to >> 8) & 0xFF) * r);
+        int blue = (int) ((from & 0xFF) * (1 - r) + (to & 0xFF) * r);
+        return (a << 24) | (red << 16) | (green << 8) | blue;
+    }
+
+    /** 筛选芯片的选中态：青玉描边浅底 / 默认浅底 */
+    public static void styleChip(TextView view, boolean active) {
+        Context context = view.getContext();
+        view.setBackgroundResource(active ? R.drawable.bg_chip_active : R.drawable.bg_chip);
+        view.setTextColor(context.getResources().getColor(active ? R.color.jade : R.color.ink2));
     }
 
     public static void toast(Context context, String text) {

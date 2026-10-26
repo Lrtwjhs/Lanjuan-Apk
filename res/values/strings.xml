@@ -11,11 +11,40 @@
     <string name="storage_inner">内部存储</string>
     <string name="storage_free">可用 %1$s / 共 %2$s</string>
     <string name="storage_calc">统计中…</string>
+    <string name="storage_preparing">正在编目…</string>
+    <string name="storage_summary">已收录 %1$s 项 · %2$s</string>
+    <string name="storage_summary_plain">已收录 %1$s 项</string>
+    <string name="storage_summary_empty">已收录 0 项</string>
+    <string name="storage_no_permission">未获全盘访问权限</string>
+    <string name="scan_progress">正在编目 · 已梳理 %1$s 项</string>
 
     <string name="chip_type">全部类型</string>
     <string name="chip_date">全部日期</string>
-    <string name="chip_sort">名称 · 升序</string>
+    <string name="chip_sort">名称升序</string>
     <string name="chip_view">列表</string>
 
     <string name="empty_hint">此间尚空</string>
+    <string name="empty_folder">此间尚无卷册</string>
+    <string name="empty_missing">此目录已不存在</string>
+    <string name="empty_denied">无权读取此目录</string>
+
+    <string name="permission_hint">需要「所有文件访问」权限，才能检索全盘文件</string>
+    <string name="permission_action">去授权</string>
+
+    <string name="date_all">全部日期</string>
+    <string name="date_today">今天</string>
+    <string name="date_week">近 7 天</string>
+    <string name="date_month">近 30 天</string>
+    <string name="date_year">今年</string>
+
+    <string name="view_list">列表</string>
+    <string name="view_grid3">3 宫格</string>
+    <string name="view_grid4">4 宫格</string>
+    <string name="view_grid5">5 宫格</string>
+
+    <string name="about_title">关于揽卷</string>
+    <string name="menu_rescan">重新编目</string>
+    <string name="menu_about">关于揽卷</string>
+    <string name="scan_started">已开始重新编目</string>
+    <string name="scan_need_permission">请先授予「所有文件访问」权限</string>
 </resources>
