@@ -16,3 +16,7 @@ Thumbs.db
 *.log
 .idea/
 .vscode/
+
+# 测试产物
+tests/out/
+tests/reports/

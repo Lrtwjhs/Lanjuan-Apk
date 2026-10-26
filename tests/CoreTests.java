@@ -1,0 +1,328 @@
+import com.lrtwjhs.lanjuan.core.FileEntry;
+import com.lrtwjhs.lanjuan.core.FileFilterSpec;
+import com.lrtwjhs.lanjuan.core.FileKind;
+import com.lrtwjhs.lanjuan.core.NaturalComparator;
+import com.lrtwjhs.lanjuan.core.PinyinInitials;
+import com.lrtwjhs.lanjuan.core.SearchEngine;
+import com.lrtwjhs.lanjuan.core.SearchHit;
+import com.lrtwjhs.lanjuan.core.SearchMatcher;
+import com.lrtwjhs.lanjuan.core.SearchQuery;
+import com.lrtwjhs.lanjuan.core.SortSpec;
+import com.lrtwjhs.lanjuan.core.TypeRegistry;
+import com.lrtwjhs.lanjuan.util.Format;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Calendar;
+import java.util.List;
+
+/**
+ * 核心引擎桌面测试：类型识别、排序、筛选、五种搜索模式与高亮。
+ * 用法：powershell -File tools\run-tests.ps1
+ */
+public class CoreTests {
+
+    private static int passed = 0;
+    private static int failed = 0;
+    private static final List<String> failures = new ArrayList<>();
+
+    public static void main(String[] args) {
+        testFormat();
+        testTypeRegistry();
+        testNaturalSort();
+        testSortSpec();
+        testFilter();
+        testSearchContains();
+        testSearchWildcard();
+        testSearchRegex();
+        testSearchPinyin();
+        testSearchSmart();
+        testHighlight();
+        testSearchEngine();
+        testPerformance();
+
+        System.out.println();
+        System.out.println("通过 " + passed + " / " + (passed + failed));
+        if (failed > 0) {
+            System.out.println("失败明细：");
+            for (String line : failures) {
+                System.out.println("  - " + line);
+            }
+            System.exit(1);
+        }
+    }
+
+    // ---------------- 断言 ----------------
+
+    private static void check(String name, boolean ok) {
+        if (ok) {
+            passed++;
+        } else {
+            failed++;
+            failures.add(name);
+        }
+    }
+
+    private static void eq(String name, Object expected, Object actual) {
+        boolean ok = expected == null ? actual == null : expected.equals(actual);
+        check(name + (ok ? "" : "（期望 " + expected + "，实际 " + actual + "）"), ok);
+    }
+
+    private static FileEntry file(String name, long size, long modified) {
+        return new FileEntry(name, "/storage/emulated/0/Download/" + name, false, size, modified);
+    }
+
+    private static FileEntry dir(String name) {
+        return new FileEntry(name, "/storage/emulated/0/" + name, true, 0, 100000);
+    }
+
+    // ---------------- 分组 ----------------
+
+    private static void testFormat() {
+        eq("size 0", "0 B", Format.size(0));
+        eq("size 1023", "1023 B", Format.size(1023));
+        eq("size 1024", "1.00 KB", Format.size(1024));
+        eq("size 1536", "1.50 KB", Format.size(1536));
+        eq("size 10KB", "10.0 KB", Format.size(10 * 1024));
+        eq("size 100KB", "100 KB", Format.size(100 * 1024));
+        eq("size 5MB", "5.00 MB", Format.size(5L * 1024 * 1024));
+        eq("size 负数", "—", Format.size(-1));
+
+        Calendar cal = Calendar.getInstance();
+        cal.set(2026, Calendar.OCTOBER, 26, 21, 0, 0);
+        cal.set(Calendar.MILLISECOND, 0);
+        long now = cal.getTimeInMillis();
+        check("relativeTime 今天", Format.relativeTime(now - 60L * 60 * 1000, now).startsWith("今天"));
+        check("relativeTime 昨天", Format.relativeTime(now - 25L * 60 * 60 * 1000, now).startsWith("昨天"));
+        eq("relativeTime 更早", "2026-09-01", Format.relativeTime(now - 55L * 24 * 60 * 60 * 1000, now));
+        eq("fullTime", "2026-10-26 21:00:00", Format.fullTime(now));
+    }
+
+    private static void testTypeRegistry() {
+        eq("扩展名取末段", "gz", TypeRegistry.extensionOf("a.tar.gz"));
+        eq("扩展名转小写", "jpg", TypeRegistry.extensionOf("IMG_001.JPG"));
+        eq("无扩展名", "", TypeRegistry.extensionOf("noext"));
+        eq("点开头隐藏文件无扩展名", "", TypeRegistry.extensionOf(".bashrc"));
+        eq("mp4 视频", FileKind.VIDEO, TypeRegistry.kindOfExtension("mp4"));
+        eq("png 图片", FileKind.IMAGE, TypeRegistry.kindOfExtension("png"));
+        eq("pdf 文档", FileKind.DOCUMENT, TypeRegistry.kindOfExtension("pdf"));
+        eq("zip 压缩包", FileKind.ARCHIVE, TypeRegistry.kindOfExtension("zip"));
+        eq("apk 安装包", FileKind.APK, TypeRegistry.kindOfExtension("apk"));
+        eq("java 代码", FileKind.CODE, TypeRegistry.kindOfExtension("java"));
+        eq("未知扩展名", FileKind.OTHER, TypeRegistry.kindOfExtension("xyz"));
+        eq("无扩展名归类", FileKind.OTHER, TypeRegistry.kindOfExtension(""));
+        eq("目录归类", FileKind.FOLDER, dir("Download").kind());
+        eq("条目类型", FileKind.VIDEO, file("clip.MP4", 10, 1).kind());
+    }
+
+    private static void testNaturalSort() {
+        check("file2 < file10", NaturalComparator.compareNames("file2", "file10") < 0);
+        check("中文序号 file2 < file10", NaturalComparator.compareNames("文件2", "文件10") < 0);
+        check("大小写视为相同", NaturalComparator.compareNames("File1", "file1") == 0);
+        eq("前导零等价", 0, NaturalComparator.compareNames("file01", "file1"));
+        check("短名在前", NaturalComparator.compareNames("a", "ab") < 0);
+        check("不同汉字有次序", NaturalComparator.compareNames("阿", "波") != 0);
+    }
+
+    private static void testSortSpec() {
+        List<FileEntry> list = new ArrayList<>();
+        list.add(file("b.jpg", 300, 5000));
+        list.add(file("a.jpg", 100, 9000));
+        list.add(file("c.jpg", 200, 1000));
+        list.add(dir("zFolder"));
+        list.add(dir("aFolder"));
+
+        List<FileEntry> byName = SearchEngine.filterAndSort(list, null,
+                new SortSpec(SortSpec.Field.NAME, true, true));
+        check("名称升序：文件夹优先", byName.get(0).directory && byName.get(1).directory);
+        eq("名称升序首个文件", "a.jpg", byName.get(2).name);
+        check("文件夹优先比较器", new SortSpec(SortSpec.Field.NAME, true, true)
+                .comparator().compare(dir("x"), file("a", 1, 1)) < 0);
+
+        FileFilterSpec filesOnly = new FileFilterSpec();
+        filesOnly.includeDirs = false;
+        List<FileEntry> bySize = SearchEngine.filterAndSort(list, filesOnly,
+                new SortSpec(SortSpec.Field.SIZE, false, false));
+        eq("大小降序：最大文件", "b.jpg", bySize.get(0).name);
+        eq("大小降序：最小文件", "a.jpg", bySize.get(2).name);
+
+        List<FileEntry> byDate = SearchEngine.filterAndSort(list, filesOnly,
+                new SortSpec(SortSpec.Field.DATE, true, false));
+        eq("时间升序最早", "c.jpg", byDate.get(0).name);
+        eq("时间升序最晚", "a.jpg", byDate.get(2).name);
+
+        List<FileEntry> byType = SearchEngine.filterAndSort(list, null,
+                new SortSpec(SortSpec.Field.TYPE, true, false));
+        check("类型排序：文件夹在最前", byType.get(0).directory);
+    }
+
+    private static void testFilter() {
+        long now = 1_800_000_000_000L;
+        FileEntry image = new FileEntry("a.png", "/sdcard/a.png", false, 2048, now);
+        FileEntry video = new FileEntry("b.mp4", "/sdcard/b.mp4", false, 99L * 1024 * 1024, now - 1000);
+        FileEntry hidden = new FileEntry(".nomedia", "/sdcard/.nomedia", false, 0, now);
+        FileEntry folder = new FileEntry("DCIM", "/sdcard/DCIM", true, 0, now);
+        FileEntry scoped = new FileEntry("c.png", "/sdcard/DCIM/c.png", false, 10, now);
+
+        FileFilterSpec kinds = new FileFilterSpec();
+        kinds.kinds.add(FileKind.IMAGE);
+        check("类型筛选：图片通过", kinds.accept(image));
+        check("类型筛选：视频拒绝", !kinds.accept(video));
+
+        FileFilterSpec ext = new FileFilterSpec();
+        ext.extensions.add("png");
+        check("扩展名筛选", ext.accept(scoped) && !ext.accept(video));
+
+        FileFilterSpec size = new FileFilterSpec();
+        size.minSize = 1024;
+        size.maxSize = 10L * 1024 * 1024;
+        check("大小区间命中", size.accept(image));
+        check("大小区间超上限", !size.accept(video));
+
+        FileFilterSpec date = new FileFilterSpec();
+        date.dateFrom = now - 500;
+        check("日期区间", date.accept(image) && !date.accept(video));
+
+        FileFilterSpec hiddenSpec = new FileFilterSpec();
+        check("默认隐藏点文件", !hiddenSpec.accept(hidden));
+        hiddenSpec.showHidden = true;
+        check("开启显示隐藏文件", hiddenSpec.accept(hidden));
+
+        FileFilterSpec scope = new FileFilterSpec();
+        scope.scopePrefix = "/sdcard/DCIM";
+        check("目录范围限制", scope.accept(scoped) && !scope.accept(image));
+
+        FileFilterSpec noDir = new FileFilterSpec();
+        noDir.includeDirs = false;
+        check("排除文件夹", !noDir.accept(folder));
+
+        check("默认不过滤文件夹", new FileFilterSpec().accept(folder));
+        check("copy 独立", hiddenSpec.copy().showHidden);
+    }
+
+    private static void testSearchContains() {
+        List<FileEntry> list = entries();
+        SearchQuery q = SearchQuery.of("报告", SearchQuery.Mode.CONTAINS);
+        SearchHit hit = SearchMatcher.match(q, list.get(0));
+        check("包含模式命中", hit != null && hit.score >= 70);
+        check("大小写不敏感", SearchMatcher.match(SearchQuery.of("TEST", SearchQuery.Mode.CONTAINS),
+                list.get(1)) != null);
+        check("未命中返回空", SearchMatcher.match(SearchQuery.of("不存在", SearchQuery.Mode.CONTAINS),
+                list.get(0)) == null);
+    }
+
+    private static void testSearchWildcard() {
+        List<FileEntry> list = entries();
+        check("通配符 *.jpg", SearchMatcher.match(SearchQuery.of("*.jpg", SearchQuery.Mode.WILDCARD),
+                list.get(1)) != null);
+        check("通配符不匹配 jpeg", SearchMatcher.match(SearchQuery.of("*.jpg", SearchQuery.Mode.WILDCARD),
+                list.get(2)) == null);
+        check("通配符前缀", SearchMatcher.match(SearchQuery.of("报告*.pdf", SearchQuery.Mode.WILDCARD),
+                list.get(0)) != null);
+        check("问号匹配单字", SearchMatcher.match(SearchQuery.of("报告????.pdf", SearchQuery.Mode.WILDCARD),
+                list.get(0)) != null);
+    }
+
+    private static void testSearchRegex() {
+        List<FileEntry> list = entries();
+        check("正则命中", SearchMatcher.match(SearchQuery.of("^报告.*pdf$", SearchQuery.Mode.REGEX),
+                list.get(0)) != null);
+        check("正则不命中", SearchMatcher.match(SearchQuery.of("^图片.*pdf$", SearchQuery.Mode.REGEX),
+                list.get(0)) == null);
+        check("非法正则不崩溃", SearchMatcher.match(SearchQuery.of("([a", SearchQuery.Mode.REGEX),
+                list.get(0)) == null);
+    }
+
+    private static void testSearchPinyin() {
+        eq("首字母 测试文件", "cswjtxt", PinyinInitials.of("测试文件.txt"));
+        eq("首字母 中文", "zw", PinyinInitials.of("中文"));
+        eq("lettersOf 过滤", "cs", PinyinInitials.lettersOf("测试 cs!"));
+        eq("非中文首字母", "abc", PinyinInitials.of("abc"));
+        check("首字母单字范围", "z".equals(PinyinInitials.of("张")));
+        List<FileEntry> list = entries();
+        SearchQuery q = SearchQuery.of("cswj", SearchQuery.Mode.PINYIN_INITIALS);
+        SearchHit hit = SearchMatcher.match(q, list.get(3));
+        check("首字母模式命中（hit=" + (hit == null ? "null" : hit.score + "/" + hit.viaPinyin)
+                + "，initials=" + PinyinInitials.of(list.get(3).name) + "）", hit != null && hit.viaPinyin);
+        check("首字母模式不误伤", SearchMatcher.match(SearchQuery.of("zzzz", SearchQuery.Mode.PINYIN_INITIALS),
+                list.get(3)) == null);
+    }
+
+    private static void testSearchSmart() {
+        List<FileEntry> list = entries();
+        check("智能单词命中", SearchMatcher.match(SearchQuery.smart("报告"), list.get(0)) != null);
+        check("智能按扩展名命中", SearchMatcher.match(SearchQuery.smart("jpg"), list.get(1)) != null);
+        check("智能首字母命中", SearchMatcher.match(SearchQuery.smart("wj"), list.get(3)) != null);
+        check("智能多词与", SearchMatcher.match(SearchQuery.smart("测试 txt"), list.get(3)) != null);
+        check("智能多词排除", SearchMatcher.match(SearchQuery.smart("测试 jpg"), list.get(3)) == null);
+        check("排除词生效", SearchMatcher.match(SearchQuery.smart("测试 -txt"), list.get(3)) == null);
+        check("排除词不影响他人", SearchMatcher.match(SearchQuery.smart("报告 -txt"), list.get(0)) != null);
+        check("空查询全通过", SearchMatcher.match(SearchQuery.smart("  "), list.get(0)).score == 0);
+
+        SearchHit exact = SearchMatcher.match(SearchQuery.smart("report"), new FileEntry(
+                "report.pdf", "/sdcard/report.pdf", false, 1, 1));
+        SearchHit loose = SearchMatcher.match(SearchQuery.smart("report"), new FileEntry(
+                "my_report_final.pdf", "/sdcard/my_report_final.pdf", false, 1, 1));
+        check("同名得分高于包含", exact != null && loose != null && exact.score > loose.score);
+    }
+
+    private static void testHighlight() {
+        FileEntry e = file("测试报告测试.pdf", 10, 1);
+        SearchHit hit = SearchMatcher.match(SearchQuery.smart("测试"), e);
+        check("高亮两处", hit != null && hit.ranges.size() == 2);
+        if (hit != null && hit.ranges.size() == 2) {
+            check("高亮区间正确", hit.ranges.get(0)[0] == 0 && hit.ranges.get(0)[1] == 2
+                    && hit.ranges.get(1)[0] == 4 && hit.ranges.get(1)[1] == 6);
+        }
+        SearchHit single = SearchMatcher.match(SearchQuery.of("报告", SearchQuery.Mode.CONTAINS), e);
+        check("包含模式高亮", single != null && single.ranges.size() == 1
+                && single.ranges.get(0)[0] == 2 && single.ranges.get(0)[1] == 4);
+    }
+
+    private static void testSearchEngine() {
+        List<FileEntry> list = entries();
+        SearchQuery q = SearchQuery.smart("测试");
+        List<SearchHit> hits = SearchEngine.search(list, q, new FileFilterSpec(),
+                SortSpec.DEFAULT, true, 0);
+        check("引擎返回结果", hits.size() >= 1);
+        check("相关度排序", hits.get(0).score >= hits.get(hits.size() - 1).score);
+        check("限制条数", SearchEngine.search(list, q, new FileFilterSpec(),
+                SortSpec.DEFAULT, true, 1).size() <= 1);
+
+        FileFilterSpec images = new FileFilterSpec();
+        images.kinds.add(FileKind.IMAGE);
+        check("搜索叠加类型筛选", SearchEngine.search(list, SearchQuery.smart("测试"), images,
+                SortSpec.DEFAULT, true, 0).isEmpty());
+
+        List<SearchHit> empty = SearchEngine.search(list, SearchQuery.smart(""), new FileFilterSpec(),
+                SortSpec.DEFAULT, false, 0);
+        check("空查询返回全部符合项", empty.size() == list.size());
+    }
+
+    private static void testPerformance() {
+        List<FileEntry> big = new ArrayList<>();
+        for (int i = 0; i < 30000; i++) {
+            big.add(new FileEntry("photo_" + i + ".jpg", "/sdcard/DCIM/photo_" + i + ".jpg",
+                    false, i * 100L, 1_700_000_000_000L + i));
+        }
+        big.add(new FileEntry("项目方案.pdf", "/sdcard/Documents/项目方案.pdf", false, 999, 1_700_000_000_000L));
+        long start = System.currentTimeMillis();
+        List<SearchHit> hits = SearchEngine.search(big, SearchQuery.smart("方案"), new FileFilterSpec(),
+                SortSpec.DEFAULT, true, 200);
+        long cost = System.currentTimeMillis() - start;
+        check("三万条数据能命中「方案」", hits.size() == 1);
+        check("三万条检索耗时合理（<1500ms，实际 " + cost + "ms）", cost < 1500);
+    }
+
+    private static List<FileEntry> entries() {
+        return Arrays.asList(
+                new FileEntry("报告2026.pdf", "/storage/emulated/0/Documents/报告2026.pdf",
+                        false, 1024, 1_700_000_000_000L),
+                new FileEntry("test_image.jpg", "/storage/emulated/0/DCIM/test_image.jpg",
+                        false, 2048, 1_700_000_100_000L),
+                new FileEntry("test_image.jpeg", "/storage/emulated/0/DCIM/test_image.jpeg",
+                        false, 4096, 1_700_000_200_000L),
+                new FileEntry("测试文件.txt", "/storage/emulated/0/Download/测试文件.txt",
+                        false, 512, 1_700_000_300_000L));
+    }
+}
