@@ -193,6 +193,12 @@ public final class SearchPage {
                 openResult(entry);
             }
         }, true);
+        adapter.setLongPressListener(new FileAdapter.LongPressListener() {
+            @Override
+            public void onLongPress(FileEntry entry) {
+                showResultMenu(entry);
+            }
+        });
 
         resultList = new ListView(activity);
         resultList.setDivider(new ColorDrawable(color(R.color.lineSoft)));
@@ -464,8 +470,40 @@ public final class SearchPage {
         if (entry.directory) {
             shell.openFolder(entry.path);
         } else {
-            FileInfo.show(activity, entry);
+            FileOps.open(activity, new File(entry.path));
         }
+    }
+
+    /** 长按结果：打开、分享、定位所在目录或查看详细信息 */
+    private void showResultMenu(final FileEntry entry) {
+        String[] actions = {"打开", "分享", "所在目录", "详细信息"};
+        Dialogs.choose(activity, entry.name, actions, -1, new Dialogs.Chooser() {
+            @Override
+            public void onChosen(int index) {
+                File file = new File(entry.path);
+                if (index != 2 && !file.exists()) {
+                    shell.toast("文件已不存在，请刷新索引");
+                    return;
+                }
+                if (index == 0) {
+                    if (entry.directory) {
+                        shell.openFolder(entry.path);
+                    } else {
+                        FileOps.open(activity, file);
+                    }
+                } else if (index == 1) {
+                    if (entry.directory) {
+                        shell.toast("文件夹无法分享");
+                    } else {
+                        FileOps.share(activity, file);
+                    }
+                } else if (index == 2) {
+                    shell.openFolder(entry.parentPath());
+                } else {
+                    FileInfo.show(activity, file);
+                }
+            }
+        });
     }
 
     // ---------------- 历史 ----------------

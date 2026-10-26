@@ -172,6 +172,12 @@ public final class TypesPage {
                 openEntry(entry);
             }
         }, true);
+        detailAdapter.setLongPressListener(new FileAdapter.LongPressListener() {
+            @Override
+            public void onLongPress(FileEntry entry) {
+                showDetailMenu(entry);
+            }
+        });
         detailList = new ListView(activity);
         detailList.setDivider(new ColorDrawable(color(R.color.lineSoft)));
         detailList.setDividerHeight(dp(0.5f));
@@ -516,8 +522,35 @@ public final class TypesPage {
         if (entry.directory) {
             shell.openFolder(entry.path);
         } else {
-            FileInfo.show(activity, entry);
+            FileOps.open(activity, new File(entry.path));
         }
+    }
+
+    private void showDetailMenu(final FileEntry entry) {
+        String[] actions = {"打开", "分享", "所在目录", "详细信息"};
+        Dialogs.choose(activity, entry.name, actions, -1, new Dialogs.Chooser() {
+            @Override
+            public void onChosen(int index) {
+                File file = new File(entry.path);
+                if (index != 2 && !file.exists()) {
+                    shell.toast("文件已不存在");
+                    return;
+                }
+                if (index == 0) {
+                    openEntry(entry);
+                } else if (index == 1) {
+                    if (entry.directory) {
+                        shell.toast("文件夹无法分享");
+                    } else {
+                        FileOps.share(activity, file);
+                    }
+                } else if (index == 2) {
+                    shell.openFolder(entry.parentPath());
+                } else {
+                    FileInfo.show(activity, file);
+                }
+            }
+        });
     }
 
     // ---------------- 通用 ----------------

@@ -231,15 +231,19 @@ public final class FileOps {
                     public void run() {
                         int deleted = 0;
                         int failed = 0;
-                        for (File file : files) {
-                            if (file.exists()) {
-                                int count = deleteTree(file);
-                                if (count > 0) {
-                                    deleted += count;
-                                } else {
-                                    failed++;
+                        try {
+                            for (File file : files) {
+                                if (file.exists()) {
+                                    int count = deleteTree(file);
+                                    if (count > 0) {
+                                        deleted += count;
+                                    } else {
+                                        failed++;
+                                    }
                                 }
                             }
+                        } catch (Exception e) {
+                            failed++;
                         }
                         final int deletedCount = deleted;
                         final int failedCount = failed;
@@ -300,32 +304,36 @@ public final class FileOps {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                int total = 0;
-                for (File source : sources) {
-                    total += countNodes(source);
-                }
-                final Task task = new Task(progress, Math.max(1, total));
                 int succeeded = 0;
                 int failed = 0;
-                for (File source : sources) {
-                    if (progress.cancelled) {
-                        break;
+                try {
+                    int total = 0;
+                    for (File source : sources) {
+                        total += countNodes(source);
                     }
-                    File dst = uniqueTarget(targetDir, source.getName());
-                    boolean ok;
-                    if (move && source.isFile() && source.renameTo(dst)) {
-                        task.step(source.getName());
-                        ok = true;
-                    } else if (move) {
-                        ok = copyTree(source, dst, task) && deleteTree(source) > 0;
-                    } else {
-                        ok = copyTree(source, dst, task);
+                    Task task = new Task(progress, Math.max(1, total));
+                    for (File source : sources) {
+                        if (progress.cancelled) {
+                            break;
+                        }
+                        File dst = uniqueTarget(targetDir, source.getName());
+                        boolean ok;
+                        if (move && source.isFile() && source.renameTo(dst)) {
+                            task.step(source.getName());
+                            ok = true;
+                        } else if (move) {
+                            ok = copyTree(source, dst, task) && deleteTree(source) > 0;
+                        } else {
+                            ok = copyTree(source, dst, task);
+                        }
+                        if (ok) {
+                            succeeded++;
+                        } else {
+                            failed++;
+                        }
                     }
-                    if (ok) {
-                        succeeded++;
-                    } else {
-                        failed++;
-                    }
+                } catch (Exception e) {
+                    failed++;
                 }
                 final int okCount = succeeded;
                 final int failCount = failed;
