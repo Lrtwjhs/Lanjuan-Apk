@@ -2,6 +2,7 @@ package com.lrtwjhs.lanjuan.core;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
@@ -40,7 +41,7 @@ public final class SearchQuery {
         this.mode = mode;
         this.raw = raw == null ? "" : raw;
         this.text = this.raw.trim();
-        this.lower = text.toLowerCase();
+        this.lower = text.toLowerCase(Locale.ROOT);
         this.tokens = new ArrayList<>();
         this.excluded = new ArrayList<>();
         tokenize(text, tokens, excluded);
@@ -83,7 +84,7 @@ public final class SearchQuery {
         if (current.length() == 0) {
             return;
         }
-        String token = current.toString().trim().toLowerCase();
+        String token = current.toString().trim().toLowerCase(Locale.ROOT);
         current.setLength(0);
         if (token.isEmpty()) {
             return;

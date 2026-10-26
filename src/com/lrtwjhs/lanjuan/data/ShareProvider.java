@@ -11,6 +11,7 @@ import android.webkit.MimeTypeMap;
 
 import java.io.File;
 import java.io.FileNotFoundException;
+import java.util.Locale;
 
 /**
  * 最小文件共享提供者：把 file:// 转成 content://，供打开与分享时授权读取。
@@ -85,7 +86,7 @@ public final class ShareProvider extends ContentProvider {
         if (dot < 0 || dot == path.length() - 1) {
             return "*/*";
         }
-        String ext = path.substring(dot + 1).toLowerCase();
+        String ext = path.substring(dot + 1).toLowerCase(Locale.US);
         String mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
         return mime == null ? "*/*" : mime;
     }

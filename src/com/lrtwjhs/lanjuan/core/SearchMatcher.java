@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.Matcher;
 
 /**
@@ -39,7 +40,7 @@ public final class SearchMatcher {
 
     private static SearchHit containsMatch(SearchQuery query, FileEntry entry) {
         String name = entry.name;
-        String lowerName = name.toLowerCase();
+        String lowerName = name.toLowerCase(Locale.ROOT);
         int at = lowerName.indexOf(query.lower);
         if (at < 0) {
             return null;
@@ -115,8 +116,8 @@ public final class SearchMatcher {
         boolean viaPinyin = false;
         boolean viaPath = false;
         List<int[]> ranges = new ArrayList<>();
-        String lowerName = entry.name.toLowerCase();
-        String lowerPath = entry.path.toLowerCase();
+        String lowerName = entry.name.toLowerCase(Locale.ROOT);
+        String lowerPath = entry.path.toLowerCase(Locale.ROOT);
         String initials = null;
         for (String token : query.tokens) {
             int score = tokenScore(entry, token);
@@ -150,7 +151,7 @@ public final class SearchMatcher {
 
     /** 单个关键词的得分：文件名 > 扩展名 > 首字母 > 路径 */
     public static int tokenScore(FileEntry entry, String token) {
-        String lowerName = entry.name.toLowerCase();
+        String lowerName = entry.name.toLowerCase(Locale.ROOT);
         if (lowerName.equals(token)) {
             return 100;
         }
@@ -175,7 +176,7 @@ public final class SearchMatcher {
                 return 40;
             }
         }
-        if (entry.path.toLowerCase().contains(token)) {
+        if (entry.path.toLowerCase(Locale.ROOT).contains(token)) {
             return 25;
         }
         return 0;

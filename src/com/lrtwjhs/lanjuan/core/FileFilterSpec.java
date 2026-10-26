@@ -83,7 +83,8 @@ public final class FileFilterSpec {
                 return false;
             }
         }
-        if (entry.modified < dateFrom || entry.modified > dateTo) {
+        // 日期范围只约束文件，目录的时间戳易变，套用后会整片消失
+        if (!entry.directory && (entry.modified < dateFrom || entry.modified > dateTo)) {
             return false;
         }
         return true;

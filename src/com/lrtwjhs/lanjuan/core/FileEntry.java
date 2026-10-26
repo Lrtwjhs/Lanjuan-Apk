@@ -1,5 +1,7 @@
 package com.lrtwjhs.lanjuan.core;
 
+import java.util.Locale;
+
 /**
  * 一条文件记录（纯 Java，索引与搜索共用）。
  *
@@ -41,7 +43,7 @@ public final class FileEntry {
     }
 
     public String lowerName() {
-        return name.toLowerCase();
+        return name.toLowerCase(Locale.ROOT);
     }
 
     @Override
