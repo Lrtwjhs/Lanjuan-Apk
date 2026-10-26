@@ -474,14 +474,14 @@ public final class SearchPage {
         }
     }
 
-    /** 长按结果：打开、分享、定位、重命名、删除或查看详细信息 */
+    /** 长按结果：打开、重命名、删除、所在目录、详细信息、分享 */
     private void showResultMenu(final FileEntry entry) {
-        String[] actions = {"打开", "分享", "所在目录", "重命名", "删除", "详细信息"};
+        String[] actions = {"打开", "重命名", "删除", "所在目录", "详细信息", "分享"};
         Dialogs.choose(activity, entry.name, actions, -1, new Dialogs.Chooser() {
             @Override
             public void onChosen(int index) {
                 File file = new File(entry.path);
-                if (index != 2 && !file.exists()) {
+                if (index != 3 && !file.exists()) {
                     shell.toast("文件已不存在，请刷新索引");
                     return;
                 }
@@ -492,21 +492,13 @@ public final class SearchPage {
                         FileOps.open(activity, file);
                     }
                 } else if (index == 1) {
-                    if (entry.directory) {
-                        shell.toast("文件夹无法分享");
-                    } else {
-                        FileOps.share(activity, file);
-                    }
-                } else if (index == 2) {
-                    shell.openFolder(entry.parentPath());
-                } else if (index == 3) {
                     FileOps.rename(activity, entry, new FileOps.Done() {
                         @Override
                         public void onDone() {
                             runSearch();
                         }
                     });
-                } else if (index == 4) {
+                } else if (index == 2) {
                     List<File> files = new ArrayList<>();
                     files.add(file);
                     FileOps.delete(activity, files, new FileOps.Done() {
@@ -515,8 +507,16 @@ public final class SearchPage {
                             runSearch();
                         }
                     });
-                } else {
+                } else if (index == 3) {
+                    shell.openFolder(entry.parentPath());
+                } else if (index == 4) {
                     FileInfo.show(activity, file);
+                } else {
+                    if (entry.directory) {
+                        shell.toast("文件夹无法分享");
+                    } else {
+                        FileOps.share(activity, file);
+                    }
                 }
             }
         });

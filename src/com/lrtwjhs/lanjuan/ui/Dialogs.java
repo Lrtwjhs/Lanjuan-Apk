@@ -139,7 +139,7 @@ public final class Dialogs {
         addDivider(activity, card.column);
 
         LinearLayout row = new LinearLayout(activity);
-        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setOrientation(LinearLayout.VERTICAL);
 
         TextView cancel = action(activity, "取消", color(activity, R.color.ink2));
         cancel.setOnClickListener(new View.OnClickListener() {
@@ -148,12 +148,13 @@ public final class Dialogs {
                 card.dialog.dismiss();
             }
         });
-        row.addView(cancel, new LinearLayout.LayoutParams(0, Ui.dp(activity, ROW_HEIGHT), 1f));
+        row.addView(cancel, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(activity, ROW_HEIGHT)));
 
         View split = new View(activity);
         split.setBackgroundColor(color(activity, R.color.lineSoft));
-        row.addView(split, new LinearLayout.LayoutParams(Ui.dp(activity, 1),
-                Ui.dp(activity, ROW_HEIGHT)));
+        row.addView(split, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(activity, 1)));
 
         int positiveColor = "删除".equals(positive)
                 ? color(activity, R.color.vermilion) : color(activity, R.color.jade);
@@ -165,7 +166,8 @@ public final class Dialogs {
                 action.run();
             }
         });
-        row.addView(ok, new LinearLayout.LayoutParams(0, Ui.dp(activity, ROW_HEIGHT), 1f));
+        row.addView(ok, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(activity, ROW_HEIGHT)));
 
         card.column.addView(row, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
