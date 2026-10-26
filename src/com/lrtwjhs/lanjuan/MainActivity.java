@@ -210,7 +210,8 @@ public class MainActivity extends Activity {
                 (TextView) findViewById(R.id.chipSort),
                 (TextView) findViewById(R.id.chipView),
                 (LinearLayout) findViewById(R.id.crumbHost),
-                findViewById(R.id.btnUp));
+                findViewById(R.id.btnSortDir),
+                (ImageButton) findViewById(R.id.btnViewToggle));
         searchPage = new SearchPage(this, searchShell, contentHost, store);
         typesPage = new TypesPage(this, typesShell, contentHost, store);
         settingsPage = new SettingsPage(this, settingsShell, contentHost, store);
@@ -347,14 +348,6 @@ public class MainActivity extends Activity {
                         });
             }
         });
-        findViewById(R.id.btnRefresh).setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                refreshStorage();
-                updateStorageSummary();
-                filesPage.refreshCurrent();
-            }
-        });
     }
 
     private void bindStorageCard() {
@@ -382,8 +375,6 @@ public class MainActivity extends Activity {
         boolean filesTab = tab == TAB_FILES;
         chipScroll.setVisibility(filesTab ? View.VISIBLE : View.GONE);
         pathRow.setVisibility(filesTab ? View.VISIBLE : View.GONE);
-        findViewById(R.id.btnUp).setVisibility(filesTab ? View.VISIBLE : View.INVISIBLE);
-        findViewById(R.id.btnRefresh).setVisibility(filesTab ? View.VISIBLE : View.GONE);
 
         int active = getResources().getColor(R.color.jade);
         int idle = getResources().getColor(R.color.ink3);

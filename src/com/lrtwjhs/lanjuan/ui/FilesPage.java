@@ -8,6 +8,7 @@ import android.view.ViewParent;
 import android.widget.FrameLayout;
 import android.widget.GridView;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
@@ -50,8 +51,7 @@ public final class FilesPage {
             "全部类型", "图片", "视频", "音频", "文档", "压缩包", "安装包", "代码", "其他"};
     private static final String[] DATE_LABELS = {"全部日期", "今天", "近 7 天", "近 30 天", "今年"};
     private static final String[] VIEW_LABELS = {"列表", "3 宫格", "4 宫格", "5 宫格"};
-    private static final String[] SORT_LABELS = {
-            "名称升序", "名称降序", "最新优先", "最早优先", "大小降序", "大小升序", "按类型"};
+    private static final String[] SORT_FIELDS = {"按名称", "按修改日期", "按大小", "按类型"};
 
     private final Activity activity;
     private final Shell shell;
@@ -60,7 +60,8 @@ public final class FilesPage {
     private final TextView chipSort;
     private final TextView chipView;
     private final LinearLayout crumbHost;
-    private final View btnUp;
+    private final View btnSortDir;
+    private final ImageButton btnViewToggle;
     private final FrameLayout page;
     private final ListView listView;
     private final GridView gridView;
@@ -75,6 +76,7 @@ public final class FilesPage {
     private List<StorageRoots.Root> roots = new ArrayList<>();
     private File currentDir;
     private int viewMode = 0;
+    private int lastGridMode = 2;
     private FileKind typeKind = null;
     private int dateMode = 0;
     private SortSpec sort = SortSpec.DEFAULT;
@@ -84,7 +86,7 @@ public final class FilesPage {
 
     public FilesPage(Activity activity, Shell shell, FrameLayout contentHost,
                      TextView chipType, TextView chipDate, TextView chipSort, TextView chipView,
-                     LinearLayout crumbHost, View btnUp) {
+                     LinearLayout crumbHost, View btnSortDir, ImageButton btnViewToggle) {
         this.activity = activity;
         this.shell = shell;
         this.chipType = chipType;
@@ -92,7 +94,8 @@ public final class FilesPage {
         this.chipSort = chipSort;
         this.chipView = chipView;
         this.crumbHost = crumbHost;
-        this.btnUp = btnUp;
+        this.btnSortDir = btnSortDir;
+        this.btnViewToggle = btnViewToggle;
 
         FileAdapter.Listener open = new FileAdapter.Listener() {
             @Override
@@ -147,14 +150,21 @@ public final class FilesPage {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         bindChips();
-        btnUp.setOnClickListener(new View.OnClickListener() {
+        btnSortDir.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                goUp();
+                sort = sort.toggled();
+                updateChips();
+                refresh();
+            }
+        });
+        btnViewToggle.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                toggleView();
             }
         });
         updateChips();
-        updateUpState();
     }
 
     public boolean visible() {
@@ -185,14 +195,12 @@ public final class FilesPage {
             currentDir = null;
             shell.showMessage("未能找到可访问的存储空间", null, null);
             rebuildCrumbs();
-            updateUpState();
             return;
         }
         if (currentDir == null || !underAnyRoot(currentDir)) {
             currentDir = roots.get(0).dir;
         }
         rebuildCrumbs();
-        updateUpState();
         refresh();
     }
 
@@ -282,7 +290,6 @@ public final class FilesPage {
         listAdapter.setEntries(current);
         gridAdapter.setEntries(current);
         updateContentVisibility();
-        updateUpState();
         if (visibleEntries.isEmpty()) {
             String text;
             if (!result.exists) {
@@ -344,7 +351,6 @@ public final class FilesPage {
         exitSelection();
         currentDir = dir;
         rebuildCrumbs();
-        updateUpState();
         refresh();
         listView.setSelection(0);
         gridView.setSelection(0);
@@ -694,94 +700,6 @@ public final class FilesPage {
         });
     }
 
-    private void showEntryMenu(final FileEntry entry) {
-        final List<String> actions = new ArrayList<>();
-        actions.add("打开");
-        if (!entry.directory) {
-            actions.add("分享");
-        }
-        actions.add("重命名");
-        actions.add("复制到…");
-        actions.add("移动到…");
-        actions.add("删除");
-        actions.add("详细信息");
-        Dialogs.choose(activity, entry.name, actions.toArray(new String[0]), -1,
-                new Dialogs.Chooser() {
-                    @Override
-                    public void onChosen(int index) {
-                        handleAction(entry, actions.get(index));
-                    }
-                });
-    }
-
-    private void handleAction(FileEntry entry, String action) {
-        final File file = new File(entry.path);
-        if (!file.exists()) {
-            shell.toast("文件已不存在，正在刷新");
-            refresh();
-            return;
-        }
-        if ("打开".equals(action)) {
-            if (entry.directory) {
-                navigate(file);
-            } else {
-                FileOps.open(activity, file);
-            }
-        } else if ("分享".equals(action)) {
-            FileOps.share(activity, file);
-        } else if ("重命名".equals(action)) {
-            FileOps.rename(activity, entry, new FileOps.Done() {
-                @Override
-                public void onDone() {
-                    refresh();
-                }
-            });
-        } else if ("复制到…".equals(action)) {
-            pickTarget(file, false);
-        } else if ("移动到…".equals(action)) {
-            pickTarget(file, true);
-        } else if ("删除".equals(action)) {
-            List<File> files = new ArrayList<>();
-            files.add(file);
-            FileOps.delete(activity, files, new FileOps.Done() {
-                @Override
-                public void onDone() {
-                    refresh();
-                }
-            });
-        } else if ("详细信息".equals(action)) {
-            FileInfo.show(activity, file);
-        }
-    }
-
-    private void pickTarget(final File source, final boolean move) {
-        File start = currentDir;
-        if (start == null) {
-            start = roots.isEmpty() ? null : roots.get(0).dir;
-        }
-        if (start == null) {
-            shell.toast("尚未定位当前目录");
-            return;
-        }
-        DirPicker.show(activity, move ? "移动到" : "复制到", start, new DirPicker.Listener() {
-            @Override
-            public void onPicked(File dir) {
-                if (source.isDirectory() && FileOps.isInside(dir, source)) {
-                    shell.toast("不能复制或移动到自身目录内");
-                    return;
-                }
-                List<File> files = new ArrayList<>();
-                files.add(source);
-                FileOps.transfer(activity, files, dir, move, new FileOps.Done() {
-                    @Override
-                    public void onDone() {
-                        refresh();
-                    }
-                });
-            }
-        });
-    }
-
     // ---------------- 芯片与对话框 ----------------
 
     private void bindChips() {
@@ -821,14 +739,15 @@ public final class FilesPage {
         chipSort.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                Dialogs.choose(activity, "排序方式", SORT_LABELS, sortIndex(), new Dialogs.Chooser() {
-                    @Override
-                    public void onChosen(int index) {
-                        sort = sortAt(index);
-                        updateChips();
-                        refresh();
-                    }
-                });
+                Dialogs.choose(activity, "排序方式", SORT_FIELDS, fieldIndex(),
+                        new Dialogs.Chooser() {
+                            @Override
+                            public void onChosen(int index) {
+                                sort = sortForField(fieldAt(index));
+                                updateChips();
+                                refresh();
+                            }
+                        });
             }
         });
         chipView.setOnClickListener(new View.OnClickListener() {
@@ -839,6 +758,7 @@ public final class FilesPage {
                     public void onChosen(int index) {
                         viewMode = index;
                         if (viewMode > 0) {
+                            lastGridMode = viewMode;
                             gridView.setNumColumns(viewMode + 2);
                         }
                         updateChips();
@@ -851,40 +771,53 @@ public final class FilesPage {
         });
     }
 
-    private int sortIndex() {
-        if (sort.field == SortSpec.Field.NAME) {
-            return sort.ascending ? 0 : 1;
-        }
-        if (sort.field == SortSpec.Field.DATE) {
-            return sort.ascending ? 3 : 2;
-        }
-        if (sort.field == SortSpec.Field.SIZE) {
-            return sort.ascending ? 5 : 4;
-        }
-        return 6;
-    }
-
-    private static SortSpec sortAt(int index) {
+    private static SortSpec.Field fieldAt(int index) {
         switch (index) {
             case 1:
-                return new SortSpec(SortSpec.Field.NAME, false, true);
+                return SortSpec.Field.DATE;
             case 2:
-                return new SortSpec(SortSpec.Field.DATE, false, true);
+                return SortSpec.Field.SIZE;
             case 3:
-                return new SortSpec(SortSpec.Field.DATE, true, true);
-            case 4:
-                return new SortSpec(SortSpec.Field.SIZE, false, true);
-            case 5:
-                return new SortSpec(SortSpec.Field.SIZE, true, true);
-            case 6:
-                return new SortSpec(SortSpec.Field.TYPE, true, true);
+                return SortSpec.Field.TYPE;
             default:
-                return new SortSpec(SortSpec.Field.NAME, true, true);
+                return SortSpec.Field.NAME;
         }
     }
 
-    private String sortLabel() {
-        return SORT_LABELS[sortIndex()];
+    private int fieldIndex() {
+        switch (sort.field) {
+            case DATE:
+                return 1;
+            case SIZE:
+                return 2;
+            case TYPE:
+                return 3;
+            default:
+                return 0;
+        }
+    }
+
+    /** 切换排序字段时给出该字段惯用的方向：名称与类型升序，日期与大小降序 */
+    private SortSpec sortForField(SortSpec.Field field) {
+        if (sort.field == field) {
+            return sort;
+        }
+        boolean ascending = field == SortSpec.Field.NAME || field == SortSpec.Field.TYPE;
+        return new SortSpec(field, ascending, true);
+    }
+
+    private void toggleView() {
+        if (viewMode == 0) {
+            viewMode = lastGridMode;
+            gridView.setNumColumns(viewMode + 2);
+        } else {
+            lastGridMode = viewMode;
+            viewMode = 0;
+        }
+        updateChips();
+        updateContentVisibility();
+        listView.setSelection(0);
+        gridView.setSelection(0);
     }
 
     private void updateChips() {
@@ -894,11 +827,23 @@ public final class FilesPage {
         chipDate.setText(DATE_LABELS[dateMode]);
         Ui.styleChip(chipDate, dateMode > 0);
 
-        chipSort.setText(sortLabel());
-        Ui.styleChip(chipSort, sortIndex() != 0);
+        chipSort.setText("排序方式");
+        Ui.styleChip(chipSort, sort.field != SortSpec.Field.NAME);
 
         chipView.setText(VIEW_LABELS[viewMode]);
         Ui.styleChip(chipView, viewMode > 0);
+
+        btnSortDir.setContentDescription(sort.ascending ? "当前升序，点按改为降序" : "当前降序，点按改为升序");
+        if (btnViewToggle != null) {
+            btnViewToggle.setImageResource(viewMode == 0
+                    ? com.lrtwjhs.lanjuan.R.drawable.ic_grid
+                    : com.lrtwjhs.lanjuan.R.drawable.ic_list);
+        }
+        if (btnSortDir instanceof ImageButton) {
+            ((ImageButton) btnSortDir).setImageResource(sort.ascending
+                    ? com.lrtwjhs.lanjuan.R.drawable.ic_sort_asc
+                    : com.lrtwjhs.lanjuan.R.drawable.ic_sort_desc);
+        }
     }
 
     // ---------------- 面包屑 ----------------
@@ -1000,11 +945,5 @@ public final class FilesPage {
 
     private boolean underAnyRoot(File dir) {
         return rootOf(dir.getAbsolutePath()) != null;
-    }
-
-    private void updateUpState() {
-        boolean canGoUp = currentDir != null && LocalBrowser.parent(currentDir, roots) != null;
-        btnUp.setEnabled(canGoUp);
-        btnUp.setAlpha(canGoUp ? 1f : 0.35f);
     }
 }

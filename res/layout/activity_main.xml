@@ -141,14 +141,14 @@
         android:orientation="horizontal">
 
         <ImageButton
-            android:id="@+id/btnUp"
+            android:id="@+id/btnSortDir"
             android:layout_width="36dp"
             android:layout_height="36dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="返回上级"
+            android:contentDescription="切换升序降序"
             android:padding="7dp"
             android:scaleType="centerInside"
-            android:src="@drawable/ic_up" />
+            android:src="@drawable/ic_sort_asc" />
 
         <HorizontalScrollView
             android:layout_width="0dp"
@@ -165,14 +165,14 @@
         </HorizontalScrollView>
 
         <ImageButton
-            android:id="@+id/btnRefresh"
+            android:id="@+id/btnViewToggle"
             android:layout_width="36dp"
             android:layout_height="36dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="刷新"
+            android:contentDescription="切换列表与宫格"
             android:padding="7dp"
             android:scaleType="centerInside"
-            android:src="@drawable/ic_refresh" />
+            android:src="@drawable/ic_grid" />
     </LinearLayout>
 
     <!-- 筛选条 -->
