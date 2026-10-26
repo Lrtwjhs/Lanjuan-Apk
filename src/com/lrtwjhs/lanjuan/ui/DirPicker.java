@@ -120,8 +120,19 @@ public final class DirPicker {
         actions.addView(pick, pickParams);
         box.addView(actions);
 
+        TextView heading = new TextView(activity);
+        heading.setText(title);
+        heading.setTextSize(16);
+        heading.setTextColor(activity.getResources().getColor(R.color.ink));
+        heading.setTypeface(android.graphics.Typeface.create(
+                "serif", android.graphics.Typeface.NORMAL));
+        heading.setGravity(Gravity.CENTER);
+        heading.setSingleLine(true);
+        heading.setPadding(Ui.dp(activity, 20), Ui.dp(activity, 18),
+                Ui.dp(activity, 20), Ui.dp(activity, 12));
+
         final AlertDialog dialog = new AlertDialog.Builder(activity)
-                .setTitle(title)
+                .setCustomTitle(heading)
                 .setView(box)
                 .setNegativeButton("取消", null)
                 .create();

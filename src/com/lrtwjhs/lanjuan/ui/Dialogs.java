@@ -133,7 +133,7 @@ public final class Dialogs {
 
     public static void confirm(Activity activity, String title, String text, String positive,
                                final Runnable action) {
-        final Card card = card(activity, title);
+        final Card card = card(activity, title, true);
         card.column.addView(body(activity, text), new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         addDivider(activity, card.column);
@@ -177,7 +177,7 @@ public final class Dialogs {
     /** 单行文字输入，确定后走校验回调 */
     public static void input(Activity activity, String title, String initial, String hint,
                              final InputHandler handler) {
-        final Card card = card(activity, title);
+        final Card card = card(activity, title, true);
 
         final EditText edit = new EditText(activity);
         edit.setSingleLine(true);
@@ -248,6 +248,11 @@ public final class Dialogs {
     }
 
     private static Card card(Activity activity, String title) {
+        return card(activity, title, false);
+    }
+
+    /** centerTitle 为 true 时标题居中，用于重命名、复制、移动、删除等确认场景 */
+    private static Card card(Activity activity, String title, boolean centerTitle) {
         Card card = new Card();
 
         Dialog dialog = new Dialog(activity);
@@ -279,6 +284,7 @@ public final class Dialogs {
             heading.setTextSize(15);
             heading.setTextColor(color(activity, R.color.ink));
             heading.setTypeface(Typeface.create("serif", Typeface.NORMAL));
+            heading.setGravity(centerTitle ? Gravity.CENTER : Gravity.START);
             heading.setSingleLine(true);
             heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
             heading.setPadding(Ui.dp(activity, 20), Ui.dp(activity, 16),

@@ -474,14 +474,15 @@ public final class SearchPage {
         }
     }
 
-    /** 长按结果：打开、重命名、删除、所在目录、详细信息、分享 */
+    /** 长按结果：打开、重命名、复制、移动、删除、所在目录、详细信息、分享 */
     private void showResultMenu(final FileEntry entry) {
-        String[] actions = {"打开", "重命名", "删除", "所在目录", "详细信息", "分享"};
+        String[] actions = {"打开", "重命名", "复制", "移动", "删除",
+                "所在目录", "详细信息", "分享"};
         Dialogs.choose(activity, entry.name, actions, -1, new Dialogs.Chooser() {
             @Override
             public void onChosen(int index) {
                 File file = new File(entry.path);
-                if (index != 3 && !file.exists()) {
+                if (index != 5 && !file.exists()) {
                     shell.toast("文件已不存在，请刷新索引");
                     return;
                 }
@@ -498,7 +499,9 @@ public final class SearchPage {
                             runSearch();
                         }
                     });
-                } else if (index == 2) {
+                } else if (index == 2 || index == 3) {
+                    transferOne(file, index == 3);
+                } else if (index == 4) {
                     List<File> files = new ArrayList<>();
                     files.add(file);
                     FileOps.delete(activity, files, new FileOps.Done() {
@@ -507,9 +510,9 @@ public final class SearchPage {
                             runSearch();
                         }
                     });
-                } else if (index == 3) {
+                } else if (index == 5) {
                     shell.openFolder(entry.parentPath());
-                } else if (index == 4) {
+                } else if (index == 6) {
                     FileInfo.show(activity, file);
                 } else {
                     if (entry.directory) {
@@ -520,6 +523,33 @@ public final class SearchPage {
                 }
             }
         });
+    }
+
+    /** 选择目标目录后复制或移动单个条目 */
+    private void transferOne(final File file, final boolean move) {
+        File start = file.getParentFile();
+        if (start == null || !start.isDirectory()) {
+            shell.toast("无法定位所在目录");
+            return;
+        }
+        DirPicker.show(activity, move ? "移动到" : "复制到", start,
+                new DirPicker.Listener() {
+                    @Override
+                    public void onPicked(File dir) {
+                        if (file.isDirectory() && FileOps.isInside(dir, file)) {
+                            shell.toast("不能复制或移动到自身目录内");
+                            return;
+                        }
+                        List<File> files = new ArrayList<>();
+                        files.add(file);
+                        FileOps.transfer(activity, files, dir, move, new FileOps.Done() {
+                            @Override
+                            public void onDone() {
+                                runSearch();
+                            }
+                        });
+                    }
+                });
     }
 
     // ---------------- 历史 ----------------
