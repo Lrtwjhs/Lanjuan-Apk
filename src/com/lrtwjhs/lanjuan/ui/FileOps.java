@@ -137,21 +137,27 @@ public final class FileOps {
                     return true;
                 }
                 final File target = new File(source.getParentFile(), finalName);
-                if (target.exists()) {
+                // 仅大小写不同的改名在部分文件系统上会与自身冲突，需要借用临时名中转
+                final boolean caseOnly = target.getAbsolutePath()
+                        .equalsIgnoreCase(source.getAbsolutePath())
+                        && !target.getAbsolutePath().equals(source.getAbsolutePath());
+                if (!caseOnly && target.exists()) {
                     Ui.toast(activity, "同名的文件已存在");
                     return false;
                 }
                 new Thread(new Runnable() {
                     @Override
                     public void run() {
-                        final boolean ok = source.renameTo(target);
+                        final boolean ok = renameNow(source, target, caseOnly);
+                        if (ok) {
+                            IndexStore index = IndexStore.get(activity);
+                            index.renamePath(entry.path, target.getAbsolutePath());
+                            index.persist();
+                        }
                         activity.runOnUiThread(new Runnable() {
                             @Override
                             public void run() {
                                 if (ok) {
-                                    IndexStore index = IndexStore.get(activity);
-                                    index.renamePath(entry.path, target.getAbsolutePath());
-                                    index.persist();
                                     Ui.toast(activity, "已重命名为「" + target.getName() + "」");
                                     if (done != null) {
                                         done.onDone();
@@ -166,6 +172,22 @@ public final class FileOps {
                 return true;
             }
         });
+    }
+
+    private static boolean renameNow(File source, File target, boolean caseOnly) {
+        if (!caseOnly) {
+            return source.renameTo(target);
+        }
+        File temp = new File(source.getParentFile(),
+                ".lanjuan-rename-" + System.currentTimeMillis());
+        if (!source.renameTo(temp)) {
+            return false;
+        }
+        if (temp.renameTo(target)) {
+            return true;
+        }
+        temp.renameTo(source);
+        return false;
     }
 
     // ---------------- 新建文件夹 ----------------
@@ -193,6 +215,11 @@ public final class FileOps {
                             @Override
                             public void run() {
                                 final boolean ok = target.mkdirs();
+                                if (ok) {
+                                    IndexStore index = IndexStore.get(activity);
+                                    index.addSubtree(target);
+                                    index.persist();
+                                }
                                 activity.runOnUiThread(new Runnable() {
                                     @Override
                                     public void run() {
@@ -235,32 +262,40 @@ public final class FileOps {
                     public void run() {
                         int deleted = 0;
                         int failed = 0;
+                        IndexStore index = IndexStore.get(activity);
+                        boolean indexChanged = false;
                         try {
                             for (File file : files) {
-                                if (file.exists()) {
-                                    int count = deleteTree(file);
-                                    if (count > 0) {
-                                        deleted += count;
-                                    } else {
-                                        failed++;
-                                    }
+                                String path = file.getAbsolutePath();
+                                if (!file.exists()) {
+                                    index.removePath(path);
+                                    indexChanged = true;
+                                    continue;
                                 }
+                                int count = deleteTree(file);
+                                if (count > 0) {
+                                    deleted += count;
+                                } else {
+                                    failed++;
+                                }
+                                index.removePath(path);
+                                if (file.exists()) {
+                                    // 未删净时按磁盘实际内容重建，避免索引里留下幽灵条目
+                                    index.addSubtree(file);
+                                }
+                                indexChanged = true;
                             }
                         } catch (Exception e) {
                             failed++;
+                        }
+                        if (indexChanged) {
+                            index.persist();
                         }
                         final int deletedCount = deleted;
                         final int failedCount = failed;
                         activity.runOnUiThread(new Runnable() {
                             @Override
                             public void run() {
-                                IndexStore index = IndexStore.get(activity);
-                                for (File file : files) {
-                                    if (!file.exists()) {
-                                        index.removePath(file.getAbsolutePath());
-                                    }
-                                }
-                                index.persist();
                                 if (failedCount > 0) {
                                     Ui.toast(activity, "已删除 " + deletedCount + " 项，"
                                             + failedCount + " 项删除失败");
@@ -310,6 +345,22 @@ public final class FileOps {
             Ui.toast(activity, "目标目录不可用");
             return;
         }
+        final String targetPath = targetDir.getAbsolutePath();
+        final List<File> work = new ArrayList<>();
+        int skipped = 0;
+        for (File source : sources) {
+            File parent = source.getParentFile();
+            if (parent != null && parent.getAbsolutePath().equals(targetPath)) {
+                skipped++;
+            } else {
+                work.add(source);
+            }
+        }
+        if (work.isEmpty()) {
+            Ui.toast(activity, move ? "所选项目已在目标目录中" : "目标目录与源目录相同");
+            return;
+        }
+        final int skippedCount = skipped;
         final Progress progress = new Progress(activity, move ? "正在移动" : "正在复制");
         progress.show();
         new Thread(new Runnable() {
@@ -319,25 +370,33 @@ public final class FileOps {
                 int failed = 0;
                 List<String[]> moved = new ArrayList<>();
                 List<File> copied = new ArrayList<>();
+                List<File> resync = new ArrayList<>();
                 try {
                     int total = 0;
-                    for (File source : sources) {
+                    for (File source : work) {
                         total += countNodes(source);
                     }
                     Task task = new Task(progress, Math.max(1, total));
-                    for (File source : sources) {
+                    for (File source : work) {
                         if (progress.cancelled) {
                             break;
                         }
                         File dst = uniqueTarget(targetDir, source.getName());
-                        boolean ok;
-                        if (move && source.isFile() && source.renameTo(dst)) {
+                        boolean ok = false;
+                        if (move && source.renameTo(dst)) {
                             task.step(source.getName());
                             ok = true;
-                        } else if (move) {
-                            ok = copyTree(source, dst, task) && deleteTree(source) > 0;
+                        } else if (copyTree(source, dst, task)) {
+                            if (move) {
+                                deleteTree(source);
+                                if (source.exists()) {
+                                    resync.add(source);
+                                }
+                            }
+                            ok = true;
                         } else {
-                            ok = copyTree(source, dst, task);
+                            // 复制失败可能留下半成品，及时清掉
+                            deleteTree(dst);
                         }
                         if (ok) {
                             succeeded++;
@@ -354,14 +413,22 @@ public final class FileOps {
                 } catch (Exception e) {
                     failed++;
                 }
-                if (!moved.isEmpty() || !copied.isEmpty()) {
-                    IndexStore index = IndexStore.get(activity);
-                    for (String[] pair : moved) {
-                        index.renamePath(pair[0], pair[1]);
-                    }
-                    for (File dst : copied) {
-                        index.addSubtree(dst);
-                    }
+                IndexStore index = IndexStore.get(activity);
+                boolean indexChanged = false;
+                for (String[] pair : moved) {
+                    index.renamePath(pair[0], pair[1]);
+                    indexChanged = true;
+                }
+                for (File dst : copied) {
+                    index.addSubtree(dst);
+                    indexChanged = true;
+                }
+                for (File source : resync) {
+                    index.removePath(source.getAbsolutePath());
+                    index.addSubtree(source);
+                    indexChanged = true;
+                }
+                if (indexChanged) {
                     index.persist();
                 }
                 final int okCount = succeeded;
@@ -378,6 +445,9 @@ public final class FileOps {
                             text = verb + "完成 " + okCount + " 项，失败 " + failCount + " 项";
                         } else {
                             text = "已" + verb + " " + okCount + " 项";
+                        }
+                        if (skippedCount > 0) {
+                            text += "，跳过 " + skippedCount + " 项（已在目标目录）";
                         }
                         Ui.toast(activity, text);
                         if (okCount > 0 && done != null) {
@@ -423,33 +493,40 @@ public final class FileOps {
             task.step(source.getName());
             return true;
         }
-        if (!copyFile(source, target)) {
+        if (!copyFile(source, target, task)) {
             return false;
         }
         task.step(source.getName());
         return true;
     }
 
-    private static boolean copyFile(File source, File target) {
+    private static boolean copyFile(File source, File target, Task task) {
         FileInputStream in = null;
         FileOutputStream out = null;
+        boolean success = false;
         try {
             in = new FileInputStream(source);
             out = new FileOutputStream(target);
             byte[] buffer = new byte[64 * 1024];
             int read;
             while ((read = in.read(buffer)) != -1) {
+                if (task.cancelled()) {
+                    return false;
+                }
                 out.write(buffer, 0, read);
             }
             out.flush();
             target.setLastModified(source.lastModified());
+            success = true;
             return true;
         } catch (IOException e) {
-            target.delete();
             return false;
         } finally {
             closeQuietly(in);
             closeQuietly(out);
+            if (!success) {
+                target.delete();
+            }
         }
     }
 
