@@ -256,6 +256,7 @@ public final class Dialogs {
         if (window != null) {
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
             WindowManager.LayoutParams params = window.getAttributes();
             params.dimAmount = 0.45f;
             window.setAttributes(params);
@@ -264,6 +265,7 @@ public final class Dialogs {
         LinearLayout column = new LinearLayout(activity);
         column.setOrientation(LinearLayout.VERTICAL);
         column.setBackgroundResource(R.drawable.bg_card);
+        column.setClipToOutline(true);
         dialog.setContentView(column, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         card.dialog = dialog;

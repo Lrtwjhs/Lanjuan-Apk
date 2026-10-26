@@ -828,7 +828,7 @@ public final class FilesPage {
         Ui.styleChip(chipDate, dateMode > 0);
 
         chipSort.setText("排序方式");
-        Ui.styleChip(chipSort, sort.field != SortSpec.Field.NAME);
+        Ui.styleChip(chipSort, sort.field != SortSpec.Field.NAME || !sort.ascending);
 
         chipView.setText(VIEW_LABELS[viewMode]);
         Ui.styleChip(chipView, viewMode > 0);
