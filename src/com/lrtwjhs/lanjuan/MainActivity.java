@@ -18,9 +18,11 @@ import com.lrtwjhs.lanjuan.data.IndexStore;
 import com.lrtwjhs.lanjuan.data.StorageAccess;
 import com.lrtwjhs.lanjuan.ui.Dialogs;
 import com.lrtwjhs.lanjuan.ui.FilesPage;
+import com.lrtwjhs.lanjuan.ui.SearchPage;
 import com.lrtwjhs.lanjuan.ui.Ui;
 import com.lrtwjhs.lanjuan.util.Format;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -62,6 +64,7 @@ public class MainActivity extends Activity {
 
     private IndexStore store;
     private FilesPage filesPage;
+    private SearchPage searchPage;
     private int currentTab = TAB_FILES;
     private boolean permissionApplied = false;
 
@@ -70,6 +73,9 @@ public class MainActivity extends Activity {
         public void onReady() {
             refreshStorage();
             updateStorageSummary();
+            if (searchPage != null) {
+                searchPage.onIndexReady();
+            }
         }
 
         @Override
@@ -91,6 +97,19 @@ public class MainActivity extends Activity {
             if (currentTab == TAB_FILES && hasPermission()) {
                 hideEmpty();
             }
+        }
+
+        @Override
+        public void toast(String text) {
+            Ui.toast(MainActivity.this, text);
+        }
+    };
+
+    private final SearchPage.Shell searchShell = new SearchPage.Shell() {
+        @Override
+        public void openFolder(String path) {
+            selectTab(TAB_FILES);
+            filesPage.openPath(new File(path));
         }
 
         @Override
@@ -124,6 +143,7 @@ public class MainActivity extends Activity {
                 (TextView) findViewById(R.id.chipView),
                 (LinearLayout) findViewById(R.id.crumbHost),
                 findViewById(R.id.btnUp));
+        searchPage = new SearchPage(this, searchShell, contentHost, store);
 
         bindNav();
         bindHeader();
@@ -269,6 +289,7 @@ public class MainActivity extends Activity {
         }
 
         if (filesTab) {
+            searchPage.hide();
             if (hasPermission()) {
                 hideEmpty();
                 filesPage.show();
@@ -280,12 +301,15 @@ public class MainActivity extends Activity {
         }
 
         filesPage.hide();
+        if (tab == TAB_SEARCH) {
+            hideEmpty();
+            searchPage.show();
+            return;
+        }
+        searchPage.hide();
         switch (tab) {
             case TAB_TYPES:
                 showEmpty("分类卷册整理中", null, null);
-                break;
-            case TAB_SEARCH:
-                showEmpty("全盘检索铺设中", null, null);
                 break;
             case TAB_SETTINGS:
                 showEmpty("设置项筹备中", null, null);

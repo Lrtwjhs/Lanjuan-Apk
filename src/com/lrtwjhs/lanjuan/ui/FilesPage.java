@@ -329,21 +329,21 @@ public final class FilesPage {
         goUp();
     }
 
+    /** 供搜索页跳转到指定目录 */
+    public void openPath(File dir) {
+        if (dir == null || !dir.isDirectory()) {
+            shell.toast("目录不存在或不可访问");
+            return;
+        }
+        navigate(dir);
+    }
+
     private void openEntry(FileEntry entry) {
         if (entry.directory) {
             navigate(new File(entry.path));
             return;
         }
-        StringBuilder info = new StringBuilder();
-        info.append("类型：").append(entry.kind().label);
-        if (!entry.ext.isEmpty()) {
-            info.append("（").append(entry.ext.toUpperCase(java.util.Locale.US)).append("）");
-        }
-        info.append("\n大小：").append(Format.size(entry.size));
-        info.append("\n修改时间：").append(Format.fullTime(entry.modified));
-        info.append("\n所在目录：").append(entry.parentPath());
-        info.append("\n完整路径：").append(entry.path);
-        Dialogs.message(activity, entry.name, info.toString());
+        FileInfo.show(activity, entry);
     }
 
     // ---------------- 芯片与对话框 ----------------

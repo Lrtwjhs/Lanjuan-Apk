@@ -2,6 +2,11 @@ package com.lrtwjhs.lanjuan.ui;
 
 import android.app.Activity;
 import android.graphics.Bitmap;
+import android.graphics.Typeface;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -12,12 +17,15 @@ import android.widget.TextView;
 import com.lrtwjhs.lanjuan.R;
 import com.lrtwjhs.lanjuan.core.FileEntry;
 import com.lrtwjhs.lanjuan.core.FileKind;
+import com.lrtwjhs.lanjuan.core.SearchHit;
 import com.lrtwjhs.lanjuan.core.TypeRegistry;
 import com.lrtwjhs.lanjuan.util.Format;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * 文件列表 / 宫格适配器：类型色签、图片缩略图、名称与元信息。
@@ -32,26 +40,50 @@ public final class FileAdapter extends BaseAdapter {
 
     private final Activity activity;
     private final boolean grid;
+    private final boolean showParent;
     private final Listener listener;
     private final List<FileEntry> entries = new ArrayList<>();
+    private final Map<String, SearchHit> hitMap = new HashMap<>();
     private final int thumbPx;
     private final int paperColor;
     private final int ink3Color;
+    private final int highlightColor;
     private long now = System.currentTimeMillis();
 
     public FileAdapter(Activity activity, boolean grid, Listener listener) {
+        this(activity, grid, listener, false);
+    }
+
+    public FileAdapter(Activity activity, boolean grid, Listener listener, boolean showParent) {
         this.activity = activity;
         this.grid = grid;
+        this.showParent = showParent;
         this.listener = listener;
         this.thumbPx = Ui.dp(activity, grid ? 56 : 44);
         this.paperColor = activity.getResources().getColor(R.color.paper);
         this.ink3Color = activity.getResources().getColor(R.color.ink3);
+        this.highlightColor = activity.getResources().getColor(R.color.vermilion);
     }
 
     public void setEntries(List<FileEntry> data) {
         entries.clear();
+        hitMap.clear();
         if (data != null) {
             entries.addAll(data);
+        }
+        now = System.currentTimeMillis();
+        notifyDataSetChanged();
+    }
+
+    /** 搜索结果：保留命中区间，用于名称高亮与命中理由 */
+    public void setHits(List<SearchHit> hits) {
+        entries.clear();
+        hitMap.clear();
+        if (hits != null) {
+            for (SearchHit hit : hits) {
+                entries.add(hit.entry);
+                hitMap.put(hit.entry.path, hit);
+            }
         }
         now = System.currentTimeMillis();
         notifyDataSetChanged();
@@ -99,7 +131,12 @@ public final class FileAdapter extends BaseAdapter {
     }
 
     private void bind(Holder holder, FileEntry entry) {
-        holder.name.setText(entry.name);
+        SearchHit hit = hitMap.get(entry.path);
+        if (hit != null && !grid) {
+            holder.name.setText(highlight(entry.name, hit.ranges));
+        } else {
+            holder.name.setText(entry.name);
+        }
         holder.badge.setVisibility(View.VISIBLE);
         holder.thumb.setVisibility(View.GONE);
         holder.thumb.setImageDrawable(null);
@@ -111,7 +148,7 @@ public final class FileAdapter extends BaseAdapter {
             holder.folderIcon.setVisibility(View.VISIBLE);
             Ui.tint(holder.folderIcon, TypeRegistry.colorOf(FileKind.FOLDER));
             holder.badge.setVisibility(View.GONE);
-            holder.meta.setText("文件夹 · " + Format.relativeTime(entry.modified, now));
+            holder.meta.setText(metaText(entry, hit));
             if (holder.kindTag != null) {
                 holder.kindTag.setText("");
             }
@@ -121,9 +158,7 @@ public final class FileAdapter extends BaseAdapter {
                     Ui.blend(color, paperColor, 0.86f), grid ? 12 : 11, 0, 0));
             holder.badge.setTextColor(kind == FileKind.OTHER ? ink3Color : color);
             holder.badge.setText(shortExtension(entry.ext));
-            holder.meta.setText(grid
-                    ? Format.size(entry.size)
-                    : Format.size(entry.size) + " · " + Format.relativeTime(entry.modified, now));
+            holder.meta.setText(metaText(entry, hit));
             if (holder.kindTag != null) {
                 holder.kindTag.setText(kind.label);
             }
@@ -131,6 +166,49 @@ public final class FileAdapter extends BaseAdapter {
                 loadThumb(holder, entry);
             }
         }
+    }
+
+    private String metaText(FileEntry entry, SearchHit hit) {
+        String base;
+        if (entry.directory) {
+            base = grid ? "文件夹" : "文件夹 · " + Format.relativeTime(entry.modified, now);
+        } else {
+            base = grid
+                    ? Format.size(entry.size)
+                    : Format.size(entry.size) + " · " + Format.relativeTime(entry.modified, now);
+        }
+        if (showParent && !grid) {
+            base = entry.parentPath() + " · " + base;
+        }
+        if (hit != null && !grid) {
+            String reason = hit.reason();
+            if (!reason.isEmpty()) {
+                base = base + " · " + reason;
+            }
+        }
+        return base;
+    }
+
+    private SpannableString highlight(String name, List<int[]> ranges) {
+        SpannableString text = new SpannableString(name);
+        if (ranges == null) {
+            return text;
+        }
+        for (int[] range : ranges) {
+            if (range == null || range.length < 2) {
+                continue;
+            }
+            int start = Math.max(0, Math.min(range[0], name.length()));
+            int end = Math.max(0, Math.min(range[1], name.length()));
+            if (end <= start) {
+                continue;
+            }
+            text.setSpan(new ForegroundColorSpan(highlightColor), start, end,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            text.setSpan(new StyleSpan(Typeface.BOLD), start, end,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        return text;
     }
 
     private void loadThumb(final Holder holder, final FileEntry entry) {

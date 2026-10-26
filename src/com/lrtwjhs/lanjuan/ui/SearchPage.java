@@ -1,0 +1,752 @@
+package com.lrtwjhs.lanjuan.ui;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.drawable.ColorDrawable;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import com.lrtwjhs.lanjuan.R;
+import com.lrtwjhs.lanjuan.core.FileEntry;
+import com.lrtwjhs.lanjuan.core.FileFilterSpec;
+import com.lrtwjhs.lanjuan.core.FileKind;
+import com.lrtwjhs.lanjuan.core.SearchHit;
+import com.lrtwjhs.lanjuan.core.SearchQuery;
+import com.lrtwjhs.lanjuan.core.SortSpec;
+import com.lrtwjhs.lanjuan.data.IndexStore;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * 搜索页：实时检索、五种匹配模式、组合筛选、搜索历史与命中高亮。
+ *
+ * Author: 一苇杭之 · Copyright @Lrtwjhs
+ */
+public final class SearchPage {
+
+    public interface Shell {
+        void openFolder(String path);
+
+        void toast(String text);
+    }
+
+    private static final int SEARCH_LIMIT = 600;
+    private static final long DAY = 24L * 60 * 60 * 1000;
+    private static final long MB = 1024L * 1024;
+    private static final long GB = 1024L * MB;
+    private static final String PREFS = "lanjuan_search";
+    private static final String KEY_HISTORY = "history";
+
+    private static final FileKind[] TYPE_KINDS = {
+            null, FileKind.FOLDER, FileKind.IMAGE, FileKind.VIDEO, FileKind.AUDIO,
+            FileKind.DOCUMENT, FileKind.ARCHIVE, FileKind.APK, FileKind.CODE, FileKind.OTHER};
+    private static final String[] TYPE_LABELS = {
+            "全部类型", "文件夹", "图片", "视频", "音频", "文档",
+            "压缩包", "安装包", "代码", "其他"};
+    private static final String[] DATE_LABELS = {"全部日期", "今天", "近 7 天", "近 30 天", "今年"};
+    private static final String[] SIZE_LABELS = {
+            "不限大小", "小于 1 MB", "1–10 MB", "10–100 MB", "100 MB–1 GB", "大于 1 GB"};
+    private static final String[] SORT_LABELS = {
+            "按相关度", "最新优先", "最早优先", "大小降序", "大小升序", "名称升序"};
+
+    private final Activity activity;
+    private final Shell shell;
+    private final IndexStore store;
+    private final FrameLayout page;
+    private final EditText input;
+    private final TextView clearButton;
+    private final TextView status;
+    private final TextView hint;
+    private final ListView resultList;
+    private final ScrollView historyScroll;
+    private final LinearLayout historyBox;
+    private final FileAdapter adapter;
+    private final TextView[] modeChips = new TextView[SearchQuery.Mode.values().length];
+    private final TextView chipType;
+    private final TextView chipDate;
+    private final TextView chipSize;
+    private final TextView chipSort;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable pendingSearch = new Runnable() {
+        @Override
+        public void run() {
+            runSearch();
+        }
+    };
+    private final SharedPreferences prefs;
+
+    private SearchQuery.Mode mode = SearchQuery.Mode.SMART;
+    private FileKind typeKind = null;
+    private int dateMode = 0;
+    private int sizeMode = 0;
+    private int sortMode = 0;
+    private int generation = 0;
+    private boolean visible = false;
+    private boolean searching = false;
+    private boolean dirty = false;
+
+    public SearchPage(Activity activity, Shell shell, FrameLayout contentHost, IndexStore store) {
+        this.activity = activity;
+        this.shell = shell;
+        this.store = store;
+        this.prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+
+        page = new FrameLayout(activity);
+        page.setBackgroundColor(color(R.color.paper));
+        page.setVisibility(View.GONE);
+
+        LinearLayout column = new LinearLayout(activity);
+        column.setOrientation(LinearLayout.VERTICAL);
+        page.addView(column, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        // 检索框
+        LinearLayout bar = new LinearLayout(activity);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundResource(R.drawable.bg_card);
+        LinearLayout.LayoutParams barParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        barParams.setMargins(dp(14), dp(8), dp(14), dp(4));
+        column.addView(bar, barParams);
+
+        ImageView icon = new ImageView(activity);
+        icon.setImageResource(R.drawable.ic_search);
+        Ui.tint(icon, color(R.color.ink3));
+        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(20), dp(20));
+        iconParams.setMarginStart(dp(11));
+        bar.addView(icon, iconParams);
+
+        input = new EditText(activity);
+        input.setSingleLine(true);
+        input.setTextSize(15);
+        input.setHint("检索文件名、扩展名、拼音首字母");
+        input.setHintTextColor(color(R.color.ink3));
+        input.setTextColor(color(R.color.ink));
+        input.setBackground(null);
+        input.setPadding(dp(9), dp(9), dp(4), dp(9));
+        input.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        bar.addView(input, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        clearButton = new TextView(activity);
+        clearButton.setText("×");
+        clearButton.setTextSize(20);
+        clearButton.setTextColor(color(R.color.ink3));
+        clearButton.setGravity(Gravity.CENTER);
+        clearButton.setVisibility(View.GONE);
+        LinearLayout.LayoutParams clearParams = new LinearLayout.LayoutParams(dp(34), dp(34));
+        clearParams.setMarginEnd(dp(6));
+        bar.addView(clearButton, clearParams);
+
+        // 匹配模式
+        column.addView(chipRow(createModeChips()));
+
+        // 筛选条件
+        LinearLayout filterRow = new LinearLayout(activity);
+        filterRow.setOrientation(LinearLayout.HORIZONTAL);
+        chipType = chip("类型");
+        chipDate = chip("日期");
+        chipSize = chip("大小");
+        chipSort = chip("排序");
+        addChip(filterRow, chipType, 14, 0);
+        addChip(filterRow, chipDate, 0, 7);
+        addChip(filterRow, chipSize, 0, 7);
+        addChip(filterRow, chipSort, 0, 14);
+        column.addView(chipRow(filterRow));
+
+        status = new TextView(activity);
+        status.setTextSize(10);
+        status.setTextColor(color(R.color.ink3));
+        status.setPadding(dp(18), dp(4), dp(18), dp(2));
+        column.addView(status, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        // 结果 / 历史 / 提示
+        FrameLayout body = new FrameLayout(activity);
+        column.addView(body, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        adapter = new FileAdapter(activity, false, new FileAdapter.Listener() {
+            @Override
+            public void onOpen(FileEntry entry) {
+                openResult(entry);
+            }
+        }, true);
+
+        resultList = new ListView(activity);
+        resultList.setDivider(new ColorDrawable(color(R.color.lineSoft)));
+        resultList.setDividerHeight(dp(0.5f));
+        resultList.setPadding(0, dp(2), 0, dp(8));
+        resultList.setClipToPadding(false);
+        resultList.setAdapter(adapter);
+        body.addView(resultList, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        historyScroll = new ScrollView(activity);
+        historyScroll.setVisibility(View.GONE);
+        historyBox = new LinearLayout(activity);
+        historyBox.setOrientation(LinearLayout.VERTICAL);
+        historyBox.setPadding(dp(18), dp(8), dp(18), dp(18));
+        historyScroll.addView(historyBox, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        body.addView(historyScroll, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        hint = new TextView(activity);
+        hint.setTextSize(12);
+        hint.setTextColor(color(R.color.ink3));
+        hint.setGravity(Gravity.CENTER);
+        hint.setLineSpacing(dp(4), 1f);
+        hint.setPadding(dp(28), dp(20), dp(28), dp(20));
+        hint.setVisibility(View.GONE);
+        body.addView(hint, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        contentHost.addView(page, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        bindInput();
+        bindFilters();
+        updateChips();
+    }
+
+    public void show() {
+        visible = true;
+        page.setVisibility(View.VISIBLE);
+        updateChips();
+        if (input.getText().length() == 0) {
+            showHistory();
+        } else {
+            runSearch();
+        }
+    }
+
+    public void hide() {
+        visible = false;
+        page.setVisibility(View.GONE);
+        hideKeyboard();
+    }
+
+    /** 索引就绪后由主界面调用 */
+    public void onIndexReady() {
+        if (!visible) {
+            return;
+        }
+        if (input.getText().length() == 0) {
+            showHistory();
+        } else {
+            runSearch();
+        }
+    }
+
+    // ---------------- 输入 ----------------
+
+    private void bindInput() {
+        input.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                clearButton.setVisibility(s.length() > 0 ? View.VISIBLE : View.GONE);
+                handler.removeCallbacks(pendingSearch);
+                if (s.length() == 0) {
+                    showHistory();
+                } else {
+                    status.setText("准备检索…");
+                    handler.postDelayed(pendingSearch, 240);
+                }
+            }
+        });
+        input.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            @Override
+            public boolean onEditorAction(TextView v, int actionId, android.view.KeyEvent event) {
+                if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                    String text = input.getText().toString();
+                    if (!text.trim().isEmpty()) {
+                        remember(text);
+                    }
+                    handler.removeCallbacks(pendingSearch);
+                    runSearch();
+                    hideKeyboard();
+                    return true;
+                }
+                return false;
+            }
+        });
+        clearButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                input.setText("");
+                input.requestFocus();
+                showHistory();
+            }
+        });
+    }
+
+    private void hideKeyboard() {
+        InputMethodManager manager =
+                (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (manager != null) {
+            manager.hideSoftInputFromWindow(input.getWindowToken(), 0);
+        }
+    }
+
+    // ---------------- 检索 ----------------
+
+    private void runSearch() {
+        if (!visible) {
+            return;
+        }
+        SearchQuery query = SearchQuery.of(input.getText().toString(), mode);
+        if (query.empty()) {
+            showHistory();
+            return;
+        }
+        if (!store.isReady()) {
+            showHint("正在编目全盘文件，稍候即可检索");
+            status.setText("正在编目…");
+            return;
+        }
+        if (searching) {
+            dirty = true;
+            return;
+        }
+        searching = true;
+        dirty = false;
+        final int gen = ++generation;
+        final FileFilterSpec filter = buildFilter();
+        final SortSpec sortSpec = buildSort();
+        final boolean relevanceFirst = sortMode == 0;
+        status.setText("检索中…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                long startedAt = System.currentTimeMillis();
+                final List<SearchHit> hits = store.search(query, filter, sortSpec,
+                        relevanceFirst, SEARCH_LIMIT);
+                final long cost = System.currentTimeMillis() - startedAt;
+                activity.runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        searching = false;
+                        apply(gen, hits, cost);
+                        if (dirty) {
+                            dirty = false;
+                            runSearch();
+                        }
+                    }
+                });
+            }
+        }, "lanjuan-search").start();
+    }
+
+    private void apply(int gen, List<SearchHit> hits, long cost) {
+        if (gen != generation || !visible) {
+            return;
+        }
+        historyScroll.setVisibility(View.GONE);
+        adapter.setHits(hits);
+        if (hits.isEmpty()) {
+            resultList.setVisibility(View.GONE);
+            showHint("未检出匹配的卷册\n试试更短的关键词，或切换匹配模式");
+            status.setText("未检出结果 · 用时 " + cost + " ms");
+        } else {
+            hint.setVisibility(View.GONE);
+            resultList.setVisibility(View.VISIBLE);
+            resultList.setSelection(0);
+            String suffix = hits.size() >= SEARCH_LIMIT ? " · 仅显示前 " + SEARCH_LIMIT + " 项" : "";
+            status.setText("共 " + hits.size() + " 项 · 用时 " + cost + " ms" + suffix);
+        }
+    }
+
+    private FileFilterSpec buildFilter() {
+        FileFilterSpec filter = new FileFilterSpec();
+        if (typeKind != null) {
+            filter.kinds.add(typeKind);
+        }
+        if (dateMode > 0) {
+            filter.dateFrom = dateFrom();
+        }
+        switch (sizeMode) {
+            case 1:
+                filter.maxSize = MB - 1;
+                break;
+            case 2:
+                filter.minSize = MB;
+                filter.maxSize = 10 * MB;
+                break;
+            case 3:
+                filter.minSize = 10 * MB;
+                filter.maxSize = 100 * MB;
+                break;
+            case 4:
+                filter.minSize = 100 * MB;
+                filter.maxSize = GB;
+                break;
+            case 5:
+                filter.minSize = GB;
+                break;
+            default:
+                break;
+        }
+        return filter;
+    }
+
+    private SortSpec buildSort() {
+        switch (sortMode) {
+            case 1:
+                return new SortSpec(SortSpec.Field.DATE, false, true);
+            case 2:
+                return new SortSpec(SortSpec.Field.DATE, true, true);
+            case 3:
+                return new SortSpec(SortSpec.Field.SIZE, false, true);
+            case 4:
+                return new SortSpec(SortSpec.Field.SIZE, true, true);
+            case 5:
+                return new SortSpec(SortSpec.Field.NAME, true, true);
+            default:
+                return SortSpec.DEFAULT;
+        }
+    }
+
+    private long dateFrom() {
+        Calendar calendar = Calendar.getInstance();
+        calendar.set(Calendar.HOUR_OF_DAY, 0);
+        calendar.set(Calendar.MINUTE, 0);
+        calendar.set(Calendar.SECOND, 0);
+        calendar.set(Calendar.MILLISECOND, 0);
+        long today = calendar.getTimeInMillis();
+        switch (dateMode) {
+            case 1:
+                return today;
+            case 2:
+                return today - 6 * DAY;
+            case 3:
+                return today - 29 * DAY;
+            case 4:
+                calendar.set(Calendar.DAY_OF_YEAR, 1);
+                return calendar.getTimeInMillis();
+            default:
+                return 0;
+        }
+    }
+
+    private void openResult(FileEntry entry) {
+        remember(input.getText().toString());
+        hideKeyboard();
+        if (entry.directory) {
+            shell.openFolder(entry.path);
+        } else {
+            FileInfo.show(activity, entry);
+        }
+    }
+
+    // ---------------- 历史 ----------------
+
+    private void showHistory() {
+        generation++;
+        adapter.setHits(null);
+        resultList.setVisibility(View.GONE);
+        hint.setVisibility(View.GONE);
+        if (!store.isReady()) {
+            historyScroll.setVisibility(View.GONE);
+            showHint("正在编目全盘文件，稍候即可检索");
+            status.setText("正在编目…");
+            return;
+        }
+        historyScroll.setVisibility(View.VISIBLE);
+        buildHistory();
+        status.setText("索引 " + count(store.size()) + " 项 · 输入关键词开始检索");
+    }
+
+    private void buildHistory() {
+        historyBox.removeAllViews();
+        List<String> history = readHistory();
+        if (history.isEmpty()) {
+            TextView tip = new TextView(activity);
+            tip.setText("尚无检索记录\n\n检索会同时匹配文件名、扩展名、路径与拼音首字母；\n支持多关键词、\"引号短语\" 与 -排除词。");
+            tip.setTextSize(12);
+            tip.setTextColor(color(R.color.ink3));
+            tip.setLineSpacing(dp(5), 1f);
+            tip.setPadding(0, dp(16), 0, 0);
+            historyBox.addView(tip);
+            return;
+        }
+        LinearLayout titleRow = new LinearLayout(activity);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = new TextView(activity);
+        title.setText("最近检索");
+        title.setTextSize(11);
+        title.setTextColor(color(R.color.ink3));
+        title.setLetterSpacing(0.12f);
+        titleRow.addView(title, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView clearAll = new TextView(activity);
+        clearAll.setText("清空");
+        clearAll.setTextSize(11);
+        clearAll.setTextColor(color(R.color.jade));
+        clearAll.setPadding(dp(10), dp(4), dp(2), dp(4));
+        clearAll.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                saveHistory(new ArrayList<String>());
+                buildHistory();
+            }
+        });
+        titleRow.addView(clearAll);
+        historyBox.addView(titleRow, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        for (final String item : history) {
+            View line = new View(activity);
+            line.setBackgroundColor(color(R.color.lineSoft));
+            LinearLayout.LayoutParams lineParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, 1);
+            lineParams.topMargin = dp(2);
+            historyBox.addView(line, lineParams);
+
+            TextView row = new TextView(activity);
+            row.setText(item);
+            row.setTextSize(14);
+            row.setTextColor(color(R.color.ink2));
+            row.setSingleLine(true);
+            row.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            row.setPadding(dp(2), dp(11), dp(2), dp(11));
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    input.setText(item);
+                    input.setSelection(item.length());
+                    handler.removeCallbacks(pendingSearch);
+                    runSearch();
+                }
+            });
+            historyBox.addView(row, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
+    }
+
+    private List<String> readHistory() {
+        List<String> list = new ArrayList<>();
+        String raw = prefs.getString(KEY_HISTORY, "");
+        if (raw == null || raw.isEmpty()) {
+            return list;
+        }
+        for (String part : raw.split("\n")) {
+            String item = part.trim();
+            if (!item.isEmpty()) {
+                list.add(item);
+            }
+        }
+        return list;
+    }
+
+    private void remember(String text) {
+        String item = text == null ? "" : text.trim();
+        if (item.isEmpty()) {
+            return;
+        }
+        List<String> list = readHistory();
+        list.remove(item);
+        list.add(0, item);
+        while (list.size() > 10) {
+            list.remove(list.size() - 1);
+        }
+        saveHistory(list);
+    }
+
+    private void saveHistory(List<String> list) {
+        StringBuilder sb = new StringBuilder();
+        for (String item : list) {
+            if (sb.length() > 0) {
+                sb.append('\n');
+            }
+            sb.append(item);
+        }
+        prefs.edit().putString(KEY_HISTORY, sb.toString()).apply();
+    }
+
+    // ---------------- 芯片 ----------------
+
+    private LinearLayout createModeChips() {
+        SearchQuery.Mode[] modes = SearchQuery.Mode.values();
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < modes.length; i++) {
+            final int index = i;
+            TextView chip = chip(modes[i].label);
+            modeChips[i] = chip;
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    mode = SearchQuery.Mode.values()[index];
+                    updateChips();
+                    handler.removeCallbacks(pendingSearch);
+                    runSearch();
+                }
+            });
+            addChip(row, chip, i == 0 ? 14 : 0, i == 0 ? 0 : 7);
+        }
+        return row;
+    }
+
+    private HorizontalScrollView chipRow(LinearLayout inner) {
+        inner.setPadding(0, dp(3), 0, dp(2));
+        HorizontalScrollView scroll = new HorizontalScrollView(activity);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.addView(inner, new HorizontalScrollView.LayoutParams(
+                HorizontalScrollView.LayoutParams.WRAP_CONTENT,
+                HorizontalScrollView.LayoutParams.WRAP_CONTENT));
+        return scroll;
+    }
+
+    private TextView chip(String text) {
+        TextView chip = new TextView(activity);
+        chip.setText(text);
+        chip.setTextSize(11);
+        chip.setSingleLine(true);
+        chip.setGravity(Gravity.CENTER);
+        chip.setPadding(dp(11), dp(5), dp(11), dp(5));
+        Ui.styleChip(chip, false);
+        return chip;
+    }
+
+    private void addChip(LinearLayout row, TextView chip, int start, int gap) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        params.setMarginStart(dp(start));
+        params.setMarginEnd(dp(gap));
+        row.addView(chip, params);
+    }
+
+    private void bindFilters() {
+        chipType.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                int checked = 0;
+                for (int i = 1; i < TYPE_KINDS.length; i++) {
+                    if (TYPE_KINDS[i] == typeKind) {
+                        checked = i;
+                    }
+                }
+                Dialogs.choose(activity, "按类型筛选", TYPE_LABELS, checked, new Dialogs.Chooser() {
+                    @Override
+                    public void onChosen(int index) {
+                        typeKind = TYPE_KINDS[index];
+                        updateChips();
+                        rerun();
+                    }
+                });
+            }
+        });
+        chipDate.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Dialogs.choose(activity, "按日期筛选", DATE_LABELS, dateMode, new Dialogs.Chooser() {
+                    @Override
+                    public void onChosen(int index) {
+                        dateMode = index;
+                        updateChips();
+                        rerun();
+                    }
+                });
+            }
+        });
+        chipSize.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Dialogs.choose(activity, "按大小筛选", SIZE_LABELS, sizeMode, new Dialogs.Chooser() {
+                    @Override
+                    public void onChosen(int index) {
+                        sizeMode = index;
+                        updateChips();
+                        rerun();
+                    }
+                });
+            }
+        });
+        chipSort.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Dialogs.choose(activity, "结果排序", SORT_LABELS, sortMode, new Dialogs.Chooser() {
+                    @Override
+                    public void onChosen(int index) {
+                        sortMode = index;
+                        updateChips();
+                        rerun();
+                    }
+                });
+            }
+        });
+    }
+
+    private void rerun() {
+        if (input.getText().length() == 0) {
+            showHistory();
+        } else {
+            handler.removeCallbacks(pendingSearch);
+            runSearch();
+        }
+    }
+
+    private void updateChips() {
+        for (int i = 0; i < modeChips.length; i++) {
+            Ui.styleChip(modeChips[i], i == mode.ordinal());
+        }
+        chipType.setText(typeKind == null ? "类型" : typeKind.label);
+        Ui.styleChip(chipType, typeKind != null);
+        chipDate.setText(dateMode == 0 ? "日期" : DATE_LABELS[dateMode]);
+        Ui.styleChip(chipDate, dateMode > 0);
+        chipSize.setText(sizeMode == 0 ? "大小" : SIZE_LABELS[sizeMode]);
+        Ui.styleChip(chipSize, sizeMode > 0);
+        chipSort.setText(sortMode == 0 ? "排序" : SORT_LABELS[sortMode]);
+        Ui.styleChip(chipSort, sortMode > 0);
+    }
+
+    private void showHint(String text) {
+        resultList.setVisibility(View.GONE);
+        historyScroll.setVisibility(View.GONE);
+        hint.setText(text);
+        hint.setVisibility(View.VISIBLE);
+    }
+
+    private int dp(float value) {
+        return Ui.dp(activity, value);
+    }
+
+    private int color(int id) {
+        return activity.getResources().getColor(id);
+    }
+
+    private static String count(int value) {
+        return String.format(Locale.US, "%,d", value);
+    }
+}
