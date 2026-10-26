@@ -1,17 +1,28 @@
 package com.lrtwjhs.lanjuan.ui;
 
 import android.app.Activity;
-import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.Context;
-import android.content.DialogInterface;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
-import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import com.lrtwjhs.lanjuan.R;
 
 /**
- * 统一的对话框封装：单项选择、文字输入、确认与信息提示。
+ * 统一的对话框封装：选项列表、文字输入、确认与信息提示。
+ * 全部采用宣纸卡片样式，与主界面保持一致。
  *
  * Author: 一苇杭之 · Copyright @Lrtwjhs
  */
@@ -26,89 +37,333 @@ public final class Dialogs {
         boolean onInput(String text);
     }
 
+    private static final int CARD_MAX_WIDTH = 400;
+    private static final int ROW_HEIGHT = 47;
+
     private Dialogs() {
     }
 
     /** 单选列表，checked 为当前项（-1 表示无） */
     public static void choose(Activity activity, String title, String[] items, int checked,
                               final Chooser chooser) {
-        new AlertDialog.Builder(activity)
-                .setTitle(title)
-                .setSingleChoiceItems(items, checked, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        dialog.dismiss();
-                        chooser.onChosen(which);
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
+        if (items == null || items.length == 0) {
+            return;
+        }
+        final Card card = card(activity, title);
+        LinearLayout column = card.column;
+        addDivider(activity, column);
+
+        LimitedScrollView scroll = new LimitedScrollView(activity,
+                (int) (activity.getResources().getDisplayMetrics().heightPixels * 0.6f));
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setFillViewport(false);
+
+        LinearLayout list = new LinearLayout(activity);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(0, Ui.dp(activity, 5), 0, Ui.dp(activity, 5));
+
+        for (int i = 0; i < items.length; i++) {
+            final int index = i;
+            final boolean on = i == checked;
+
+            LinearLayout row = new LinearLayout(activity);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(Ui.dp(activity, ROW_HEIGHT));
+            row.setPadding(Ui.dp(activity, 20), Ui.dp(activity, 10),
+                    Ui.dp(activity, 18), Ui.dp(activity, 10));
+            pressable(row, activity);
+
+            TextView label = new TextView(activity);
+            label.setText(items[i]);
+            label.setTextSize(14);
+            label.setSingleLine(true);
+            label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            label.setTextColor(color(activity, on ? R.color.jade : R.color.ink));
+            row.addView(label, new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            View dot = new View(activity);
+            if (on) {
+                dot.setBackgroundResource(R.drawable.bg_dot);
+            }
+            LinearLayout.LayoutParams dotParams = new LinearLayout.LayoutParams(
+                    Ui.dp(activity, 7), Ui.dp(activity, 7));
+            dotParams.setMarginStart(Ui.dp(activity, 10));
+            row.addView(dot, dotParams);
+
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    card.dialog.dismiss();
+                    chooser.onChosen(index);
+                }
+            });
+            list.addView(row, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
+
+        scroll.addView(list, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        column.addView(scroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        addDivider(activity, column);
+        addCancel(activity, card, "取消");
+        show(activity, card);
     }
 
     public static void message(Activity activity, String title, String text) {
-        new AlertDialog.Builder(activity)
-                .setTitle(title)
-                .setMessage(text)
-                .setPositiveButton("知道了", null)
-                .show();
+        final Card card = card(activity, title);
+        card.column.addView(body(activity, text), new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        addDivider(activity, card.column);
+        TextView ok = action(activity, "知道了", color(activity, R.color.jade));
+        ok.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                card.dialog.dismiss();
+            }
+        });
+        card.column.addView(ok, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(activity, ROW_HEIGHT)));
+        show(activity, card);
     }
 
     public static void confirm(Activity activity, String title, String text, String positive,
                                final Runnable action) {
-        new AlertDialog.Builder(activity)
-                .setTitle(title)
-                .setMessage(text)
-                .setPositiveButton(positive, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        action.run();
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
+        final Card card = card(activity, title);
+        card.column.addView(body(activity, text), new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        addDivider(activity, card.column);
+
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+
+        TextView cancel = action(activity, "取消", color(activity, R.color.ink2));
+        cancel.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                card.dialog.dismiss();
+            }
+        });
+        row.addView(cancel, new LinearLayout.LayoutParams(0, Ui.dp(activity, ROW_HEIGHT), 1f));
+
+        View split = new View(activity);
+        split.setBackgroundColor(color(activity, R.color.lineSoft));
+        row.addView(split, new LinearLayout.LayoutParams(Ui.dp(activity, 1),
+                Ui.dp(activity, ROW_HEIGHT)));
+
+        int positiveColor = "删除".equals(positive)
+                ? color(activity, R.color.vermilion) : color(activity, R.color.jade);
+        TextView ok = action(activity, positive, positiveColor);
+        ok.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                card.dialog.dismiss();
+                action.run();
+            }
+        });
+        row.addView(ok, new LinearLayout.LayoutParams(0, Ui.dp(activity, ROW_HEIGHT), 1f));
+
+        card.column.addView(row, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        show(activity, card);
     }
 
     /** 单行文字输入，确定后走校验回调 */
     public static void input(Activity activity, String title, String initial, String hint,
                              final InputHandler handler) {
+        final Card card = card(activity, title);
+
         final EditText edit = new EditText(activity);
         edit.setSingleLine(true);
         edit.setText(initial);
         edit.setHint(hint);
         edit.setSelection(edit.getText().length());
+        edit.setTextSize(15);
+        edit.setTextColor(color(activity, R.color.ink));
+        edit.setHintTextColor(color(activity, R.color.ink3));
+        edit.setBackground(null);
+        edit.setPadding(Ui.dp(activity, 20), Ui.dp(activity, 2),
+                Ui.dp(activity, 20), Ui.dp(activity, 12));
+        card.column.addView(edit, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        int pad = Ui.dp(activity, 20);
-        FrameLayout box = new FrameLayout(activity);
-        box.setPadding(pad, Ui.dp(activity, 6), pad, 0);
-        box.addView(edit, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        addDivider(activity, card.column);
 
-        final AlertDialog dialog = new AlertDialog.Builder(activity)
-                .setTitle(title)
-                .setView(box)
-                .setPositiveButton("确定", null)
-                .setNegativeButton("取消", null)
-                .create();
-        dialog.setOnShowListener(new DialogInterface.OnShowListener() {
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+
+        TextView cancel = action(activity, "取消", color(activity, R.color.ink2));
+        cancel.setOnClickListener(new View.OnClickListener() {
             @Override
-            public void onShow(DialogInterface d) {
-                dialog.getButton(DialogInterface.BUTTON_POSITIVE)
-                        .setOnClickListener(new View.OnClickListener() {
-                            @Override
-                            public void onClick(View v) {
-                                if (handler.onInput(edit.getText().toString())) {
-                                    dialog.dismiss();
-                                }
-                            }
-                        });
-                edit.requestFocus();
-                InputMethodManager imm = (InputMethodManager) activity
+            public void onClick(View v) {
+                card.dialog.dismiss();
+            }
+        });
+        row.addView(cancel, new LinearLayout.LayoutParams(0, Ui.dp(activity, ROW_HEIGHT), 1f));
+
+        View split = new View(activity);
+        split.setBackgroundColor(color(activity, R.color.lineSoft));
+        row.addView(split, new LinearLayout.LayoutParams(Ui.dp(activity, 1),
+                Ui.dp(activity, ROW_HEIGHT)));
+
+        TextView ok = action(activity, "确定", color(activity, R.color.jade));
+        ok.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (handler.onInput(edit.getText().toString())) {
+                    card.dialog.dismiss();
+                }
+            }
+        });
+        row.addView(ok, new LinearLayout.LayoutParams(0, Ui.dp(activity, ROW_HEIGHT), 1f));
+
+        card.column.addView(row, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        show(activity, card);
+
+        edit.requestFocus();
+        edit.post(new Runnable() {
+            @Override
+            public void run() {
+                InputMethodManager imm = (InputMethodManager) edit.getContext()
                         .getSystemService(Context.INPUT_METHOD_SERVICE);
                 if (imm != null) {
                     imm.showSoftInput(edit, InputMethodManager.SHOW_IMPLICIT);
                 }
             }
         });
-        dialog.show();
+    }
+
+    // ---------------- 卡片与控件 ----------------
+
+    private static final class Card {
+        Dialog dialog;
+        LinearLayout column;
+    }
+
+    private static Card card(Activity activity, String title) {
+        Card card = new Card();
+
+        Dialog dialog = new Dialog(activity);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setCanceledOnTouchOutside(true);
+
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            WindowManager.LayoutParams params = window.getAttributes();
+            params.dimAmount = 0.45f;
+            window.setAttributes(params);
+        }
+
+        LinearLayout column = new LinearLayout(activity);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.setBackgroundResource(R.drawable.bg_card);
+        dialog.setContentView(column, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        card.dialog = dialog;
+        card.column = column;
+
+        if (title != null && title.length() > 0) {
+            TextView heading = new TextView(activity);
+            heading.setText(title);
+            heading.setTextSize(15);
+            heading.setTextColor(color(activity, R.color.ink));
+            heading.setTypeface(Typeface.create("serif", Typeface.NORMAL));
+            heading.setSingleLine(true);
+            heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            heading.setPadding(Ui.dp(activity, 20), Ui.dp(activity, 16),
+                    Ui.dp(activity, 20), Ui.dp(activity, 13));
+            column.addView(heading, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
+        return card;
+    }
+
+    private static void show(Activity activity, Card card) {
+        card.dialog.show();
+        Window window = card.dialog.getWindow();
+        if (window == null) {
+            return;
+        }
+        int screen = activity.getResources().getDisplayMetrics().widthPixels;
+        int width = Math.min(Ui.dp(activity, CARD_MAX_WIDTH), screen - Ui.dp(activity, 48));
+        window.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT);
+    }
+
+    private static void addDivider(Activity activity, LinearLayout column) {
+        View line = new View(activity);
+        line.setBackgroundColor(color(activity, R.color.lineSoft));
+        column.addView(line, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(activity, 1)));
+    }
+
+    private static void addCancel(final Activity activity, final Card card, String label) {
+        TextView cancel = action(activity, label, color(activity, R.color.ink2));
+        cancel.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                card.dialog.dismiss();
+            }
+        });
+        card.column.addView(cancel, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(activity, ROW_HEIGHT)));
+    }
+
+    private static TextView body(Activity activity, String text) {
+        TextView view = new TextView(activity);
+        view.setText(text);
+        view.setTextSize(13);
+        view.setTextColor(color(activity, R.color.ink2));
+        view.setLineSpacing(Ui.dp(activity, 4), 1f);
+        view.setPadding(Ui.dp(activity, 20), 0, Ui.dp(activity, 20), Ui.dp(activity, 18));
+        return view;
+    }
+
+    private static TextView action(Activity activity, String label, int textColor) {
+        TextView view = new TextView(activity);
+        view.setText(label);
+        view.setTextSize(14);
+        view.setTextColor(textColor);
+        view.setGravity(Gravity.CENTER);
+        view.setSingleLine(true);
+        pressable(view, activity);
+        return view;
+    }
+
+    private static void pressable(View view, Activity activity) {
+        TypedValue value = new TypedValue();
+        if (activity.getTheme().resolveAttribute(
+                android.R.attr.selectableItemBackground, value, true)) {
+            view.setBackgroundResource(value.resourceId);
+        }
+    }
+
+    private static int color(Activity activity, int resource) {
+        return activity.getResources().getColor(resource);
+    }
+
+    /** 限制最大高度的滚动容器，避免长列表撑出屏幕 */
+    private static final class LimitedScrollView extends ScrollView {
+        private final int maxHeight;
+
+        LimitedScrollView(Context context, int maxHeight) {
+            super(context);
+            this.maxHeight = maxHeight;
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+            if (getMeasuredHeight() > maxHeight) {
+                setMeasuredDimension(getMeasuredWidth(), maxHeight);
+            }
+        }
     }
 }
