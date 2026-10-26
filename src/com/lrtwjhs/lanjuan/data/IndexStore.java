@@ -15,11 +15,14 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 索引仓：负责快照的载入/落盘、检索入口与分类统计。
@@ -42,7 +45,10 @@ public final class IndexStore {
 
     private final File snapshotFile;
     private final File snapshotTemp;
+    private final File snapshotBackup;
     private final Object saveLock = new Object();
+    private final Object callbackLock = new Object();
+    private final List<Callback> waiting = new ArrayList<>();
     private final FileIndexer indexer = new FileIndexer();
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile List<FileEntry> entries = Collections.emptyList();
@@ -50,12 +56,17 @@ public final class IndexStore {
     private volatile boolean ready = false;
     private volatile boolean loading = false;
     private volatile int scanGeneration = 0;
+    private volatile boolean rescanQueued = false;
     private volatile List<FileEntry> statsSource;
     private volatile Map<FileKind, long[]> statsCache;
+    /** 落盘序号：只允许较新的快照覆盖较旧的快照，均受 saveLock 保护 */
+    private int saveSeq = 0;
+    private int writtenSeq = 0;
 
     private IndexStore(File filesDir) {
         snapshotFile = new File(filesDir, SNAPSHOT_NAME);
         snapshotTemp = new File(filesDir, SNAPSHOT_NAME + ".tmp");
+        snapshotBackup = new File(filesDir, SNAPSHOT_NAME + ".bak");
     }
 
     public static IndexStore get(android.content.Context context) {
@@ -91,7 +102,8 @@ public final class IndexStore {
             callback.onReady();
             return;
         }
-        if (loading) {
+        register(callback);
+        if (loading || indexer.running()) {
             return;
         }
         loading = true;
@@ -101,55 +113,120 @@ public final class IndexStore {
                 @Override
                 public void run() {
                     com.lrtwjhs.lanjuan.core.IndexCodec.Snapshot snapshot = loadSnapshot();
-                    loading = false;
-                    if (snapshot != null) {
+                    if (snapshot != null && generation == scanGeneration) {
                         // 载入期间若已开始重扫，则不覆盖新结果
-                        if (generation == scanGeneration) {
-                            entries = snapshot.entries;
-                            snapshotSavedAt = snapshot.savedAt;
-                            ready = true;
-                        }
+                        entries = snapshot.entries;
+                        snapshotSavedAt = snapshot.savedAt;
+                        ready = true;
+                        loading = false;
                         main.post(new Runnable() {
                             @Override
                             public void run() {
-                                callback.onReady();
+                                notifyReady();
                             }
                         });
                         return;
                     }
-                    rescan(context, callback);
+                    loading = false;
+                    if (ready) {
+                        main.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                notifyReady();
+                            }
+                        });
+                    } else {
+                        main.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                startScan(context);
+                            }
+                        });
+                    }
                 }
             }, "lanjuan-index-load").start();
         } else {
             loading = false;
-            rescan(context, callback);
+            startScan(context);
         }
     }
 
     /** 强制全盘重扫 */
     public void rescan(final android.content.Context context, final Callback callback) {
+        register(callback);
         if (indexer.running()) {
+            rescanQueued = true;
             return;
         }
-        scanGeneration++;
-        indexer.start(context.getApplicationContext(),
-                StorageRoots.list(context.getApplicationContext()), new FileIndexer.Listener() {
-                    @Override
-                    public void onProgress(int scanned, String currentDir) {
-                        callback.onProgress(scanned, currentDir);
-                    }
+        startScan(context);
+    }
 
-                    @Override
-                    public void onFinished(boolean cancelled, List<FileEntry> result, long costMillis) {
-                        if (!cancelled) {
-                            entries = result;
-                            snapshotSavedAt = System.currentTimeMillis();
-                            ready = true;
-                            saveSnapshotInBackground(result);
-                        }
-                        callback.onReady();
-                    }
-                });
+    private void register(Callback callback) {
+        if (callback == null) {
+            return;
+        }
+        synchronized (callbackLock) {
+            if (!waiting.contains(callback)) {
+                waiting.add(callback);
+            }
+        }
+    }
+
+    /** 主线程：把所有等待者一次性唤醒，避免重复登记的回调丢失 */
+    private void notifyReady() {
+        if (!ready) {
+            return;
+        }
+        List<Callback> batch;
+        synchronized (callbackLock) {
+            if (waiting.isEmpty()) {
+                return;
+            }
+            batch = new ArrayList<>(waiting);
+            waiting.clear();
+        }
+        for (Callback callback : batch) {
+            callback.onReady();
+        }
+    }
+
+    /** 主线程调用：启动一次扫描，结束后广播就绪并支持排队中的重扫 */
+    private void startScan(final android.content.Context context) {
+        if (indexer.running()) {
+            rescanQueued = true;
+            return;
+        }
+        final android.content.Context app = context.getApplicationContext();
+        loading = false;
+        scanGeneration++;
+        indexer.start(app, StorageRoots.list(app), new FileIndexer.Listener() {
+            @Override
+            public void onProgress(int scanned, String currentDir) {
+                List<Callback> batch;
+                synchronized (callbackLock) {
+                    batch = new ArrayList<>(waiting);
+                }
+                for (Callback callback : batch) {
+                    callback.onProgress(scanned, currentDir);
+                }
+            }
+
+            @Override
+            public void onFinished(boolean cancelled, List<FileEntry> result, long costMillis) {
+                if (!cancelled) {
+                    entries = result;
+                    snapshotSavedAt = System.currentTimeMillis();
+                    ready = true;
+                    persist();
+                }
+                if (rescanQueued) {
+                    rescanQueued = false;
+                    startScan(context);
+                    return;
+                }
+                notifyReady();
+            }
+        });
     }
 
     public void cancelScan() {
@@ -180,19 +257,29 @@ public final class IndexStore {
         }
     }
 
-    private void saveSnapshotInBackground(final List<FileEntry> data) {
+    /** 串行落盘当前最新的内存索引，只允许较新的请求覆盖较旧的请求 */
+    private void saveSnapshotInBackground() {
+        final int seq;
+        synchronized (saveLock) {
+            seq = ++saveSeq;
+        }
         new Thread(new Runnable() {
             @Override
             public void run() {
-                // 多次操作可能连续触发落盘，串行化避免临时文件互相覆盖
                 synchronized (saveLock) {
-                    writeSnapshot(data);
+                    if (seq <= writtenSeq) {
+                        return;
+                    }
+                    if (writeSnapshot(entries)) {
+                        writtenSeq = seq;
+                    }
                 }
             }
         }, "lanjuan-index-save").start();
     }
 
-    private void writeSnapshot(List<FileEntry> data) {
+    /** 先写临时文件，旧的正式快照改名为备份，成功后才删备份；失败则回滚 */
+    private boolean writeSnapshot(List<FileEntry> data) {
         FileOutputStream out = null;
         try {
             out = new FileOutputStream(snapshotTemp);
@@ -200,12 +287,23 @@ public final class IndexStore {
             out.flush();
             out.close();
             out = null;
-            if (snapshotFile.exists() && !snapshotFile.delete()) {
-                return;
+            if (snapshotBackup.exists() && !snapshotBackup.delete()) {
+                return false;
             }
-            snapshotTemp.renameTo(snapshotFile);
+            if (snapshotFile.exists() && !snapshotFile.renameTo(snapshotBackup)) {
+                return false;
+            }
+            if (!snapshotTemp.renameTo(snapshotFile)) {
+                if (snapshotBackup.exists()) {
+                    snapshotBackup.renameTo(snapshotFile);
+                }
+                return false;
+            }
+            snapshotBackup.delete();
+            return true;
         } catch (IOException ignored) {
             // 落盘失败不影响本次会话使用内存索引
+            return false;
         } finally {
             closeQuietly(out);
         }
@@ -213,20 +311,11 @@ public final class IndexStore {
 
     /** 文件操作后立即把内存索引落盘，避免重启后仍读到旧快照 */
     public void persist() {
-        final List<FileEntry> data = entries;
-        if (!ready || data.isEmpty()) {
+        if (!ready) {
             return;
         }
         snapshotSavedAt = System.currentTimeMillis();
-        saveSnapshotInBackground(data);
-    }
-
-    public void clearSnapshot() {
-        snapshotFile.delete();
-        snapshotTemp.delete();
-        entries = Collections.emptyList();
-        ready = false;
-        snapshotSavedAt = 0;
+        saveSnapshotInBackground();
     }
 
     // ---------------- 检索与统计 ----------------
@@ -353,51 +442,86 @@ public final class IndexStore {
             return;
         }
         List<FileEntry> added = new ArrayList<>();
-        java.util.ArrayDeque<File> queue = new java.util.ArrayDeque<>();
-        queue.add(root);
-        while (!queue.isEmpty()) {
-            File dir = queue.poll();
-            File[] children;
-            try {
-                children = dir.listFiles();
-            } catch (Exception e) {
-                continue;
+        Set<String> seen = new HashSet<>();
+        synchronized (this) {
+            for (FileEntry entry : entries) {
+                seen.add(entry.path);
             }
-            if (children == null) {
-                continue;
+        }
+        if (isDirectory(root)) {
+            String rootPath = root.getAbsolutePath();
+            if (root.getName().startsWith(".") || FileIndexer.skipDirectory(rootPath)) {
+                return;
             }
-            for (File child : children) {
-                String name = child.getName();
-                boolean isDir;
+            if (seen.add(rootPath)) {
+                added.add(entryOf(root, true));
+            }
+            ArrayDeque<File> queue = new ArrayDeque<>();
+            queue.add(root);
+            while (!queue.isEmpty()) {
+                File dir = queue.poll();
+                File[] children;
                 try {
-                    isDir = child.isDirectory();
+                    children = dir.listFiles();
                 } catch (Exception e) {
-                    isDir = false;
+                    continue;
                 }
-                if (isDir) {
-                    if (name.startsWith(".")
-                            || FileIndexer.skipDirectory(child.getAbsolutePath())) {
+                if (children == null) {
+                    continue;
+                }
+                for (File child : children) {
+                    String path = child.getAbsolutePath();
+                    boolean isDir = isDirectory(child);
+                    if (isDir && (child.getName().startsWith(".")
+                            || FileIndexer.skipDirectory(path))) {
                         continue;
                     }
-                    queue.add(child);
-                    added.add(new FileEntry(name, child.getAbsolutePath(), true, 0,
-                            child.lastModified()));
-                } else {
-                    added.add(new FileEntry(name, child.getAbsolutePath(), false,
-                            Math.max(0, child.length()), child.lastModified()));
+                    if (!seen.add(path)) {
+                        continue;
+                    }
+                    added.add(entryOf(child, isDir));
+                    if (isDir) {
+                        queue.add(child);
+                    }
                 }
             }
+        } else if (seen.add(root.getAbsolutePath())) {
+            added.add(entryOf(root, false));
         }
         if (added.isEmpty()) {
             return;
         }
         synchronized (this) {
             List<FileEntry> merged = new ArrayList<>(entries.size() + added.size());
-            merged.addAll(entries);
-            merged.addAll(added);
+            Set<String> existing = new HashSet<>();
+            for (FileEntry entry : entries) {
+                existing.add(entry.path);
+                merged.add(entry);
+            }
+            for (FileEntry entry : added) {
+                if (existing.add(entry.path)) {
+                    merged.add(entry);
+                }
+            }
+            if (merged.size() == entries.size()) {
+                return;
+            }
             entries = merged;
             statsSource = null;
             statsCache = null;
+        }
+    }
+
+    private static FileEntry entryOf(File file, boolean directory) {
+        return new FileEntry(file.getName(), file.getAbsolutePath(), directory,
+                directory ? 0 : Math.max(0, file.length()), file.lastModified());
+    }
+
+    private static boolean isDirectory(File file) {
+        try {
+            return file.isDirectory();
+        } catch (Exception e) {
+            return false;
         }
     }
 

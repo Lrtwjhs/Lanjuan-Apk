@@ -38,6 +38,8 @@ public final class FileIndexer {
     private final Handler main = new Handler(Looper.getMainLooper());
     private Thread worker;
     private volatile boolean running;
+    /** 条目数触顶时置真：结果不完整，不能当作完整快照落盘 */
+    private volatile boolean truncated;
 
     public boolean running() {
         return running;
@@ -56,6 +58,7 @@ public final class FileIndexer {
         }
         running = true;
         cancelled.set(false);
+        truncated = false;
         final long startedAt = System.currentTimeMillis();
         worker = new Thread(new Runnable() {
             @Override
@@ -66,7 +69,7 @@ public final class FileIndexer {
                 } catch (Exception ignored) {
                     // 任何扫描异常都不应导致界面崩溃
                 }
-                final boolean wasCancelled = cancelled.get();
+                final boolean wasCancelled = cancelled.get() || truncated;
                 final List<FileEntry> result = entries;
                 final long cost = System.currentTimeMillis() - startedAt;
                 running = false;
@@ -115,13 +118,11 @@ public final class FileIndexer {
                     return;
                 }
                 String name = child.getName();
-                if (name.startsWith(".")) {
-                    // 隐藏目录不扫，避免把缓存与回收站吞进索引；隐藏文件保留，由筛选层决定是否显示
-                    if (isDirectory(child)) {
-                        continue;
-                    }
-                }
                 boolean isDir = isDirectory(child);
+                if (isDir && name.startsWith(".")) {
+                    // 隐藏目录不扫，避免把缓存与回收站吞进索引；隐藏文件保留，由筛选层决定是否显示
+                    continue;
+                }
                 if (isDir) {
                     if (skipDirectory(child.getAbsolutePath())) {
                         continue;
@@ -135,6 +136,7 @@ public final class FileIndexer {
                             Math.max(0, child.length()), child.lastModified()));
                 }
                 if (out.size() >= MAX_ENTRIES) {
+                    truncated = true;
                     return;
                 }
                 if (out.size() % PROGRESS_STEP == 0) {
