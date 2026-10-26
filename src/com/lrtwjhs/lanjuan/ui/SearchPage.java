@@ -474,9 +474,9 @@ public final class SearchPage {
         }
     }
 
-    /** 长按结果：打开、分享、定位所在目录或查看详细信息 */
+    /** 长按结果：打开、分享、定位、重命名、删除或查看详细信息 */
     private void showResultMenu(final FileEntry entry) {
-        String[] actions = {"打开", "分享", "所在目录", "详细信息"};
+        String[] actions = {"打开", "分享", "所在目录", "重命名", "删除", "详细信息"};
         Dialogs.choose(activity, entry.name, actions, -1, new Dialogs.Chooser() {
             @Override
             public void onChosen(int index) {
@@ -499,6 +499,22 @@ public final class SearchPage {
                     }
                 } else if (index == 2) {
                     shell.openFolder(entry.parentPath());
+                } else if (index == 3) {
+                    FileOps.rename(activity, entry, new FileOps.Done() {
+                        @Override
+                        public void onDone() {
+                            runSearch();
+                        }
+                    });
+                } else if (index == 4) {
+                    List<File> files = new ArrayList<>();
+                    files.add(file);
+                    FileOps.delete(activity, files, new FileOps.Done() {
+                        @Override
+                        public void onDone() {
+                            runSearch();
+                        }
+                    });
                 } else {
                     FileInfo.show(activity, file);
                 }

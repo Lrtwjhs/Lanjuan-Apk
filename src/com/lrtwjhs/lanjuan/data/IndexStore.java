@@ -269,6 +269,66 @@ public final class IndexStore {
         return stats;
     }
 
+    /** 重命名或移动成功后同步索引路径，避免检索结果停留在旧名字 */
+    public void renamePath(String oldPath, String newPath) {
+        if (oldPath == null || newPath == null || oldPath.equals(newPath)) {
+            return;
+        }
+        synchronized (this) {
+            List<FileEntry> source = entries;
+            if (source.isEmpty()) {
+                return;
+            }
+            List<FileEntry> updated = new ArrayList<>(source.size());
+            boolean changed = false;
+            for (FileEntry entry : source) {
+                String path = entry.path;
+                if (path.equals(oldPath) || path.startsWith(oldPath + "/")) {
+                    String replaced = newPath + path.substring(oldPath.length());
+                    int cut = replaced.lastIndexOf('/');
+                    String name = cut < 0 ? replaced : replaced.substring(cut + 1);
+                    updated.add(new FileEntry(name, replaced, entry.directory,
+                            entry.size, entry.modified));
+                    changed = true;
+                } else {
+                    updated.add(entry);
+                }
+            }
+            if (changed) {
+                entries = updated;
+                statsSource = null;
+                statsCache = null;
+            }
+        }
+    }
+
+    /** 删除成功后从索引中摘除对应记录 */
+    public void removePath(String path) {
+        if (path == null || path.isEmpty()) {
+            return;
+        }
+        synchronized (this) {
+            List<FileEntry> source = entries;
+            if (source.isEmpty()) {
+                return;
+            }
+            List<FileEntry> updated = new ArrayList<>(source.size());
+            boolean changed = false;
+            for (FileEntry entry : source) {
+                if (entry.path.equals(path) || entry.path.startsWith(path + "/")) {
+                    changed = true;
+                } else {
+                    updated.add(entry);
+                }
+            }
+            if (changed) {
+                entries = updated;
+                statsSource = null;
+                statsCache = null;
+            }
+        }
+    }
+
     public long scannedAt() {
         return snapshotSavedAt;
     }

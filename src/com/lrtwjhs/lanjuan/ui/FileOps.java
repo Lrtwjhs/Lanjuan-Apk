@@ -14,6 +14,7 @@ import android.widget.TextView;
 import com.lrtwjhs.lanjuan.R;
 import com.lrtwjhs.lanjuan.core.FileEntry;
 import com.lrtwjhs.lanjuan.core.TypeRegistry;
+import com.lrtwjhs.lanjuan.data.IndexStore;
 import com.lrtwjhs.lanjuan.data.ShareProvider;
 
 import java.io.Closeable;
@@ -148,6 +149,8 @@ public final class FileOps {
                             @Override
                             public void run() {
                                 if (ok) {
+                                    IndexStore.get(activity).renamePath(
+                                            entry.path, target.getAbsolutePath());
                                     Ui.toast(activity, "已重命名为「" + target.getName() + "」");
                                     if (done != null) {
                                         done.onDone();
@@ -250,6 +253,12 @@ public final class FileOps {
                         activity.runOnUiThread(new Runnable() {
                             @Override
                             public void run() {
+                                IndexStore index = IndexStore.get(activity);
+                                for (File file : files) {
+                                    if (!file.exists()) {
+                                        index.removePath(file.getAbsolutePath());
+                                    }
+                                }
                                 if (failedCount > 0) {
                                     Ui.toast(activity, "已删除 " + deletedCount + " 项，"
                                             + failedCount + " 项删除失败");
