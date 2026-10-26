@@ -19,8 +19,8 @@ if (-not (Test-Path $Build)) {
     New-Item -ItemType Directory -Path $Build -Force | Out-Null
 }
 
-# variant A/B/C, see New-CloudPath
-$Variant = "C"
+# variant A/A1/A2/A3/B/C, see New-CloudPath
+$Variant = "A1"
 
 $paper = [System.Drawing.ColorTranslator]::FromHtml("#FDFBEC")
 $ink = [System.Drawing.ColorTranslator]::FromHtml("#2E3B34")
@@ -48,6 +48,29 @@ function New-CloudPath([string]$name) {
             $p.AddBezier(26, 46, 33, 39, 42, 39, 47, 44)
             $p.StartFigure()
             $p.AddBezier(52, 45, 58, 41, 66, 41, 71, 45.5)
+        }
+        "A1" {
+            # two long stacked sweeps, floating high
+            $p.StartFigure()
+            $p.AddBezier(24, 39, 31, 29, 45, 26, 56, 29.5)
+            $p.AddBezier(56, 29.5, 64, 32, 73, 30, 80, 35)
+            $p.StartFigure()
+            $p.AddBezier(31, 47, 37, 42.5, 44, 41.5, 50, 44)
+        }
+        "A2" {
+            # one long undulating line across the full width
+            $p.StartFigure()
+            $p.AddBezier(25, 42, 32, 31, 46, 26.5, 57, 30)
+            $p.AddBezier(57, 30, 65, 32.5, 74, 30, 81, 36)
+        }
+        "A3" {
+            # three short arcs, balanced left to right
+            $p.StartFigure()
+            $p.AddBezier(28, 38, 35, 30, 44, 29, 50, 34)
+            $p.StartFigure()
+            $p.AddBezier(54, 34, 60, 29, 68, 29, 73, 35)
+            $p.StartFigure()
+            $p.AddBezier(44, 45, 50, 41, 56, 41, 60, 45)
         }
         "B" {
             # wide, flat-bottomed cloud outline
@@ -107,7 +130,7 @@ function Draw-Glyph($g, [double]$scale, [double]$dx, [double]$dy, [string]$cloud
     $g.ScaleTransform([float]$scale, [float]$scale)
 
     $cloudPath = New-CloudPath $cloudVariant
-    $cloudPen = New-Object System.Drawing.Pen($gold, 2.8)
+    $cloudPen = New-Object System.Drawing.Pen($gold, 2.4)
     $cloudPen.LineJoin = [System.Drawing.Drawing2D.LineJoin]::Round
     $cloudPen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
     $cloudPen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
@@ -115,7 +138,7 @@ function Draw-Glyph($g, [double]$scale, [double]$dx, [double]$dy, [string]$cloud
     $cloudPen.Dispose()
     $cloudPath.Dispose()
 
-    $bookPen = New-Object System.Drawing.Pen($ink, 2.6)
+    $bookPen = New-Object System.Drawing.Pen($ink, 2.7)
     $bookPen.LineJoin = [System.Drawing.Drawing2D.LineJoin]::Round
     $bookPen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
     $bookPen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
@@ -167,15 +190,15 @@ $g3.Dispose()
 $preview.Save((Join-Path $Build "icon-preview.png"), [System.Drawing.Imaging.ImageFormat]::Png)
 $preview.Dispose()
 
-# side-by-side sheet for the three cloud variants
-$tile = 260
+# side-by-side sheet for the candidate variants (old A on the left as reference)
+$tile = 220
 $gap = 16
-$sheet = New-Object System.Drawing.Bitmap(($tile * 3 + $gap * 4), ($tile + $gap * 2))
+$names = @("A", "A1", "A2", "A3")
+$sheet = New-Object System.Drawing.Bitmap(($tile * $names.Count + $gap * ($names.Count + 1)), ($tile + $gap * 2))
 $gs = [System.Drawing.Graphics]::FromImage($sheet)
 $gs.Clear([System.Drawing.ColorTranslator]::FromHtml("#ECE7D6"))
 $labelFont = New-Object System.Drawing.Font("Segoe UI", 12)
 $labelBrush = New-Object System.Drawing.SolidBrush([System.Drawing.ColorTranslator]::FromHtml("#8A8574"))
-$names = @("A", "B", "C")
 for ($i = 0; $i -lt $names.Count; $i++) {
     $x = $gap + $i * ($tile + $gap)
     $tileBmp = New-Object System.Drawing.Bitmap($tile, $tile)
