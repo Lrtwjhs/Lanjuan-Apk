@@ -1,6 +1,7 @@
 package com.lrtwjhs.lanjuan;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
@@ -18,6 +19,7 @@ import com.lrtwjhs.lanjuan.data.IndexStore;
 import com.lrtwjhs.lanjuan.data.StorageAccess;
 import com.lrtwjhs.lanjuan.ui.Dialogs;
 import com.lrtwjhs.lanjuan.ui.FilesPage;
+import com.lrtwjhs.lanjuan.ui.SafPage;
 import com.lrtwjhs.lanjuan.ui.SearchPage;
 import com.lrtwjhs.lanjuan.ui.SettingsPage;
 import com.lrtwjhs.lanjuan.ui.TypesPage;
@@ -42,6 +44,7 @@ public class MainActivity extends Activity {
     private static final int TAB_TYPES = 1;
     private static final int TAB_SEARCH = 2;
     private static final int TAB_SETTINGS = 3;
+    private static final int REQUEST_SAF_TREE = 4201;
 
     private static final FileKind[] SEGMENT_ORDER = {
             FileKind.IMAGE, FileKind.VIDEO, FileKind.AUDIO, FileKind.DOCUMENT,
@@ -69,6 +72,7 @@ public class MainActivity extends Activity {
     private SearchPage searchPage;
     private TypesPage typesPage;
     private SettingsPage settingsPage;
+    private SafPage safPage;
     private int currentTab = TAB_FILES;
     private boolean permissionApplied = false;
 
@@ -153,6 +157,30 @@ public class MainActivity extends Activity {
         }
 
         @Override
+        public void openSaf() {
+            safPage.show();
+        }
+
+        @Override
+        public void toast(String text) {
+            Ui.toast(MainActivity.this, text);
+        }
+    };
+
+    private final SafPage.Shell safShell = new SafPage.Shell() {
+        @Override
+        public void pickTree() {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            try {
+                startActivityForResult(intent, REQUEST_SAF_TREE);
+            } catch (Exception e) {
+                Ui.toast(MainActivity.this, "系统不支持选择目录");
+            }
+        }
+
+        @Override
         public void toast(String text) {
             Ui.toast(MainActivity.this, text);
         }
@@ -186,6 +214,7 @@ public class MainActivity extends Activity {
         searchPage = new SearchPage(this, searchShell, contentHost, store);
         typesPage = new TypesPage(this, typesShell, contentHost, store);
         settingsPage = new SettingsPage(this, settingsShell, contentHost, store);
+        safPage = new SafPage(this, safShell, contentHost);
         filesPage.setShowHidden(settingsPage.isShowHidden());
 
         bindNav();
@@ -223,6 +252,10 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (safPage != null && safPage.isVisible()) {
+            safPage.handleBack();
+            return;
+        }
         if (currentTab == TAB_FILES && filesPage.cancelSelection()) {
             return;
         }
@@ -253,6 +286,18 @@ public class MainActivity extends Activity {
             } else {
                 Ui.toast(this, "未获授权，只能浏览应用自身目录");
             }
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_SAF_TREE) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                safPage.onTreePicked(data.getData());
+                safPage.show();
+            }
+            return;
         }
     }
 
@@ -331,6 +376,9 @@ public class MainActivity extends Activity {
 
     private void selectTab(int tab) {
         currentTab = tab;
+        if (safPage != null) {
+            safPage.hide();
+        }
         boolean filesTab = tab == TAB_FILES;
         chipScroll.setVisibility(filesTab ? View.VISIBLE : View.GONE);
         pathRow.setVisibility(filesTab ? View.VISIBLE : View.GONE);

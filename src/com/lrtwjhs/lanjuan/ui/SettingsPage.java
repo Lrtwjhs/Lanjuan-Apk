@@ -29,6 +29,8 @@ public final class SettingsPage {
 
         void rescan();
 
+        void openSaf();
+
         void toast(String text);
     }
 
@@ -107,6 +109,12 @@ public final class SettingsPage {
                 }
             });
         }
+        addAction(access, "SAF 目录兜底浏览", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                shell.openSaf();
+            }
+        });
         box.addView(access);
 
         box.addView(sectionTitle("索引"));
