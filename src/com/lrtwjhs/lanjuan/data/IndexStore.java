@@ -49,6 +49,8 @@ public final class IndexStore {
     private volatile boolean ready = false;
     private volatile boolean loading = false;
     private volatile int scanGeneration = 0;
+    private volatile List<FileEntry> statsSource;
+    private volatile Map<FileKind, long[]> statsCache;
 
     private IndexStore(File filesDir) {
         snapshotFile = new File(filesDir, SNAPSHOT_NAME);
@@ -243,11 +245,16 @@ public final class IndexStore {
 
     /** 各大类的文件数量与占用空间 */
     public Map<FileKind, long[]> statistics() {
+        List<FileEntry> source = entries;
+        Map<FileKind, long[]> cached = statsCache;
+        if (cached != null && statsSource == source) {
+            return cached;
+        }
         Map<FileKind, long[]> stats = new EnumMap<>(FileKind.class);
         for (FileKind kind : FileKind.values()) {
             stats.put(kind, new long[]{0, 0});
         }
-        for (FileEntry entry : entries) {
+        for (FileEntry entry : source) {
             if (entry.directory) {
                 continue;
             }
@@ -257,6 +264,8 @@ public final class IndexStore {
                 slot[1] += entry.size;
             }
         }
+        statsSource = source;
+        statsCache = stats;
         return stats;
     }
 
