@@ -42,6 +42,7 @@ public final class IndexStore {
 
     private final File snapshotFile;
     private final File snapshotTemp;
+    private final Object saveLock = new Object();
     private final FileIndexer indexer = new FileIndexer();
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile List<FileEntry> entries = Collections.emptyList();
@@ -183,24 +184,41 @@ public final class IndexStore {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                FileOutputStream out = null;
-                try {
-                    out = new FileOutputStream(snapshotTemp);
-                    com.lrtwjhs.lanjuan.core.IndexCodec.write(out, data);
-                    out.flush();
-                    out.close();
-                    out = null;
-                    if (snapshotFile.exists() && !snapshotFile.delete()) {
-                        return;
-                    }
-                    snapshotTemp.renameTo(snapshotFile);
-                } catch (IOException ignored) {
-                    // 落盘失败不影响本次会话使用内存索引
-                } finally {
-                    closeQuietly(out);
+                // 多次操作可能连续触发落盘，串行化避免临时文件互相覆盖
+                synchronized (saveLock) {
+                    writeSnapshot(data);
                 }
             }
         }, "lanjuan-index-save").start();
+    }
+
+    private void writeSnapshot(List<FileEntry> data) {
+        FileOutputStream out = null;
+        try {
+            out = new FileOutputStream(snapshotTemp);
+            com.lrtwjhs.lanjuan.core.IndexCodec.write(out, data);
+            out.flush();
+            out.close();
+            out = null;
+            if (snapshotFile.exists() && !snapshotFile.delete()) {
+                return;
+            }
+            snapshotTemp.renameTo(snapshotFile);
+        } catch (IOException ignored) {
+            // 落盘失败不影响本次会话使用内存索引
+        } finally {
+            closeQuietly(out);
+        }
+    }
+
+    /** 文件操作后立即把内存索引落盘，避免重启后仍读到旧快照 */
+    public void persist() {
+        final List<FileEntry> data = entries;
+        if (!ready || data.isEmpty()) {
+            return;
+        }
+        snapshotSavedAt = System.currentTimeMillis();
+        saveSnapshotInBackground(data);
     }
 
     public void clearSnapshot() {
@@ -329,10 +347,63 @@ public final class IndexStore {
         }
     }
 
+    /** 复制或新建成功后把新的子树补录进索引，规则与全盘扫描保持一致 */
+    public void addSubtree(File root) {
+        if (root == null || !root.exists()) {
+            return;
+        }
+        List<FileEntry> added = new ArrayList<>();
+        java.util.ArrayDeque<File> queue = new java.util.ArrayDeque<>();
+        queue.add(root);
+        while (!queue.isEmpty()) {
+            File dir = queue.poll();
+            File[] children;
+            try {
+                children = dir.listFiles();
+            } catch (Exception e) {
+                continue;
+            }
+            if (children == null) {
+                continue;
+            }
+            for (File child : children) {
+                String name = child.getName();
+                boolean isDir;
+                try {
+                    isDir = child.isDirectory();
+                } catch (Exception e) {
+                    isDir = false;
+                }
+                if (isDir) {
+                    if (name.startsWith(".")
+                            || FileIndexer.skipDirectory(child.getAbsolutePath())) {
+                        continue;
+                    }
+                    queue.add(child);
+                    added.add(new FileEntry(name, child.getAbsolutePath(), true, 0,
+                            child.lastModified()));
+                } else {
+                    added.add(new FileEntry(name, child.getAbsolutePath(), false,
+                            Math.max(0, child.length()), child.lastModified()));
+                }
+            }
+        }
+        if (added.isEmpty()) {
+            return;
+        }
+        synchronized (this) {
+            List<FileEntry> merged = new ArrayList<>(entries.size() + added.size());
+            merged.addAll(entries);
+            merged.addAll(added);
+            entries = merged;
+            statsSource = null;
+            statsCache = null;
+        }
+    }
+
     public long scannedAt() {
         return snapshotSavedAt;
     }
-
     private static void closeQuietly(java.io.Closeable closeable) {
         if (closeable != null) {
             try {

@@ -20,9 +20,9 @@ if (-not (Test-Path $Build)) {
 }
 
 # variant A/A1/A2/A3/B/C, see New-CloudPath
-$Variant = "A1"
+$Variant = "A"
 
-$paper = [System.Drawing.ColorTranslator]::FromHtml("#FDFBEC")
+$paper = [System.Drawing.ColorTranslator]::FromHtml("#FFFFFF")
 $ink = [System.Drawing.ColorTranslator]::FromHtml("#2E3B34")
 $gold = [System.Drawing.ColorTranslator]::FromHtml("#B08A3E")
 
@@ -31,10 +31,6 @@ $gold = [System.Drawing.ColorTranslator]::FromHtml("#B08A3E")
 $bookScale = 0.86
 $bookCenterX = 54.0
 $bookCenterY = 72.0
-$contentW = 60.0
-$contentH = 63.7
-$contentX = 24.0
-$contentY = 22.8
 
 function New-CloudPath([string]$name) {
     $p = New-Object System.Drawing.Drawing2D.GraphicsPath
@@ -122,14 +118,30 @@ function New-BookPath {
 
 $bookPath = New-BookPath
 
+# Union bounds of cloud + book in authored space, used for optical centering.
+function Measure-Art([string]$cloudVariant) {
+    $cloud = New-CloudPath $cloudVariant
+    $bounds = $cloud.GetBounds()
+    $bounds = [System.Drawing.RectangleF]::Union($bounds, $bookPath.GetBounds())
+    $cloud.Dispose()
+    return $bounds
+}
+
 function Draw-Glyph($g, [double]$scale, [double]$dx, [double]$dy, [string]$cloudVariant) {
+    $cloudPath = New-CloudPath $cloudVariant
+    # center the drawn bounds on the 108 x 108 viewport, otherwise the artwork sits left
+    $bounds = $cloudPath.GetBounds()
+    $bounds = [System.Drawing.RectangleF]::Union($bounds, $bookPath.GetBounds())
+    $shiftX = 54.0 - ($bounds.X + $bounds.Width / 2.0)
+    $shiftY = 54.0 - ($bounds.Y + $bounds.Height / 2.0)
+
     $state = $g.Save()
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
     $g.TranslateTransform([float]$dx, [float]$dy)
     $g.ScaleTransform([float]$scale, [float]$scale)
+    $g.TranslateTransform([float]$shiftX, [float]$shiftY)
 
-    $cloudPath = New-CloudPath $cloudVariant
     $cloudPen = New-Object System.Drawing.Pen($gold, 2.4)
     $cloudPen.LineJoin = [System.Drawing.Drawing2D.LineJoin]::Round
     $cloudPen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
@@ -152,6 +164,10 @@ $density = [ordered]@{
     "mdpi" = 1.0; "hdpi" = 1.5; "xhdpi" = 2.0; "xxhdpi" = 3.0; "xxxhdpi" = 4.0
 }
 
+# legacy icons are fitted from the measured artwork bounds (already centered on 54,54)
+$art = Measure-Art $Variant
+$artMax = [math]::Max([double]$art.Width, [double]$art.Height)
+
 foreach ($key in $density.Keys) {
     $factor = $density[$key]
     $dir = Join-Path $Res "mipmap-$key"
@@ -162,9 +178,9 @@ foreach ($key in $density.Keys) {
     $legacy = New-Object System.Drawing.Bitmap($size, $size)
     $g1 = [System.Drawing.Graphics]::FromImage($legacy)
     $g1.Clear($paper)
-    $scale1 = $size * 0.84 / $contentH
-    $dx1 = ($size - $contentW * $scale1) / 2 - $contentX * $scale1
-    $dy1 = ($size - $contentH * $scale1) / 2 - $contentY * $scale1
+    $scale1 = $size * 0.82 / $artMax
+    $dx1 = $size / 2.0 - 54.0 * $scale1
+    $dy1 = $size / 2.0 - 54.0 * $scale1
     Draw-Glyph $g1 $scale1 $dx1 $dy1 $Variant
     $g1.Dispose()
     $legacy.Save((Join-Path $dir "ic_launcher.png"), [System.Drawing.Imaging.ImageFormat]::Png)

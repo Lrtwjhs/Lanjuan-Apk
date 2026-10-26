@@ -157,7 +157,7 @@ public final class FileIndexer {
     }
 
     /** 应用私有目录不参与索引（无权限且无意义） */
-    private static boolean skipDirectory(String path) {
+    static boolean skipDirectory(String path) {
         return path.contains("/Android/data") || path.contains("/Android/obb");
     }
 

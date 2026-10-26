@@ -149,8 +149,9 @@ public final class FileOps {
                             @Override
                             public void run() {
                                 if (ok) {
-                                    IndexStore.get(activity).renamePath(
-                                            entry.path, target.getAbsolutePath());
+                                    IndexStore index = IndexStore.get(activity);
+                                    index.renamePath(entry.path, target.getAbsolutePath());
+                                    index.persist();
                                     Ui.toast(activity, "已重命名为「" + target.getName() + "」");
                                     if (done != null) {
                                         done.onDone();
@@ -259,6 +260,7 @@ public final class FileOps {
                                         index.removePath(file.getAbsolutePath());
                                     }
                                 }
+                                index.persist();
                                 if (failedCount > 0) {
                                     Ui.toast(activity, "已删除 " + deletedCount + " 项，"
                                             + failedCount + " 项删除失败");
@@ -315,6 +317,8 @@ public final class FileOps {
             public void run() {
                 int succeeded = 0;
                 int failed = 0;
+                List<String[]> moved = new ArrayList<>();
+                List<File> copied = new ArrayList<>();
                 try {
                     int total = 0;
                     for (File source : sources) {
@@ -337,12 +341,28 @@ public final class FileOps {
                         }
                         if (ok) {
                             succeeded++;
+                            if (move) {
+                                moved.add(new String[]{source.getAbsolutePath(),
+                                        dst.getAbsolutePath()});
+                            } else {
+                                copied.add(dst);
+                            }
                         } else {
                             failed++;
                         }
                     }
                 } catch (Exception e) {
                     failed++;
+                }
+                if (!moved.isEmpty() || !copied.isEmpty()) {
+                    IndexStore index = IndexStore.get(activity);
+                    for (String[] pair : moved) {
+                        index.renamePath(pair[0], pair[1]);
+                    }
+                    for (File dst : copied) {
+                        index.addSubtree(dst);
+                    }
+                    index.persist();
                 }
                 final int okCount = succeeded;
                 final int failCount = failed;
