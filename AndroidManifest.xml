@@ -29,5 +29,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 供打开与分享转交 content:// 地址 -->
+        <provider
+            android:name=".data.ShareProvider"
+            android:authorities="com.lrtwjhs.lanjuan.files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

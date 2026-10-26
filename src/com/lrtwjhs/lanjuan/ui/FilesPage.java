@@ -96,6 +96,15 @@ public final class FilesPage {
         listAdapter = new FileAdapter(activity, false, open);
         gridAdapter = new FileAdapter(activity, true, open);
 
+        FileAdapter.LongPressListener longPress = new FileAdapter.LongPressListener() {
+            @Override
+            public void onLongPress(FileEntry entry) {
+                showEntryMenu(entry);
+            }
+        };
+        listAdapter.setLongPressListener(longPress);
+        gridAdapter.setLongPressListener(longPress);
+
         listView = new ListView(activity);
         listView.setBackgroundColor(activity.getResources().getColor(com.lrtwjhs.lanjuan.R.color.paper));
         listView.setDivider(new ColorDrawable(activity.getResources().getColor(
@@ -344,6 +353,110 @@ public final class FilesPage {
             return;
         }
         FileInfo.show(activity, entry);
+    }
+
+    // ---------------- 文件操作 ----------------
+
+    /** 新建文件夹到当前目录 */
+    public void newFolderHere() {
+        if (currentDir == null) {
+            shell.toast("尚未定位当前目录");
+            return;
+        }
+        FileOps.newFolder(activity, currentDir, new FileOps.Done() {
+            @Override
+            public void onDone() {
+                refresh();
+            }
+        });
+    }
+
+    private void showEntryMenu(final FileEntry entry) {
+        final List<String> actions = new ArrayList<>();
+        actions.add("打开");
+        if (!entry.directory) {
+            actions.add("分享");
+        }
+        actions.add("重命名");
+        actions.add("复制到…");
+        actions.add("移动到…");
+        actions.add("删除");
+        actions.add("详细信息");
+        Dialogs.choose(activity, entry.name, actions.toArray(new String[0]), -1,
+                new Dialogs.Chooser() {
+                    @Override
+                    public void onChosen(int index) {
+                        handleAction(entry, actions.get(index));
+                    }
+                });
+    }
+
+    private void handleAction(FileEntry entry, String action) {
+        final File file = new File(entry.path);
+        if (!file.exists()) {
+            shell.toast("文件已不存在，正在刷新");
+            refresh();
+            return;
+        }
+        if ("打开".equals(action)) {
+            if (entry.directory) {
+                navigate(file);
+            } else {
+                FileOps.open(activity, file);
+            }
+        } else if ("分享".equals(action)) {
+            FileOps.share(activity, file);
+        } else if ("重命名".equals(action)) {
+            FileOps.rename(activity, entry, new FileOps.Done() {
+                @Override
+                public void onDone() {
+                    refresh();
+                }
+            });
+        } else if ("复制到…".equals(action)) {
+            pickTarget(file, false);
+        } else if ("移动到…".equals(action)) {
+            pickTarget(file, true);
+        } else if ("删除".equals(action)) {
+            List<File> files = new ArrayList<>();
+            files.add(file);
+            FileOps.delete(activity, files, new FileOps.Done() {
+                @Override
+                public void onDone() {
+                    refresh();
+                }
+            });
+        } else if ("详细信息".equals(action)) {
+            FileInfo.show(activity, file);
+        }
+    }
+
+    private void pickTarget(final File source, final boolean move) {
+        File start = currentDir;
+        if (start == null) {
+            start = roots.isEmpty() ? null : roots.get(0).dir;
+        }
+        if (start == null) {
+            shell.toast("尚未定位当前目录");
+            return;
+        }
+        DirPicker.show(activity, move ? "移动到" : "复制到", start, new DirPicker.Listener() {
+            @Override
+            public void onPicked(File dir) {
+                if (source.isDirectory() && FileOps.isInside(dir, source)) {
+                    shell.toast("不能复制或移动到自身目录内");
+                    return;
+                }
+                List<File> files = new ArrayList<>();
+                files.add(source);
+                FileOps.transfer(activity, files, dir, move, new FileOps.Done() {
+                    @Override
+                    public void onDone() {
+                        refresh();
+                    }
+                });
+            }
+        });
     }
 
     // ---------------- 芯片与对话框 ----------------

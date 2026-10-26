@@ -38,10 +38,15 @@ public final class FileAdapter extends BaseAdapter {
         void onOpen(FileEntry entry);
     }
 
+    public interface LongPressListener {
+        void onLongPress(FileEntry entry);
+    }
+
     private final Activity activity;
     private final boolean grid;
     private final boolean showParent;
     private final Listener listener;
+    private LongPressListener longPressListener;
     private final List<FileEntry> entries = new ArrayList<>();
     private final Map<String, SearchHit> hitMap = new HashMap<>();
     private final int thumbPx;
@@ -63,6 +68,10 @@ public final class FileAdapter extends BaseAdapter {
         this.paperColor = activity.getResources().getColor(R.color.paper);
         this.ink3Color = activity.getResources().getColor(R.color.ink3);
         this.highlightColor = activity.getResources().getColor(R.color.vermilion);
+    }
+
+    public void setLongPressListener(LongPressListener listener) {
+        this.longPressListener = listener;
     }
 
     public void setEntries(List<FileEntry> data) {
@@ -127,6 +136,17 @@ public final class FileAdapter extends BaseAdapter {
                 listener.onOpen(entry);
             }
         });
+        if (longPressListener != null) {
+            convertView.setOnLongClickListener(new View.OnLongClickListener() {
+                @Override
+                public boolean onLongClick(View v) {
+                    longPressListener.onLongPress(entry);
+                    return true;
+                }
+            });
+        } else {
+            convertView.setOnLongClickListener(null);
+        }
         return convertView;
     }
 

@@ -1,0 +1,521 @@
+package com.lrtwjhs.lanjuan.ui;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
+import android.content.Intent;
+import android.net.Uri;
+import android.view.ViewGroup;
+import android.webkit.MimeTypeMap;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+
+import com.lrtwjhs.lanjuan.R;
+import com.lrtwjhs.lanjuan.core.FileEntry;
+import com.lrtwjhs.lanjuan.core.TypeRegistry;
+import com.lrtwjhs.lanjuan.data.ShareProvider;
+
+import java.io.Closeable;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.util.List;
+
+/**
+ * 文件操作：打开、分享、重命名、删除、新建文件夹、复制与移动。
+ *
+ * Author: 一苇杭之 · Copyright @Lrtwjhs
+ */
+public final class FileOps {
+
+    public interface Done {
+        void onDone();
+    }
+
+    private FileOps() {
+    }
+
+    // ---------------- 打开与分享 ----------------
+
+    public static String mimeOf(File file) {
+        String ext = TypeRegistry.extensionOf(file.getName());
+        if (!ext.isEmpty()) {
+            String mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+            if (mime != null) {
+                return mime;
+            }
+        }
+        if ("apk".equals(ext)) {
+            return "application/vnd.android.package-archive";
+        }
+        return "*/*";
+    }
+
+    public static void open(Activity activity, File file) {
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        intent.setDataAndType(ShareProvider.uriFor(file), mimeOf(file));
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            activity.startActivity(intent);
+        } catch (Exception e) {
+            Ui.toast(activity, "没有可打开此文件的程序");
+        }
+    }
+
+    public static void share(Activity activity, File file) {
+        Uri uri = ShareProvider.uriFor(file);
+        Intent intent = new Intent(Intent.ACTION_SEND);
+        intent.setType(mimeOf(file));
+        intent.putExtra(Intent.EXTRA_STREAM, uri);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            activity.startActivity(Intent.createChooser(intent, "分享「" + file.getName() + "」"));
+        } catch (Exception e) {
+            Ui.toast(activity, "没有可分享的程序");
+        }
+    }
+
+    // ---------------- 重命名 ----------------
+
+    public static void rename(final Activity activity, final FileEntry entry, final Done done) {
+        final File source = new File(entry.path);
+        if (!source.exists()) {
+            Ui.toast(activity, "文件已不存在");
+            return;
+        }
+        String initial = entry.directory ? entry.name : stripExtension(entry.name);
+        Dialogs.input(activity, "重命名", initial, "输入新名称", new Dialogs.InputHandler() {
+            @Override
+            public boolean onInput(String text) {
+                String name = text.trim();
+                if (name.isEmpty()) {
+                    Ui.toast(activity, "名称不能为空");
+                    return false;
+                }
+                if (name.indexOf('/') >= 0 || name.indexOf('\\') >= 0) {
+                    Ui.toast(activity, "名称不能包含斜杠");
+                    return false;
+                }
+                String finalName = name;
+                if (!entry.directory && !entry.ext.isEmpty()
+                        && TypeRegistry.extensionOf(name).isEmpty()) {
+                    finalName = name + "." + entry.ext;
+                }
+                if (finalName.equals(entry.name)) {
+                    return true;
+                }
+                final File target = new File(source.getParentFile(), finalName);
+                if (target.exists()) {
+                    Ui.toast(activity, "同名的文件已存在");
+                    return false;
+                }
+                new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        final boolean ok = source.renameTo(target);
+                        activity.runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (ok) {
+                                    Ui.toast(activity, "已重命名为「" + target.getName() + "」");
+                                    if (done != null) {
+                                        done.onDone();
+                                    }
+                                } else {
+                                    Ui.toast(activity, "重命名失败，可能无写入权限");
+                                }
+                            }
+                        });
+                    }
+                }, "lanjuan-rename").start();
+                return true;
+            }
+        });
+    }
+
+    // ---------------- 新建文件夹 ----------------
+
+    public static void newFolder(final Activity activity, final File parent, final Done done) {
+        Dialogs.input(activity, "新建文件夹", "新建文件夹", "文件夹名称",
+                new Dialogs.InputHandler() {
+                    @Override
+                    public boolean onInput(String text) {
+                        String name = text.trim();
+                        if (name.isEmpty()) {
+                            Ui.toast(activity, "名称不能为空");
+                            return false;
+                        }
+                        if (name.indexOf('/') >= 0 || name.indexOf('\\') >= 0) {
+                            Ui.toast(activity, "名称不能包含斜杠");
+                            return false;
+                        }
+                        final File target = new File(parent, name);
+                        if (target.exists()) {
+                            Ui.toast(activity, "同名文件或文件夹已存在");
+                            return false;
+                        }
+                        new Thread(new Runnable() {
+                            @Override
+                            public void run() {
+                                final boolean ok = target.mkdirs();
+                                activity.runOnUiThread(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (ok) {
+                                            Ui.toast(activity, "已新建「" + target.getName() + "」");
+                                            if (done != null) {
+                                                done.onDone();
+                                            }
+                                        } else {
+                                            Ui.toast(activity, "新建失败，可能无写入权限");
+                                        }
+                                    }
+                                });
+                            }
+                        }, "lanjuan-mkdir").start();
+                        return true;
+                    }
+                });
+    }
+
+    // ---------------- 删除 ----------------
+
+    public static void delete(final Activity activity, final List<File> files, final Done done) {
+        if (files == null || files.isEmpty()) {
+            return;
+        }
+        String text;
+        if (files.size() == 1) {
+            File file = files.get(0);
+            text = "将永久删除「" + file.getName() + "」"
+                    + (file.isDirectory() ? "及其全部内容" : "") + "，此操作不可撤销。";
+        } else {
+            text = "将永久删除选中的 " + files.size() + " 项，此操作不可撤销。";
+        }
+        Dialogs.confirm(activity, "删除", text, "删除", new Runnable() {
+            @Override
+            public void run() {
+                new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        int deleted = 0;
+                        int failed = 0;
+                        for (File file : files) {
+                            if (file.exists()) {
+                                int count = deleteTree(file);
+                                if (count > 0) {
+                                    deleted += count;
+                                } else {
+                                    failed++;
+                                }
+                            }
+                        }
+                        final int deletedCount = deleted;
+                        final int failedCount = failed;
+                        activity.runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (failedCount > 0) {
+                                    Ui.toast(activity, "已删除 " + deletedCount + " 项，"
+                                            + failedCount + " 项删除失败");
+                                } else {
+                                    Ui.toast(activity, "已删除 " + deletedCount + " 项");
+                                }
+                                if (done != null) {
+                                    done.onDone();
+                                }
+                            }
+                        });
+                    }
+                }, "lanjuan-delete").start();
+            }
+        });
+    }
+
+    /** 递归删除，返回实际删除的条目数 */
+    public static int deleteTree(File file) {
+        int count = 0;
+        if (file.isDirectory()) {
+            File[] children = file.listFiles();
+            if (children != null) {
+                for (File child : children) {
+                    count += deleteTree(child);
+                }
+            }
+        }
+        return file.delete() ? count + 1 : count;
+    }
+
+    // ---------------- 复制与移动 ----------------
+
+    /** child 是否位于 parent 之中（含同一路径） */
+    public static boolean isInside(File child, File parent) {
+        String childPath = child.getAbsolutePath();
+        String parentPath = parent.getAbsolutePath();
+        return childPath.equals(parentPath) || childPath.startsWith(parentPath + "/");
+    }
+
+    public static void transfer(final Activity activity, final List<File> sources,
+                                final File targetDir, final boolean move, final Done done) {
+        if (sources == null || sources.isEmpty()) {
+            return;
+        }
+        if (targetDir == null || !targetDir.isDirectory()) {
+            Ui.toast(activity, "目标目录不可用");
+            return;
+        }
+        final Progress progress = new Progress(activity, move ? "正在移动" : "正在复制");
+        progress.show();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                int total = 0;
+                for (File source : sources) {
+                    total += countNodes(source);
+                }
+                final Task task = new Task(progress, Math.max(1, total));
+                int succeeded = 0;
+                int failed = 0;
+                for (File source : sources) {
+                    if (progress.cancelled) {
+                        break;
+                    }
+                    File dst = uniqueTarget(targetDir, source.getName());
+                    boolean ok;
+                    if (move && source.isFile() && source.renameTo(dst)) {
+                        task.step(source.getName());
+                        ok = true;
+                    } else if (move) {
+                        ok = copyTree(source, dst, task) && deleteTree(source) > 0;
+                    } else {
+                        ok = copyTree(source, dst, task);
+                    }
+                    if (ok) {
+                        succeeded++;
+                    } else {
+                        failed++;
+                    }
+                }
+                final int okCount = succeeded;
+                final int failCount = failed;
+                final String verb = move ? "移动" : "复制";
+                activity.runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        progress.close();
+                        String text;
+                        if (progress.cancelled) {
+                            text = "已取消，" + verb + "完成 " + okCount + " 项";
+                        } else if (failCount > 0) {
+                            text = verb + "完成 " + okCount + " 项，失败 " + failCount + " 项";
+                        } else {
+                            text = "已" + verb + " " + okCount + " 项";
+                        }
+                        Ui.toast(activity, text);
+                        if (okCount > 0 && done != null) {
+                            done.onDone();
+                        }
+                    }
+                });
+            }
+        }, "lanjuan-transfer").start();
+    }
+
+    private static int countNodes(File file) {
+        if (!file.isDirectory()) {
+            return 1;
+        }
+        int count = 1;
+        File[] children = file.listFiles();
+        if (children != null) {
+            for (File child : children) {
+                count += countNodes(child);
+            }
+        }
+        return count;
+    }
+
+    private static boolean copyTree(File source, File target, Task task) {
+        if (task.cancelled()) {
+            return false;
+        }
+        if (source.isDirectory()) {
+            if (!target.exists() && !target.mkdirs()) {
+                return false;
+            }
+            File[] children = source.listFiles();
+            if (children != null) {
+                for (File child : children) {
+                    if (!copyTree(child, new File(target, child.getName()), task)) {
+                        return false;
+                    }
+                }
+            }
+            target.setLastModified(source.lastModified());
+            task.step(source.getName());
+            return true;
+        }
+        if (!copyFile(source, target)) {
+            return false;
+        }
+        task.step(source.getName());
+        return true;
+    }
+
+    private static boolean copyFile(File source, File target) {
+        FileInputStream in = null;
+        FileOutputStream out = null;
+        try {
+            in = new FileInputStream(source);
+            out = new FileOutputStream(target);
+            byte[] buffer = new byte[64 * 1024];
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                out.write(buffer, 0, read);
+            }
+            out.flush();
+            target.setLastModified(source.lastModified());
+            return true;
+        } catch (IOException e) {
+            target.delete();
+            return false;
+        } finally {
+            closeQuietly(in);
+            closeQuietly(out);
+        }
+    }
+
+    private static File uniqueTarget(File dir, String name) {
+        File target = new File(dir, name);
+        if (!target.exists()) {
+            return target;
+        }
+        String base = name;
+        String ext = "";
+        int dot = name.lastIndexOf('.');
+        if (dot > 0) {
+            base = name.substring(0, dot);
+            ext = name.substring(dot);
+        }
+        for (int i = 1; i < 10000; i++) {
+            File candidate = new File(dir, base + " (" + i + ")" + ext);
+            if (!candidate.exists()) {
+                return candidate;
+            }
+        }
+        return new File(dir, base + " (" + System.currentTimeMillis() + ")" + ext);
+    }
+
+    private static String stripExtension(String name) {
+        int dot = name.lastIndexOf('.');
+        return dot > 0 ? name.substring(0, dot) : name;
+    }
+
+    private static void closeQuietly(Closeable closeable) {
+        if (closeable != null) {
+            try {
+                closeable.close();
+            } catch (IOException ignored) {
+            }
+        }
+    }
+
+    // ---------------- 进度 ----------------
+
+    private static final class Task {
+        private final Progress progress;
+        private final int total;
+        private int done;
+        private long lastUpdate;
+
+        Task(Progress progress, int total) {
+            this.progress = progress;
+            this.total = total;
+        }
+
+        boolean cancelled() {
+            return progress.cancelled;
+        }
+
+        void step(String name) {
+            done++;
+            long now = System.currentTimeMillis();
+            if (now - lastUpdate > 90 || done >= total) {
+                lastUpdate = now;
+                progress.update(name, done, total);
+            }
+        }
+    }
+
+    private static final class Progress {
+        private final Activity activity;
+        private final AlertDialog dialog;
+        private final ProgressBar bar;
+        private final TextView label;
+        volatile boolean cancelled = false;
+
+        Progress(Activity activity, String title) {
+            this.activity = activity;
+            int pad = Ui.dp(activity, 20);
+            LinearLayout box = new LinearLayout(activity);
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.setPadding(pad, Ui.dp(activity, 8), pad, 0);
+
+            label = new TextView(activity);
+            label.setTextSize(13);
+            label.setSingleLine(true);
+            label.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+            label.setTextColor(activity.getResources().getColor(R.color.ink2));
+            label.setText("正在统计…");
+            box.addView(label, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            bar = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
+            bar.setMax(1000);
+            LinearLayout.LayoutParams barParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 6));
+            barParams.topMargin = Ui.dp(activity, 14);
+            box.addView(bar, barParams);
+
+            dialog = new AlertDialog.Builder(activity)
+                    .setTitle(title)
+                    .setView(box)
+                    .setNegativeButton("取消", new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface d, int which) {
+                            cancelled = true;
+                        }
+                    })
+                    .setCancelable(false)
+                    .create();
+        }
+
+        void show() {
+            dialog.show();
+        }
+
+        void update(final String name, final int done, final int total) {
+            activity.runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    if (!dialog.isShowing()) {
+                        return;
+                    }
+                    label.setText(name);
+                    bar.setProgress((int) (done * 1000L / Math.max(1, total)));
+                }
+            });
+        }
+
+        void close() {
+            try {
+                if (dialog.isShowing()) {
+                    dialog.dismiss();
+                }
+            } catch (Exception ignored) {
+            }
+        }
+    }
+}

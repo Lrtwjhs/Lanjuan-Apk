@@ -253,11 +253,17 @@ public class MainActivity extends Activity {
             @Override
             public void onClick(View v) {
                 Dialogs.choose(MainActivity.this, "更多",
-                        new String[]{getString(R.string.menu_rescan), getString(R.string.menu_about)},
+                        new String[]{"新建文件夹", getString(R.string.menu_rescan),
+                                getString(R.string.menu_about)},
                         -1, new Dialogs.Chooser() {
                             @Override
                             public void onChosen(int index) {
                                 if (index == 0) {
+                                    if (currentTab != TAB_FILES) {
+                                        selectTab(TAB_FILES);
+                                    }
+                                    filesPage.newFolderHere();
+                                } else if (index == 1) {
                                     rescanIndex();
                                 } else {
                                     showAbout();
