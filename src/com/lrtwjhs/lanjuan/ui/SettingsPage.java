@@ -227,70 +227,14 @@ public final class SettingsPage {
         box.addView(about);
     }
 
-    /** 回收站浏览：列出记录，末位「清空回收站」着朱红；选中项给恢复 / 彻底删除 */
+    /** 回收站浏览：一张卡片列出记录，底部居中「清空回收站」 */
     private void showTrash() {
-        final List<Trash.Item> items = Trash.items(activity);
-        if (items.isEmpty()) {
-            shell.toast("回收站是空的");
-            return;
-        }
-        String[] labels = new String[items.size() + 1];
-        for (int i = 0; i < items.size(); i++) {
-            Trash.Item item = items.get(i);
-            String name = item.originalPath.substring(item.originalPath.lastIndexOf('/') + 1);
-            labels[i] = name + " · 剩 " + item.daysLeft() + " 天";
-        }
-        labels[items.size()] = "清空回收站";
-        Dialogs.menu(activity, "回收站", labels, null, items.size(), new Dialogs.Chooser() {
+        TrashPanel.show(activity, new TrashPanel.Host() {
             @Override
-            public void onChosen(final int index) {
-                if (index == items.size()) {
-                    confirmEmptyTrash(items.size());
-                    return;
-                }
-                final Trash.Item item = items.get(index);
-                String name = item.originalPath.substring(item.originalPath.lastIndexOf('/') + 1);
-                Dialogs.menu(activity, name, new String[]{"恢复原位置", "彻底删除"},
-                        null, 1, new Dialogs.Chooser() {
-                            @Override
-                            public void onChosen(int action) {
-                                if (action == 0) {
-                                    Trash.restore(activity, item, new Trash.Done() {
-                                        @Override
-                                        public void onDone() {
-                                            rebuild();
-                                        }
-                                    });
-                                } else {
-                                    Trash.deleteForever(activity, item, new Trash.Done() {
-                                        @Override
-                                        public void onDone() {
-                                            rebuild();
-                                        }
-                                    });
-                                }
-                            }
-                        });
+            public void onChanged() {
+                rebuild();
             }
         });
-    }
-
-    /** 清空回收站的二次确认：标题带数量，正文说清不可逆，朱红留给取消 */
-    private void confirmEmptyTrash(final int count) {
-        Dialogs.confirm(activity, "清空回收站 " + count + " 项？",
-                "将彻底删除回收站里的全部文件，<b>无法恢复</b>。",
-                "清空", new Runnable() {
-                    @Override
-                    public void run() {
-                        Trash.empty(activity, new Trash.Done() {
-                            @Override
-                            public void onDone() {
-                                shell.toast("回收站已清空");
-                                rebuild();
-                            }
-                        });
-                    }
-                });
     }
 
     private int historyCount() {
