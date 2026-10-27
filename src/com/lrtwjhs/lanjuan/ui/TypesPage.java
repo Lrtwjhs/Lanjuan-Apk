@@ -125,18 +125,14 @@ public final class TypesPage {
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(12), dp(4), dp(14), dp(4));
-        // 返回：图标按钮，不再用「‹ 分类」文字——那个尖引号字符笔画太细太小
+        // 返回：圆形浅玉底图标按钮，不再用「‹ 分类」文字（尖引号笔画太细太小）
         ImageButton back = new ImageButton(activity);
         back.setImageResource(R.drawable.ic_back);
-        back.setPadding(dp(8), dp(8), dp(8), dp(8));
+        back.setPadding(dp(7), dp(7), dp(7), dp(7));
         back.setScaleType(ImageView.ScaleType.FIT_CENTER);
         back.setContentDescription("返回");
-        back.setColorFilter(color(R.color.ink2));
-        TypedValue rippleBack = new TypedValue();
-        if (activity.getTheme().resolveAttribute(
-                android.R.attr.selectableItemBackgroundBorderless, rippleBack, true)) {
-            back.setBackgroundResource(rippleBack.resourceId);
-        }
+        back.setColorFilter(color(R.color.jade));
+        back.setBackgroundResource(R.drawable.bg_back_btn);
         back.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {

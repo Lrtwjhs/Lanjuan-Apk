@@ -107,7 +107,15 @@ public final class FilesPage {
         FileAdapter.Listener open = new FileAdapter.Listener() {
             @Override
             public void onOpen(FileEntry entry) {
-                openEntry(entry);
+                if (selecting) {
+                    toggleSelection(entry);            // 多选模式：点按即切换选中
+                    return;
+                }
+                if (entry.directory) {
+                    openPath(new File(entry.path));   // 文件夹：单击即进入
+                } else {
+                    showFileMenu(entry);              // 文件：单击出操作菜单（打开在菜单里）
+                }
             }
         };
         listAdapter = new FileAdapter(activity, false, open);
@@ -116,28 +124,11 @@ public final class FilesPage {
         FileAdapter.LongPressListener longPress = new FileAdapter.LongPressListener() {
             @Override
             public void onLongPress(final FileEntry entry) {
-                // 长按统一弹操作菜单（与分类页、搜索页一致），多选入口收进菜单末尾「选择」
-                FileMenu.show(activity, entry, new FileMenu.Host() {
-                    @Override
-                    public void onOpen(FileEntry e) {
-                        openEntry(e);
-                    }
-
-                    @Override
-                    public void onOpenFolder(String path) {
-                        openPath(new File(path));
-                    }
-
-                    @Override
-                    public void onChanged() {
-                        refresh();
-                    }
-                }, "选择", new Runnable() {
-                    @Override
-                    public void run() {
-                        enterSelection(entry);
-                    }
-                });
+                if (entry.directory) {
+                    showFileMenu(entry);              // 文件夹：长按出操作菜单
+                } else {
+                    enterSelection(entry);            // 文件：长按触发多选，底部出现操作栏
+                }
             }
         };
         listAdapter.setLongPressListener(longPress);
@@ -575,6 +566,31 @@ public final class FilesPage {
         selection.clear();
         selection.add(entry.path);
         updateSelectionBar();
+    }
+
+    /** 文件/文件夹的操作菜单（与分类页、搜索页共用）；末尾「选择」可进入多选 */
+    private void showFileMenu(final FileEntry entry) {
+        FileMenu.show(activity, entry, new FileMenu.Host() {
+            @Override
+            public void onOpen(FileEntry e) {
+                openEntry(e);
+            }
+
+            @Override
+            public void onOpenFolder(String path) {
+                openPath(new File(path));
+            }
+
+            @Override
+            public void onChanged() {
+                refresh();
+            }
+        }, "选择", new Runnable() {
+            @Override
+            public void run() {
+                enterSelection(entry);
+            }
+        });
     }
 
     private void toggleSelection(FileEntry entry) {
