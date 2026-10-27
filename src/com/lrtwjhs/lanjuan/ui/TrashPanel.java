@@ -115,7 +115,7 @@ public final class TrashPanel {
         clear.setTextColor(color(activity, R.color.ink2));
         clear.setGravity(Gravity.CENTER);
         clear.setSingleLine(true);
-        clear.setBackground(Ui.roundRect(activity, color(activity, R.color.paperDeep), 12,
+        clear.setBackground(Ui.roundRect(activity, color(activity, R.color.card), 12,
                 color(activity, R.color.line), 1f));
         clear.setPadding(dp(activity, 22), dp(activity, 13), dp(activity, 22), dp(activity, 13));
         clear.setOnClickListener(new View.OnClickListener() {
