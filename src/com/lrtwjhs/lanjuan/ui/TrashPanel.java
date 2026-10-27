@@ -106,17 +106,17 @@ public final class TrashPanel {
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         }
 
-        // 清空：危险入口，用灰调块面代替朱红——形状上仍是单独一块，但颜色不招人；
-        // 上面的分割线拿掉，块面小一号居中，别占满一行
+        // 底部双按钮：左边清空（灰，不招人），右边返回（青玉，带颜色）；不再单设「收起」
+        addDivider(activity, column);
+        LinearLayout footer = new LinearLayout(activity);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+
         TextView clear = new TextView(activity);
-        clear.setText("清空回收站");
-        clear.setTextSize(12.5f);
+        clear.setText("清空");
+        clear.setTextSize(14);
         clear.setTextColor(color(activity, R.color.ink2));
         clear.setGravity(Gravity.CENTER);
         clear.setSingleLine(true);
-        clear.setPadding(dp(activity, 22), 0, dp(activity, 22), 0);
-        clear.setBackground(Ui.roundRect(activity, color(activity, R.color.card), 19,
-                color(activity, R.color.line), 1f));
         clear.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -128,30 +128,30 @@ public final class TrashPanel {
                 confirmEmpty(activity, items.size(), host);
             }
         });
-        LinearLayout.LayoutParams clearParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(activity, 36));
-        clearParams.gravity = Gravity.CENTER_HORIZONTAL;
-        clearParams.topMargin = dp(activity, 8);
-        clearParams.bottomMargin = dp(activity, 8);
-        column.addView(clear, clearParams);
+        Dialogs.pressable(clear, activity);
+        footer.addView(clear, new LinearLayout.LayoutParams(0, Ui.dp(activity, 47), 1f));
 
-        addDivider(activity, column);
+        View split = new View(activity);
+        split.setBackgroundColor(color(activity, R.color.lineSoft));
+        footer.addView(split, new LinearLayout.LayoutParams(Ui.dp(activity, 1), Ui.dp(activity, 47)));
 
-        TextView cancel = new TextView(activity);
-        cancel.setText("收起");
-        cancel.setTextSize(14);
-        cancel.setTextColor(color(activity, R.color.ink2));
-        cancel.setGravity(Gravity.CENTER);
-        cancel.setSingleLine(true);
-        cancel.setPadding(dp(activity, 22), dp(activity, 15), dp(activity, 22), dp(activity, 15));
-        cancel.setOnClickListener(new View.OnClickListener() {
+        TextView back = new TextView(activity);
+        back.setText("返回");
+        back.setTextSize(14);
+        back.setTextColor(color(activity, R.color.jade));
+        back.setGravity(Gravity.CENTER);
+        back.setSingleLine(true);
+        back.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 dialog.dismiss();
             }
         });
-        column.addView(cancel, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        Dialogs.pressable(back, activity);
+        footer.addView(back, new LinearLayout.LayoutParams(0, Ui.dp(activity, 47), 1f));
+
+        column.addView(footer, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(activity, 47)));
 
         dialog.show();
         if (window != null) {

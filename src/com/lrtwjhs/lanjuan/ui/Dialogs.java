@@ -655,7 +655,7 @@ public final class Dialogs {
         return view;
     }
 
-    private static void pressable(View view, Activity activity) {
+    static void pressable(View view, Activity activity) {
         TypedValue value = new TypedValue();
         if (activity.getTheme().resolveAttribute(
                 android.R.attr.selectableItemBackground, value, true)) {
