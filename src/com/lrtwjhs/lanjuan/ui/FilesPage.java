@@ -5,6 +5,7 @@ import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.view.View;
 import android.view.ViewParent;
+import android.widget.AbsListView;
 import android.widget.FrameLayout;
 import android.widget.GridView;
 import android.widget.HorizontalScrollView;
@@ -83,6 +84,8 @@ public final class FilesPage {
     private int generation = 0;
     private boolean visible = false;
     private boolean showHidden = false;
+    /** 刚切到新目录，等这一批数据落位时做一次入场过渡 */
+    private boolean enterPending = false;
 
     public FilesPage(Activity activity, Shell shell, FrameLayout contentHost,
                      TextView chipType, TextView chipDate, TextView chipSort, TextView chipView,
@@ -173,7 +176,11 @@ public final class FilesPage {
 
     public void show() {
         visible = true;
+        boolean wasHidden = page.getVisibility() != View.VISIBLE;
         page.setVisibility(View.VISIBLE);
+        if (wasHidden) {
+            Ui.fadeIn(page);
+        }
         if (currentDir == null) {
             reloadRoots();
         } else {
@@ -290,6 +297,12 @@ public final class FilesPage {
         listAdapter.setEntries(current);
         gridAdapter.setEntries(current);
         updateContentVisibility();
+        if (enterPending) {
+            enterPending = false;
+            if (!visibleEntries.isEmpty()) {
+                Ui.riseIn(viewMode == 0 ? listView : gridView);
+            }
+        }
         if (visibleEntries.isEmpty()) {
             String text;
             if (!result.exists) {
@@ -355,6 +368,7 @@ public final class FilesPage {
         }
         exitSelection();
         currentDir = dir;
+        enterPending = true;
         rebuildCrumbs();
         refresh();
         listView.setSelection(0);
@@ -564,7 +578,13 @@ public final class FilesPage {
         if (selectionBar == null) {
             return;
         }
-        selectionBar.setVisibility(selecting ? View.VISIBLE : View.GONE);
+        if (selecting) {
+            if (selectionBar.getVisibility() != View.VISIBLE) {
+                Ui.slideUpIn(selectionBar);
+            }
+        } else {
+            Ui.slideDownOut(selectionBar);
+        }
         selectionCount.setText("已选 " + selection.size() + " 项");
         listAdapter.setSelection(selecting, selection);
         gridAdapter.setSelection(selecting, selection);
@@ -767,15 +787,14 @@ public final class FilesPage {
                 Dialogs.choose(activity, "展示方式", VIEW_LABELS, viewMode, new Dialogs.Chooser() {
                     @Override
                     public void onChosen(int index) {
+                        final View from = viewMode == 0 ? listView : gridView;
                         viewMode = index;
                         if (viewMode > 0) {
                             lastGridMode = viewMode;
                             gridView.setNumColumns(viewMode + 2);
                         }
                         updateChips();
-                        updateContentVisibility();
-                        listView.setSelection(0);
-                        gridView.setSelection(0);
+                        swapMode(from);
                     }
                 });
             }
@@ -818,6 +837,7 @@ public final class FilesPage {
     }
 
     private void toggleView() {
+        final View from = viewMode == 0 ? listView : gridView;
         if (viewMode == 0) {
             viewMode = lastGridMode;
             gridView.setNumColumns(viewMode + 2);
@@ -826,9 +846,18 @@ public final class FilesPage {
             viewMode = 0;
         }
         updateChips();
-        updateContentVisibility();
-        listView.setSelection(0);
-        gridView.setSelection(0);
+        swapMode(from);
+    }
+
+    /** 列表与宫格交替：交叉淡出接手，两套视图不再硬切 */
+    private void swapMode(View from) {
+        View to = viewMode == 0 ? listView : gridView;
+        if (to == from || current.isEmpty()) {
+            updateContentVisibility();
+            return;
+        }
+        ((AbsListView) to).setSelection(0);
+        Ui.crossFade(from, to);
     }
 
     private void updateChips() {

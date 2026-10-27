@@ -239,7 +239,11 @@ public final class SearchPage {
 
     public void show() {
         visible = true;
+        boolean wasHidden = page.getVisibility() != View.VISIBLE;
         page.setVisibility(View.VISIBLE);
+        if (wasHidden) {
+            Ui.fadeIn(page);
+        }
         updateChips();
         if (input.getText().length() == 0) {
             showHistory();
@@ -385,7 +389,12 @@ public final class SearchPage {
             status.setText("未检出结果 · 用时 " + cost + " ms");
         } else {
             hint.setVisibility(View.GONE);
+            boolean wasHidden = resultList.getVisibility() != View.VISIBLE;
             resultList.setVisibility(View.VISIBLE);
+            if (wasHidden) {
+                // 只在从「无结果 / 历史」转到结果时入场，连续输入不至于反复闪
+                Ui.riseIn(resultList, 6);
+            }
             resultList.setSelection(0);
             String suffix = hits.size() >= SEARCH_LIMIT ? " · 仅显示前 " + SEARCH_LIMIT + " 项" : "";
             status.setText("共 " + hits.size() + " 项 · 用时 " + cost + " ms" + suffix);

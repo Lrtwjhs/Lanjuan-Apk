@@ -11,6 +11,7 @@ import android.text.style.StyleSpan;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.BaseAdapter;
 import android.widget.ImageView;
 import android.widget.TextView;
@@ -178,7 +179,12 @@ public final class FileAdapter extends BaseAdapter {
         } else {
             holder.name.setText(entry.name);
         }
+        // 回收复用：先掐掉上一项残留的过渡，否则会看到旧图淡出
+        holder.thumb.animate().cancel();
+        holder.badge.animate().cancel();
+        holder.badge.setAlpha(1f);
         holder.badge.setVisibility(View.VISIBLE);
+        holder.thumb.setAlpha(1f);
         holder.thumb.setVisibility(View.GONE);
         holder.thumb.setImageDrawable(null);
         holder.thumb.setTag(null);
@@ -247,12 +253,13 @@ public final class FileAdapter extends BaseAdapter {
     }
 
     private void loadThumb(final Holder holder, final FileEntry entry) {
+        holder.thumb.setTag(entry.path);
         Bitmap cached = ThumbCache.peek(entry.path, entry.modified);
         if (cached != null) {
-            showThumb(holder, cached);
+            // 缓存命中直接落图：此时没有等待过程，淡入反而像多了一次闪
+            showThumb(holder, entry.path, cached, false);
             return;
         }
-        holder.thumb.setTag(entry.path);
         ThumbCache.request(entry.path, entry.modified, thumbPx, new ThumbCache.Callback() {
             @Override
             public void onThumb(String path, Bitmap bitmap) {
@@ -264,15 +271,41 @@ public final class FileAdapter extends BaseAdapter {
                     holder.thumb.setTag(null);
                     return;
                 }
-                showThumb(holder, bitmap);
+                showThumb(holder, path, bitmap, true);
             }
         });
     }
 
-    private void showThumb(Holder holder, Bitmap bitmap) {
+    /** 摘要图取代后缀徽标：图片淡入、徽标同步淡出，避免中间出现空白 */
+    private void showThumb(final Holder holder, final String path, Bitmap bitmap, boolean animated) {
         holder.thumb.setImageBitmap(bitmap);
         holder.thumb.setVisibility(View.VISIBLE);
-        holder.badge.setVisibility(View.GONE);
+        holder.thumb.animate().cancel();
+        holder.badge.animate().cancel();
+        if (!animated) {
+            holder.thumb.setAlpha(1f);
+            holder.badge.setAlpha(1f);
+            holder.badge.setVisibility(View.GONE);
+            return;
+        }
+        holder.thumb.setAlpha(0f);
+        holder.thumb.animate().alpha(1f)
+                .setDuration(Ui.NORMAL_MS)
+                .setInterpolator(new DecelerateInterpolator())
+                .start();
+        holder.badge.animate().alpha(0f)
+                .setDuration(Ui.NORMAL_MS)
+                .withEndAction(new Runnable() {
+                    @Override
+                    public void run() {
+                        // 期间可能已滚出屏幕被复用，标记不符就不要动新内容
+                        if (path.equals(holder.thumb.getTag())) {
+                            holder.badge.setVisibility(View.GONE);
+                        }
+                        holder.badge.setAlpha(1f);
+                    }
+                })
+                .start();
     }
 
     private static String shortExtension(String ext) {

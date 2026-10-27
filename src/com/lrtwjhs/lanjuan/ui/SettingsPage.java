@@ -75,7 +75,11 @@ public final class SettingsPage {
 
     public void show() {
         visible = true;
+        boolean wasHidden = page.getVisibility() != View.VISIBLE;
         page.setVisibility(View.VISIBLE);
+        if (wasHidden) {
+            Ui.fadeIn(page);
+        }
         rebuild();
     }
 

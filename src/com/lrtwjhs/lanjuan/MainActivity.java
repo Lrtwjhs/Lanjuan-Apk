@@ -1,12 +1,14 @@
 package com.lrtwjhs.lanjuan;
 
 import android.app.Activity;
+import android.animation.ValueAnimator;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.StatFs;
 import android.view.View;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
@@ -66,6 +68,9 @@ public class MainActivity extends Activity {
     private LinearLayout storageBarHost;
     private TextView storageLegend;
     private TextView storageFree;
+    private final List<View> barSegments = new ArrayList<>();
+    private float[] barWeights = new float[0];
+    private ValueAnimator barAnimator;
 
     private IndexStore store;
     private FilesPage filesPage;
@@ -498,6 +503,9 @@ public class MainActivity extends Activity {
     // ---------------- 存储概览 ----------------
 
     private void showEmpty(String text, String actionLabel, View.OnClickListener action) {
+        // 先掐掉可能仍在跑的退场，否则它的收尾会把刚显示的空态又藏起来
+        emptyView.animate().cancel();
+        boolean wasVisible = emptyView.getVisibility() == View.VISIBLE;
         emptyView.setVisibility(View.VISIBLE);
         emptyText.setText(text);
         if (actionLabel == null || action == null) {
@@ -508,10 +516,13 @@ public class MainActivity extends Activity {
             emptyAction.setVisibility(View.VISIBLE);
             emptyAction.setOnClickListener(action);
         }
+        if (!wasVisible) {
+            Ui.riseIn(emptyView, 6);
+        }
     }
 
     private void hideEmpty() {
-        emptyView.setVisibility(View.GONE);
+        Ui.fadeOutAndHide(emptyView);
     }
 
     private void refreshStorage() {
@@ -522,7 +533,9 @@ public class MainActivity extends Activity {
             long used = Math.max(0, total - free);
             storageFree.setText(getString(R.string.storage_free,
                     Format.size(free), Format.size(total)));
-            storageBarHost.removeAllViews();
+
+            List<Integer> colors = new ArrayList<>();
+            List<Float> weights = new ArrayList<>();
             long counted = 0;
             if (store.isReady()) {
                 Map<FileKind, long[]> stats = store.statistics();
@@ -531,29 +544,106 @@ public class MainActivity extends Activity {
                     if (slot == null || slot[1] <= 0) {
                         continue;
                     }
-                    addBarSegment(slot[1], TypeRegistry.colorOf(kind));
+                    colors.add(TypeRegistry.colorOf(kind));
+                    weights.add((float) slot[1]);
                     counted += slot[1];
                 }
             } else {
-                addBarSegment(used, getResources().getColor(R.color.jade));
+                colors.add(getResources().getColor(R.color.jade));
+                weights.add((float) used);
                 counted = used;
             }
-            addBarSegment(Math.max(0, used - counted), getResources().getColor(R.color.barRest));
-            addBarSegment(Math.max(0, free), getResources().getColor(R.color.paperDeep));
+            long rest = Math.max(0, used - counted);
+            if (rest > 0) {
+                colors.add(getResources().getColor(R.color.barRest));
+                weights.add((float) rest);
+            }
+            if (free > 0) {
+                colors.add(getResources().getColor(R.color.paperDeep));
+                weights.add((float) free);
+            }
+            applyBar(colors, weights);
         } catch (Exception e) {
             storageFree.setText(R.string.storage_calc);
         }
     }
 
-    private void addBarSegment(long weight, int color) {
-        if (weight <= 0) {
+    /**
+     * 比例条只在分段构成变化时重建视图，权重变化走插值动画。
+     * 这样回到前台重算存储时，条子不会从空到满闪一下。
+     */
+    private void applyBar(List<Integer> colors, List<Float> weights) {
+        boolean structureChanged = colors.size() != barSegments.size();
+        if (!structureChanged) {
+            for (int i = 0; i < colors.size(); i++) {
+                if (!colors.get(i).equals(barSegments.get(i).getTag())) {
+                    structureChanged = true;
+                    break;
+                }
+            }
+        }
+        if (structureChanged) {
+            if (barAnimator != null) {
+                barAnimator.cancel();
+                barAnimator = null;
+            }
+            storageBarHost.removeAllViews();
+            barSegments.clear();
+            for (int i = 0; i < colors.size(); i++) {
+                View segment = new View(this);
+                segment.setBackgroundColor(colors.get(i));
+                segment.setTag(colors.get(i));
+                storageBarHost.addView(segment, new LinearLayout.LayoutParams(0,
+                        LinearLayout.LayoutParams.MATCH_PARENT, 0f));
+                barSegments.add(segment);
+            }
+            barWeights = new float[colors.size()];
+        }
+
+        final int count = weights.size();
+        final float[] target = new float[count];
+        for (int i = 0; i < count; i++) {
+            target[i] = weights.get(i);
+        }
+        final float[] from = barWeights.length == count ? barWeights.clone() : new float[count];
+        if (sameWeights(from, target)) {
             return;
         }
-        View segment = new View(this);
-        segment.setBackgroundColor(color);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.MATCH_PARENT, weight);
-        storageBarHost.addView(segment, params);
+        if (barAnimator != null) {
+            barAnimator.cancel();
+        }
+        final List<View> segments = new ArrayList<>(barSegments);
+        barAnimator = ValueAnimator.ofFloat(0f, 1f);
+        barAnimator.setDuration(460);
+        barAnimator.setInterpolator(new DecelerateInterpolator());
+        barAnimator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            @Override
+            public void onAnimationUpdate(ValueAnimator animation) {
+                float ratio = (Float) animation.getAnimatedValue();
+                for (int i = 0; i < count && i < segments.size(); i++) {
+                    float weight = from[i] + (target[i] - from[i]) * ratio;
+                    barWeights[i] = weight;
+                    LinearLayout.LayoutParams params =
+                            (LinearLayout.LayoutParams) segments.get(i).getLayoutParams();
+                    params.weight = weight;
+                    segments.get(i).setLayoutParams(params);
+                }
+            }
+        });
+        barAnimator.start();
+    }
+
+    private static boolean sameWeights(float[] a, float[] b) {
+        if (a.length != b.length) {
+            return false;
+        }
+        for (int i = 0; i < a.length; i++) {
+            // 千分之一以内视为未变，避免索引刷新时反复起动画
+            if (Math.abs(a[i] - b[i]) > Math.max(1f, b[i] * 0.001f)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private void updateStorageSummary() {

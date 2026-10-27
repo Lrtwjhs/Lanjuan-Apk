@@ -7,6 +7,8 @@ import android.os.Build;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
+import android.view.animation.AccelerateInterpolator;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.ImageView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -62,6 +64,139 @@ public final class Ui {
 
     public static void toast(Context context, String text) {
         Toast.makeText(context.getApplicationContext(), text, Toast.LENGTH_SHORT).show();
+    }
+
+    // ---------------- 过渡 ----------------
+    // 全工程统一在这里取时长，避免各处手写导致节奏不一致。
+    // 快：局部元素替换；常：整页或整块进出；慢：位置迁移。
+
+    /** 内容替换的淡出，几乎不占用时间，只为吃掉落差 */
+    public static final long FAST_MS = 120;
+    /** 整页 / 整块进出的标准时长 */
+    public static final long NORMAL_MS = 200;
+    /** 位置迁移（多选条、目录走势） */
+    public static final long SLOW_MS = 240;
+
+    /** 淡入：从透明到实，只用于此前不可见的元素 */
+    public static void fadeIn(View view) {
+        if (view == null) {
+            return;
+        }
+        view.animate().cancel();
+        view.setAlpha(0f);
+        view.animate().alpha(1f)
+                .setDuration(NORMAL_MS)
+                .setInterpolator(new DecelerateInterpolator())
+                .start();
+    }
+
+    /** 淡入并轻微上浮，用于新内容接手旧内容的位置 */
+    public static void riseIn(View view) {
+        riseIn(view, 8);
+    }
+
+    public static void riseIn(View view, int distanceDp) {
+        if (view == null) {
+            return;
+        }
+        view.animate().cancel();
+        view.setAlpha(0f);
+        view.setTranslationY(dp(view.getContext(), distanceDp));
+        view.animate().alpha(1f).translationY(0f)
+                .setDuration(NORMAL_MS)
+                .setInterpolator(new DecelerateInterpolator())
+                .start();
+    }
+
+    /** 由下而上滑入，用于底部操作条 */
+    public static void slideUpIn(View view) {
+        if (view == null) {
+            return;
+        }
+        view.animate().cancel();
+        int travel = travelOf(view, 76);
+        view.setVisibility(View.VISIBLE);
+        view.setAlpha(0f);
+        view.setTranslationY(travel);
+        view.animate().alpha(1f).translationY(0f)
+                .setDuration(SLOW_MS)
+                .setInterpolator(new DecelerateInterpolator())
+                .start();
+    }
+
+    /** 由上而下滑出，动画结束再真正隐藏；重复调用安全 */
+    public static void slideDownOut(final View view) {
+        if (view == null || view.getVisibility() != View.VISIBLE) {
+            return;
+        }
+        view.animate().cancel();
+        final int travel = travelOf(view, 76);
+        view.animate().alpha(0f).translationY(travel)
+                .setDuration(FAST_MS + 40)
+                .setInterpolator(new AccelerateInterpolator())
+                .withEndAction(new Runnable() {
+                    @Override
+                    public void run() {
+                        view.setVisibility(View.GONE);
+                        view.setTranslationY(0f);
+                        view.setAlpha(1f);
+                    }
+                })
+                .start();
+    }
+
+    /** 淡出并在结束后隐藏 */
+    public static void fadeOutAndHide(final View view) {
+        if (view == null || view.getVisibility() != View.VISIBLE) {
+            return;
+        }
+        view.animate().cancel();
+        view.animate().alpha(0f)
+                .setDuration(FAST_MS)
+                .withEndAction(new Runnable() {
+                    @Override
+                    public void run() {
+                        view.setVisibility(View.GONE);
+                        view.setAlpha(1f);
+                    }
+                })
+                .start();
+    }
+
+    /** 交叉淡出：新内容淡入，旧内容同步淡出后隐藏 */
+    public static void crossFade(final View from, final View to) {
+        if (to == null) {
+            return;
+        }
+        if (from == null || from == to) {
+            to.setVisibility(View.VISIBLE);
+            to.setAlpha(1f);
+            return;
+        }
+        to.animate().cancel();
+        to.setVisibility(View.VISIBLE);
+        to.setAlpha(0f);
+        to.animate().alpha(1f)
+                .setDuration(NORMAL_MS)
+                .setInterpolator(new DecelerateInterpolator())
+                .start();
+        from.animate().cancel();
+        from.animate().alpha(0f)
+                .setDuration(FAST_MS)
+                .withEndAction(new Runnable() {
+                    @Override
+                    public void run() {
+                        from.setVisibility(View.GONE);
+                        from.setAlpha(1f);
+                    }
+                })
+                .start();
+    }
+
+    /** 元素自身高度，尚未布局时退回给定估值 */
+    private static int travelOf(View view, float fallbackDp) {
+        int height = view.getHeight();
+        return height > 0 ? height : dp(view.getContext(), fallbackDp);
     }
 
     /** 让状态栏与导航栏保持浅色底、深色图标 */

@@ -201,7 +201,11 @@ public final class TypesPage {
     public void show() {
         visible = true;
         selectedKind = null;
+        boolean wasHidden = page.getVisibility() != View.VISIBLE;
         page.setVisibility(View.VISIBLE);
+        if (wasHidden) {
+            Ui.fadeIn(page);
+        }
         overviewScroll.setVisibility(View.VISIBLE);
         detailBox.setVisibility(View.GONE);
         refresh();
@@ -225,8 +229,7 @@ public final class TypesPage {
     public void goBack() {
         selectedKind = null;
         detailGeneration++;
-        detailBox.setVisibility(View.GONE);
-        overviewScroll.setVisibility(View.VISIBLE);
+        Ui.crossFade(detailBox, overviewScroll);
         refresh();
     }
 
@@ -373,8 +376,7 @@ public final class TypesPage {
             @Override
             public void onClick(View v) {
                 selectedKind = kind;
-                overviewScroll.setVisibility(View.GONE);
-                detailBox.setVisibility(View.VISIBLE);
+                Ui.crossFade(overviewScroll, detailBox);
                 loadDetail();
             }
         });
@@ -509,7 +511,11 @@ public final class TypesPage {
                             detailHint.setVisibility(View.VISIBLE);
                         } else {
                             detailHint.setVisibility(View.GONE);
+                            boolean wasHidden = detailList.getVisibility() != View.VISIBLE;
                             detailList.setVisibility(View.VISIBLE);
+                            if (wasHidden) {
+                                Ui.riseIn(detailList, 6);
+                            }
                             detailList.setSelection(0);
                         }
                     }

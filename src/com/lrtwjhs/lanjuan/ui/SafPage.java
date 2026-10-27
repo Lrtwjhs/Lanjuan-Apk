@@ -170,7 +170,11 @@ public final class SafPage {
 
     public void show() {
         visible = true;
+        boolean wasHidden = page.getVisibility() != View.VISIBLE;
         page.setVisibility(View.VISIBLE);
+        if (wasHidden) {
+            Ui.fadeIn(page);
+        }
         if (treeUri == null) {
             stack.clear();
             entries.clear();
