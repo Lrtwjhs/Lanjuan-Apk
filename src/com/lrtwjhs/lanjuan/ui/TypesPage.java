@@ -66,7 +66,8 @@ public final class TypesPage {
     private final FrameLayout detailStack;
     private final TextView detailTitle;
     private final TextView detailHint;
-    private final TextView[] dateChips = new TextView[DATE_LABELS.length];
+    /** 每排日期芯片一组（总览页、详情页各一排），随 dateMode 同步高亮 */
+    private final List<TextView[]> dateChipSets = new ArrayList<>();
     private final FileAdapter detailAdapter;
     private final FileAdapter detailGridAdapter;
     private final ImageButton detailViewToggle;
@@ -96,33 +97,8 @@ public final class TypesPage {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         // 日期筛选：上下留足呼吸，芯片行不贴着存储卡与列表
-        LinearLayout dateRow = new LinearLayout(activity);
-        dateRow.setOrientation(LinearLayout.HORIZONTAL);
-        dateRow.setPadding(0, dp(10), 0, dp(9));
-        for (int i = 0; i < DATE_LABELS.length; i++) {
-            final int index = i;
-            TextView chip = chip(DATE_LABELS[i]);
-            dateChips[i] = chip;
-            chip.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    dateMode = index;
-                    updateDateChips();
-                    refresh();
-                }
-            });
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            params.setMarginStart(dp(index == 0 ? 14 : 7));
-            params.setMarginEnd(dp(index == DATE_LABELS.length - 1 ? 14 : 0));
-            dateRow.addView(chip, params);
-        }
-        HorizontalScrollView dateScroll = new HorizontalScrollView(activity);
-        dateScroll.setHorizontalScrollBarEnabled(false);
-        dateScroll.addView(dateRow, new HorizontalScrollView.LayoutParams(
-                HorizontalScrollView.LayoutParams.WRAP_CONTENT,
-                HorizontalScrollView.LayoutParams.WRAP_CONTENT));
-        column.addView(dateScroll);
+        column.addView(buildDateRow(), new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         FrameLayout body = new FrameLayout(activity);
         column.addView(body, new LinearLayout.LayoutParams(
@@ -199,6 +175,10 @@ public final class TypesPage {
         detailBody.setOrientation(LinearLayout.VERTICAL);
         detailBox.addView(detailBody, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // 详情页自己的日期筛选：贴着「图片 · N 项」标题下面，先选类型再筛日期
+        detailBody.addView(buildDateRow(), new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         FileAdapter.Listener openListener = new FileAdapter.Listener() {
             @Override
@@ -754,9 +734,44 @@ public final class TypesPage {
         return chip;
     }
 
+    /** 造一排日期芯片（总览页、详情页共用），选中态由 updateDateChips 统一同步 */
+    private HorizontalScrollView buildDateRow() {
+        TextView[] chips = new TextView[DATE_LABELS.length];
+        dateChipSets.add(chips);
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, dp(10), 0, dp(9));
+        for (int i = 0; i < DATE_LABELS.length; i++) {
+            final int index = i;
+            TextView chip = chip(DATE_LABELS[i]);
+            chips[i] = chip;
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    dateMode = index;
+                    updateDateChips();
+                    refresh();
+                }
+            });
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            params.setMarginStart(dp(index == 0 ? 14 : 7));
+            params.setMarginEnd(dp(index == DATE_LABELS.length - 1 ? 14 : 0));
+            row.addView(chip, params);
+        }
+        HorizontalScrollView scroll = new HorizontalScrollView(activity);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.addView(row, new HorizontalScrollView.LayoutParams(
+                HorizontalScrollView.LayoutParams.WRAP_CONTENT,
+                HorizontalScrollView.LayoutParams.WRAP_CONTENT));
+        return scroll;
+    }
+
     private void updateDateChips() {
-        for (int i = 0; i < dateChips.length; i++) {
-            Ui.styleChip(dateChips[i], i == dateMode);
+        for (TextView[] set : dateChipSets) {
+            for (int i = 0; i < set.length; i++) {
+                Ui.styleChip(set[i], i == dateMode);
+            }
         }
     }
 
