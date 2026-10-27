@@ -333,10 +333,12 @@ public class MainActivity extends Activity {
         more.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                Dialogs.choose(MainActivity.this, "更多",
+                Dialogs.menu(MainActivity.this, "更多",
                         new String[]{"新建文件夹", getString(R.string.menu_rescan),
                                 getString(R.string.menu_about)},
-                        -1, new Dialogs.Chooser() {
+                        new int[]{R.drawable.ic_folder_add, R.drawable.ic_refresh,
+                                R.drawable.ic_info},
+                        new Dialogs.Chooser() {
                             @Override
                             public void onChosen(int index) {
                                 if (index == 0) {
@@ -484,7 +486,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (store.scanning()) {
-            Ui.toast(this, "正在编目…");
+            Ui.toast(this, "正在索引编目…");
             return;
         }
         Ui.toast(this, getString(R.string.scan_started));

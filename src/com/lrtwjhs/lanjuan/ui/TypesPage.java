@@ -304,7 +304,7 @@ public final class TypesPage {
         if (!store.isReady()) {
             overviewBox.removeAllViews();
             TextView loading = new TextView(activity);
-            loading.setText("正在编目全盘文件…");
+            loading.setText("正在索引编目全盘文件…");
             loading.setTextSize(12);
             loading.setTextColor(color(R.color.ink3));
             loading.setPadding(0, dp(24), 0, 0);
@@ -583,7 +583,7 @@ public final class TypesPage {
             return;
         }
         if (!store.isReady()) {
-            detailHint.setText("正在编目全盘文件…");
+            detailHint.setText("正在索引编目全盘文件…");
             detailHint.setVisibility(View.VISIBLE);
             detailStack.setVisibility(View.GONE);
             detailTitle.setText(selectedKind.label);

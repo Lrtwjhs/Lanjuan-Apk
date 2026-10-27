@@ -40,6 +40,7 @@ public final class Dialogs {
 
     private static final int CARD_MAX_WIDTH = 400;
     private static final int ROW_HEIGHT = 47;
+    private static final int MENU_ROW_HEIGHT = 53;
 
     private Dialogs() {
     }
@@ -111,7 +112,74 @@ public final class Dialogs {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         addDivider(activity, column);
-        addCancel(activity, card, "取消");
+        // 选项点了即生效，剩下只是关窗，「收起」比「取消」准确
+        addCancel(activity, card, "收起");
+        show(activity, card);
+    }
+
+    /**
+     * 操作菜单：左图标 + 文字的清单，用于「更多」这类入口。
+     * 与 choose 的差别是不做单选、不出勾，行更高，底部固定「收起」。
+     */
+    public static void menu(Activity activity, String title, String[] items, int[] icons,
+                            final Chooser chooser) {
+        if (items == null || items.length == 0) {
+            return;
+        }
+        final Card card = card(activity, title);
+        LinearLayout column = card.column;
+        addDivider(activity, column);
+
+        LinearLayout list = new LinearLayout(activity);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(0, Ui.dp(activity, 5), 0, Ui.dp(activity, 5));
+
+        for (int i = 0; i < items.length; i++) {
+            final int index = i;
+            LinearLayout row = new LinearLayout(activity);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(Ui.dp(activity, MENU_ROW_HEIGHT));
+            row.setPadding(Ui.dp(activity, 22), Ui.dp(activity, 11),
+                    Ui.dp(activity, 22), Ui.dp(activity, 11));
+            pressable(row, activity);
+
+            if (icons != null && i < icons.length && icons[i] != 0) {
+                ImageView icon = new ImageView(activity);
+                icon.setImageResource(icons[i]);
+                icon.setColorFilter(color(activity, R.color.ink2));
+                LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(
+                        Ui.dp(activity, 20), Ui.dp(activity, 20));
+                iconParams.setMarginEnd(Ui.dp(activity, 15));
+                row.addView(icon, iconParams);
+            }
+
+            TextView label = new TextView(activity);
+            label.setText(items[i]);
+            label.setTextSize(14.5f);
+            label.setSingleLine(true);
+            label.setLetterSpacing(0.02f);
+            label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            label.setTextColor(color(activity, R.color.ink));
+            row.addView(label, new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    card.dialog.dismiss();
+                    chooser.onChosen(index);
+                }
+            });
+            list.addView(row, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
+
+        column.addView(list, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        addDivider(activity, column);
+        addCancel(activity, card, "收起");
         show(activity, card);
     }
 

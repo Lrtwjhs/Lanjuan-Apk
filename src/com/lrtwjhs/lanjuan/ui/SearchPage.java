@@ -340,8 +340,8 @@ public final class SearchPage {
             return;
         }
         if (!store.isReady()) {
-            showHint("正在编目全盘文件，稍候即可检索");
-            status.setText("正在编目…");
+            showHint("正在索引编目全盘文件，稍候即可检索");
+            status.setText("正在索引编目…");
             return;
         }
         if (searching) {
@@ -570,8 +570,8 @@ public final class SearchPage {
         hint.setVisibility(View.GONE);
         if (!store.isReady()) {
             historyScroll.setVisibility(View.GONE);
-            showHint("正在编目全盘文件，稍候即可检索");
-            status.setText("正在编目…");
+            showHint("正在索引编目全盘文件，稍候即可检索");
+            status.setText("正在索引编目…");
             return;
         }
         historyScroll.setVisibility(View.VISIBLE);
