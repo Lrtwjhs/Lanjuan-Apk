@@ -11,13 +11,18 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.lrtwjhs.lanjuan.R;
+import com.lrtwjhs.lanjuan.core.FileKind;
+import com.lrtwjhs.lanjuan.core.TypeRegistry;
 
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 回收站面板：一张卡片列出被删的卷册，底部一条居中的「清空回收站」。
@@ -161,13 +166,34 @@ public final class TrashPanel {
         }
     }
 
-    /** 单条记录：名称 + 原位置，右端标剩余天数；点开给恢复或彻底删除 */
+    /** 单条记录：类型图标 + 名称 + 原位置，右端标剩余天数；点开给恢复或彻底删除 */
     private static View row(final Activity activity, final Dialog dialog,
                             final Trash.Item item, final Host host) {
         LinearLayout row = new LinearLayout(activity);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(activity, 22), dp(activity, 11), dp(activity, 22), dp(activity, 11));
+
+        // 类型图标：色块 + 线稿图标，按原路径后缀推类型
+        FileKind kind = TypeRegistry.kindOfExtension(extensionOf(item.originalPath));
+        int tint = TypeRegistry.colorOf(kind);
+        FrameLayout iconHost = new FrameLayout(activity);
+        View block = new View(activity);
+        block.setBackground(Ui.roundRect(activity,
+                Ui.blend(tint, color(activity, R.color.paper), 0.86f), 10, 0, 0));
+        iconHost.addView(block, new FrameLayout.LayoutParams(
+                dp(activity, 40), dp(activity, 40)));
+        ImageView icon = new ImageView(activity);
+        icon.setImageResource(kindIconOf(kind));
+        icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        icon.setPadding(dp(activity, 9), dp(activity, 9), dp(activity, 9), dp(activity, 9));
+        Ui.tint(icon, tint);
+        iconHost.addView(icon, new FrameLayout.LayoutParams(
+                dp(activity, 40), dp(activity, 40)));
+        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(
+                dp(activity, 40), dp(activity, 40));
+        iconParams.setMarginEnd(dp(activity, 12));
+        row.addView(iconHost, iconParams);
 
         LinearLayout text = new LinearLayout(activity);
         text.setOrientation(LinearLayout.VERTICAL);
@@ -258,6 +284,41 @@ public final class TrashPanel {
         }
         int slash = path.lastIndexOf('/');
         return slash >= 0 ? path.substring(slash + 1) : path;
+    }
+
+    /** 小写后缀；无后缀给空串，由 kindOfExtension 落到其他类 */
+    private static String extensionOf(String path) {
+        if (path == null) {
+            return "";
+        }
+        int dot = path.lastIndexOf('.');
+        int slash = path.lastIndexOf('/');
+        if (dot < 0 || dot < slash) {
+            return "";
+        }
+        return path.substring(dot + 1).toLowerCase(Locale.US);
+    }
+
+    /** 回收站条目用的类型图标（与文件页后缀徽标同一套线稿） */
+    private static int kindIconOf(FileKind kind) {
+        switch (kind) {
+            case IMAGE:
+                return R.drawable.ic_kind_image;
+            case VIDEO:
+                return R.drawable.ic_kind_video;
+            case AUDIO:
+                return R.drawable.ic_kind_audio;
+            case DOCUMENT:
+                return R.drawable.ic_kind_doc;
+            case ARCHIVE:
+                return R.drawable.ic_kind_archive;
+            case APK:
+                return R.drawable.ic_kind_apk;
+            case CODE:
+                return R.drawable.ic_kind_code;
+            default:
+                return R.drawable.ic_kind_other;
+        }
     }
 
     private static String parentPath(String path) {
