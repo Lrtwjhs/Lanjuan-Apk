@@ -1,12 +1,17 @@
 package com.lrtwjhs.lanjuan.ui;
 
 import android.app.Activity;
-import android.app.AlertDialog;
-import android.content.DialogInterface;
+import android.app.Dialog;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
 import android.widget.BaseAdapter;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
@@ -24,6 +29,7 @@ import java.util.List;
 
 /**
  * 目录选择器：浏览子目录、就地新建文件夹，用于复制与移动的目标选择。
+ * 视觉与弹窗规范一致——标题居中、路径下置、目录列表、双按钮（取消朱红，执行退墨）。
  *
  * Author: 一苇杭之 · Copyright @Lrtwjhs
  */
@@ -36,26 +42,59 @@ public final class DirPicker {
     private DirPicker() {
     }
 
-    public static void show(final Activity activity, String title, File start,
+    public static void show(final Activity activity, final String title, File start,
                             final Listener listener) {
         final File[] current = {start};
         final List<File> dirs = new ArrayList<>();
         final List<StorageRoots.Root> roots = StorageRoots.list(activity);
 
-        int pad = Ui.dp(activity, 16);
-        LinearLayout box = new LinearLayout(activity);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(pad, Ui.dp(activity, 6), pad, 0);
+        final Dialog dialog = new Dialog(activity);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setCanceledOnTouchOutside(true);
+        final Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            WindowManager.LayoutParams params = window.getAttributes();
+            params.dimAmount = 0.45f;
+            window.setAttributes(params);
+        }
 
+        final LinearLayout column = new LinearLayout(activity);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.setBackgroundResource(R.drawable.bg_dialog);
+        column.setClipToOutline(true);
+        dialog.setContentView(column, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 标题：居中，宋体
+        TextView heading = new TextView(activity);
+        heading.setText(title);
+        heading.setTextSize(16);
+        heading.setTextColor(activity.getResources().getColor(R.color.ink));
+        heading.setTypeface(Typeface.create("serif", Typeface.NORMAL));
+        heading.setGravity(Gravity.CENTER);
+        heading.setSingleLine(true);
+        heading.setPadding(Ui.dp(activity, 22), Ui.dp(activity, 18),
+                Ui.dp(activity, 22), Ui.dp(activity, 12));
+        column.addView(heading, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        column.addView(divider(activity));
+
+        // 当前路径：小字、起首省略，紧贴上方标题
         final TextView pathView = new TextView(activity);
         pathView.setTextSize(11);
         pathView.setSingleLine(true);
         pathView.setEllipsize(android.text.TextUtils.TruncateAt.START);
         pathView.setTextColor(activity.getResources().getColor(R.color.ink3));
+        pathView.setPadding(Ui.dp(activity, 22), Ui.dp(activity, 10),
+                Ui.dp(activity, 22), Ui.dp(activity, 4));
         pathView.setText(start == null ? "" : start.getAbsolutePath());
-        box.addView(pathView, new LinearLayout.LayoutParams(
+        column.addView(pathView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        // 目录列表：上一级 + 各子目录，48dp 行高，行间不画线
         final BaseAdapter adapter = new BaseAdapter() {
             @Override
             public int getCount() {
@@ -74,19 +113,42 @@ public final class DirPicker {
 
             @Override
             public View getView(int position, View convertView, ViewGroup parent) {
-                TextView row = convertView instanceof TextView
-                        ? (TextView) convertView : new TextView(activity);
-                row.setTextSize(14);
-                row.setSingleLine(true);
-                row.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-                row.setPadding(Ui.dp(activity, 4), Ui.dp(activity, 11),
-                        Ui.dp(activity, 4), Ui.dp(activity, 11));
+                LinearLayout row = (LinearLayout) convertView;
+                if (row == null) {
+                    row = new LinearLayout(activity);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setMinimumHeight(Ui.dp(activity, 48));
+                    row.setPadding(Ui.dp(activity, 22), Ui.dp(activity, 10),
+                            Ui.dp(activity, 22), Ui.dp(activity, 10));
+
+                    ImageView icon = new ImageView(activity);
+                    icon.setImageResource(R.drawable.ic_folder);
+                    icon.setTag("icon");
+                    LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(
+                            Ui.dp(activity, 20), Ui.dp(activity, 20));
+                    iconParams.setMarginEnd(Ui.dp(activity, 15));
+                    row.addView(icon, iconParams);
+
+                    TextView label = new TextView(activity);
+                    label.setTextSize(14.5f);
+                    label.setSingleLine(true);
+                    label.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+                    label.setTag("label");
+                    row.addView(label, new LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                }
+                ImageView icon = (ImageView) row.findViewWithTag("icon");
+                TextView label = (TextView) row.findViewWithTag("label");
                 if (position == 0) {
-                    row.setText("↑ 上一级");
-                    row.setTextColor(activity.getResources().getColor(R.color.jade));
+                    icon.setColorFilter(activity.getResources().getColor(R.color.jade));
+                    label.setText("↑ 上一级");
+                    label.setTextColor(activity.getResources().getColor(R.color.jade));
                 } else {
-                    row.setText(dirs.get(position - 1).getName());
-                    row.setTextColor(activity.getResources().getColor(R.color.ink));
+                    File dir = dirs.get(position - 1);
+                    icon.setColorFilter(activity.getResources().getColor(R.color.ink3));
+                    label.setText(dir.getName());
+                    label.setTextColor(activity.getResources().getColor(R.color.ink));
                 }
                 return row;
             }
@@ -95,52 +157,130 @@ public final class DirPicker {
         final ListView list = new ListView(activity);
         list.setAdapter(adapter);
         list.setDividerHeight(0);
-        box.addView(list, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 280)));
+        list.setVerticalScrollBarEnabled(false);
+        column.addView(list, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 264)));
 
-        LinearLayout actions = new LinearLayout(activity);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        actions.setGravity(Gravity.CENTER_VERTICAL);
-        actions.setPadding(0, Ui.dp(activity, 10), 0, 0);
+        // 就地新建文件夹：挂在目录列表上方的独立动作行
+        LinearLayout newFolder = new LinearLayout(activity);
+        newFolder.setOrientation(LinearLayout.HORIZONTAL);
+        newFolder.setGravity(Gravity.CENTER_VERTICAL);
+        newFolder.setMinimumHeight(Ui.dp(activity, 48));
+        newFolder.setPadding(Ui.dp(activity, 22), Ui.dp(activity, 10),
+                Ui.dp(activity, 22), Ui.dp(activity, 10));
+        ImageView addIcon = new ImageView(activity);
+        addIcon.setImageResource(R.drawable.ic_folder_add);
+        addIcon.setColorFilter(activity.getResources().getColor(R.color.jade));
+        LinearLayout.LayoutParams addIconParams = new LinearLayout.LayoutParams(
+                Ui.dp(activity, 20), Ui.dp(activity, 20));
+        addIconParams.setMarginEnd(Ui.dp(activity, 15));
+        newFolder.addView(addIcon, addIconParams);
+        TextView addLabel = new TextView(activity);
+        addLabel.setText("新建文件夹");
+        addLabel.setTextSize(14.5f);
+        addLabel.setTextColor(activity.getResources().getColor(R.color.jade));
+        newFolder.addView(addLabel, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView newFolder = new TextView(activity);
-        newFolder.setText("新建文件夹");
-        newFolder.setTextSize(12);
-        newFolder.setPadding(Ui.dp(activity, 12), Ui.dp(activity, 7),
-                Ui.dp(activity, 12), Ui.dp(activity, 7));
-        Ui.styleChip(newFolder, false);
-        actions.addView(newFolder);
+        final Runnable reload = reload(activity, current, dirs, pathView, adapter, list);
 
-        TextView pick = new TextView(activity);
-        pick.setText("选此目录");
-        pick.setTextSize(12);
-        pick.setPadding(Ui.dp(activity, 14), Ui.dp(activity, 7),
-                Ui.dp(activity, 14), Ui.dp(activity, 7));
-        Ui.styleChip(pick, true);
-        LinearLayout.LayoutParams pickParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        pickParams.setMarginStart(Ui.dp(activity, 8));
-        actions.addView(pick, pickParams);
-        box.addView(actions);
+        newFolder.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                promptNewFolder(activity, current[0], reload);
+            }
+        });
+        column.addView(newFolder, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        TextView heading = new TextView(activity);
-        heading.setText(title);
-        heading.setTextSize(16);
-        heading.setTextColor(activity.getResources().getColor(R.color.ink));
-        heading.setTypeface(android.graphics.Typeface.create(
-                "serif", android.graphics.Typeface.NORMAL));
-        heading.setGravity(Gravity.CENTER);
-        heading.setSingleLine(true);
-        heading.setPadding(Ui.dp(activity, 20), Ui.dp(activity, 18),
-                Ui.dp(activity, 20), Ui.dp(activity, 12));
+        list.setOnItemClickListener(new android.widget.AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(android.widget.AdapterView<?> parent, View view,
+                                    int position, long id) {
+                if (position > 0) {
+                    current[0] = dirs.get(position - 1);
+                    reload.run();
+                    return;
+                }
+                File parentDir = current[0] == null ? null : current[0].getParentFile();
+                if (parentDir != null && withinRoots(parentDir, roots)
+                        && parentDir.isDirectory() && parentDir.canRead()) {
+                    current[0] = parentDir;
+                    reload.run();
+                }
+            }
+        });
 
-        final AlertDialog dialog = new AlertDialog.Builder(activity)
-                .setCustomTitle(heading)
-                .setView(box)
-                .setNegativeButton("取消", null)
-                .create();
+        dialog.setOnShowListener(new android.content.DialogInterface.OnShowListener() {
+            @Override
+            public void onShow(android.content.DialogInterface d) {
+                reload.run();
+            }
+        });
 
-        final Runnable reload = new Runnable() {
+        column.addView(divider(activity));
+
+        // 底部双按钮：取消朱红（退路），执行退墨（与标题动词一致）
+        LinearLayout buttons = new LinearLayout(activity);
+        buttons.setOrientation(LinearLayout.HORIZONTAL);
+        buttons.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView cancel = new TextView(activity);
+        cancel.setText("取消");
+        cancel.setTextSize(15);
+        cancel.setTextColor(activity.getResources().getColor(R.color.vermilion));
+        cancel.setGravity(Gravity.CENTER);
+        cancel.setPadding(0, Ui.dp(activity, 15), 0, Ui.dp(activity, 15));
+        cancel.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+            }
+        });
+        buttons.addView(cancel, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        View vsep = new View(activity);
+        vsep.setBackgroundColor(activity.getResources().getColor(R.color.lineSoft));
+        buttons.addView(vsep, new LinearLayout.LayoutParams(Ui.dp(activity, 1),
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
+        TextView confirm = new TextView(activity);
+        confirm.setText(title);
+        confirm.setTextSize(15);
+        confirm.setTextColor(activity.getResources().getColor(R.color.ink));
+        confirm.setGravity(Gravity.CENTER);
+        confirm.setPadding(0, Ui.dp(activity, 15), 0, Ui.dp(activity, 15));
+        confirm.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (current[0] == null) {
+                    Ui.toast(activity, "尚未选择目录");
+                    return;
+                }
+                dialog.dismiss();
+                listener.onPicked(current[0]);
+            }
+        });
+        buttons.addView(confirm, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        buttons.setMinimumHeight(Ui.dp(activity, 50));
+        column.addView(buttons, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        dialog.show();
+
+        int screen = activity.getResources().getDisplayMetrics().widthPixels;
+        int width = Math.min(Ui.dp(activity, 400), screen - Ui.dp(activity, 48));
+        if (window != null) {
+            window.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT);
+        }
+    }
+
+    private static Runnable reload(final Activity activity, final File[] current,
+                                   final List<File> dirs, final TextView pathView,
+                                   final BaseAdapter adapter, final ListView list) {
+        return new Runnable() {
             @Override
             public void run() {
                 File dir = current[0];
@@ -169,92 +309,59 @@ public final class DirPicker {
                 list.setSelection(0);
             }
         };
+    }
 
-        list.setOnItemClickListener(new android.widget.AdapterView.OnItemClickListener() {
-            @Override
-            public void onItemClick(android.widget.AdapterView<?> parent, View view,
-                                    int position, long id) {
-                if (position > 0) {
-                    current[0] = dirs.get(position - 1);
-                    reload.run();
-                    return;
-                }
-                File parentDir = current[0] == null ? null : current[0].getParentFile();
-                if (parentDir != null && withinRoots(parentDir, roots)
-                        && parentDir.isDirectory() && parentDir.canRead()) {
-                    current[0] = parentDir;
-                    reload.run();
-                }
-            }
-        });
-
-        newFolder.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (current[0] == null) {
-                    return;
-                }
-                Dialogs.input(activity, "新建文件夹", "新建文件夹", "文件夹名称",
-                        new Dialogs.InputHandler() {
+    private static void promptNewFolder(final Activity activity, final File current,
+                                        final Runnable after) {
+        if (current == null) {
+            return;
+        }
+        Dialogs.input(activity, "新建文件夹", "新建文件夹", "文件夹名称",
+                new Dialogs.InputHandler() {
+                    @Override
+                    public boolean onInput(String text) {
+                        String name = text.trim();
+                        if (name.isEmpty() || name.indexOf('/') >= 0) {
+                            Ui.toast(activity, "名称无效");
+                            return false;
+                        }
+                        File target = new File(current, name);
+                        if (target.exists()) {
+                            Ui.toast(activity, "同名文件夹已存在");
+                            return false;
+                        }
+                        new Thread(new Runnable() {
                             @Override
-                            public boolean onInput(String text) {
-                                String name = text.trim();
-                                if (name.isEmpty() || name.indexOf('/') >= 0) {
-                                    Ui.toast(activity, "名称无效");
-                                    return false;
+                            public void run() {
+                                final boolean ok = target.mkdirs();
+                                if (ok) {
+                                    IndexStore index = IndexStore.get(activity);
+                                    index.addSubtree(target);
+                                    index.persist();
                                 }
-                                File target = new File(current[0], name);
-                                if (target.exists()) {
-                                    Ui.toast(activity, "同名文件夹已存在");
-                                    return false;
-                                }
-                                final File created = target;
-                                new Thread(new Runnable() {
+                                activity.runOnUiThread(new Runnable() {
                                     @Override
                                     public void run() {
-                                        final boolean ok = created.mkdirs();
                                         if (ok) {
-                                            IndexStore index = IndexStore.get(activity);
-                                            index.addSubtree(created);
-                                            index.persist();
+                                            after.run();
+                                        } else {
+                                            Ui.toast(activity, "新建失败，可能无权限");
                                         }
-                                        activity.runOnUiThread(new Runnable() {
-                                            @Override
-                                            public void run() {
-                                                if (ok) {
-                                                    reload.run();
-                                                } else {
-                                                    Ui.toast(activity, "新建失败，可能无权限");
-                                                }
-                                            }
-                                        });
                                     }
-                                }, "lanjuan-mkdir").start();
-                                return true;
+                                });
                             }
-                        });
-            }
-        });
+                        }, "lanjuan-mkdir").start();
+                        return true;
+                    }
+                });
+    }
 
-        pick.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (current[0] == null) {
-                    Ui.toast(activity, "尚未选择目录");
-                    return;
-                }
-                dialog.dismiss();
-                listener.onPicked(current[0]);
-            }
-        });
-
-        dialog.setOnShowListener(new DialogInterface.OnShowListener() {
-            @Override
-            public void onShow(DialogInterface d) {
-                reload.run();
-            }
-        });
-        dialog.show();
+    private static View divider(Activity activity) {
+        View v = new View(activity);
+        v.setBackgroundColor(activity.getResources().getColor(R.color.lineSoft));
+        v.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 1)));
+        return v;
     }
 
     /** 只在存储根目录范围内允许上行，避免翻到 / 或不可读路径 */
