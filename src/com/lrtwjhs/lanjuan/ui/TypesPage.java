@@ -95,20 +95,10 @@ public final class TypesPage {
         page.addView(column, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        // 「按类型」节标题在上，日期芯片紧贴其下、卡片之上：标题 → 条件 → 结果
-        TextView typeSection = new TextView(activity);
-        typeSection.setText("按类型");
-        typeSection.setTextSize(11);
-        typeSection.setTextColor(color(R.color.ink3));
-        typeSection.setLetterSpacing(0.12f);
-        typeSection.setPadding(dp(18), dp(8), dp(18), dp(4));
-        column.addView(typeSection, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        // 日期筛选芯片：只管辖下方类型卡片，归属明确也不贴存储卡
+        // 日期筛选：上下留足呼吸，芯片行不贴着存储卡与列表
         LinearLayout dateRow = new LinearLayout(activity);
         dateRow.setOrientation(LinearLayout.HORIZONTAL);
-        dateRow.setPadding(0, dp(2), 0, dp(10));
+        dateRow.setPadding(0, dp(10), 0, dp(9));
         for (int i = 0; i < DATE_LABELS.length; i++) {
             final int index = i;
             TextView chip = chip(DATE_LABELS[i]);
@@ -123,8 +113,8 @@ public final class TypesPage {
             });
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            params.setMarginStart(dp(index == 0 ? 18 : 7));
-            params.setMarginEnd(dp(index == DATE_LABELS.length - 1 ? 18 : 0));
+            params.setMarginStart(dp(index == 0 ? 14 : 7));
+            params.setMarginEnd(dp(index == DATE_LABELS.length - 1 ? 14 : 0));
             dateRow.addView(chip, params);
         }
         HorizontalScrollView dateScroll = new HorizontalScrollView(activity);
@@ -142,7 +132,7 @@ public final class TypesPage {
         overviewScroll = new ScrollView(activity);
         overviewBox = new LinearLayout(activity);
         overviewBox.setOrientation(LinearLayout.VERTICAL);
-        overviewBox.setPadding(dp(18), dp(2), dp(18), dp(20));
+        overviewBox.setPadding(dp(18), dp(4), dp(18), dp(20));
         overviewScroll.addView(overviewBox, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
         body.addView(overviewScroll, new FrameLayout.LayoutParams(
@@ -364,7 +354,14 @@ public final class TypesPage {
     private void buildOverview(Map<FileKind, long[]> stats, List<FileEntry> recent) {
         overviewBox.removeAllViews();
 
-        // 「按类型」标题已提到芯片上方（见装配处），这里直接从卡片开始
+        TextView section = new TextView(activity);
+        section.setText("按类型");
+        section.setTextSize(11);
+        section.setTextColor(color(R.color.ink3));
+        section.setLetterSpacing(0.12f);
+        section.setPadding(0, dp(6), 0, dp(8));
+        overviewBox.addView(section);
+
         for (int start = 0; start < KINDS.length; start += 3) {
             LinearLayout row = new LinearLayout(activity);
             row.setOrientation(LinearLayout.HORIZONTAL);
