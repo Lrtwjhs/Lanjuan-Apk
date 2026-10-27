@@ -341,7 +341,7 @@ public final class TypesPage {
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         TextView recentCount = new TextView(activity);
         recentCount.setText(recent.isEmpty() ? "近 30 天" : "近 30 天 · " + recent.size() + " 项");
-        recentCount.setTextSize(10);
+        recentCount.setTextSize(11);
         recentCount.setTextColor(color(R.color.ink3));
         recentHeader.addView(recentCount);
         overviewBox.addView(recentHeader);
@@ -402,7 +402,7 @@ public final class TypesPage {
 
         TextView sizeView = new TextView(activity);
         sizeView.setText(count == 0 ? "—" : Format.size(size));
-        sizeView.setTextSize(10);
+        sizeView.setTextSize(11);
         sizeView.setTextColor(color(R.color.ink3));
         sizeView.setPadding(0, dp(1), 0, 0);
         tile.addView(sizeView);
@@ -433,7 +433,7 @@ public final class TypesPage {
         } else {
             FileKind kind = entry.kind();
             badge.setText(extensionOf(entry.ext));
-            badge.setTextSize(10);
+            badge.setTextSize(11);
             badge.setGravity(Gravity.CENTER);
             badge.setBackground(Ui.roundRect(activity,
                     Ui.blend(TypeRegistry.colorOf(kind), color(R.color.paper), 0.86f), 10, 0, 0));
@@ -462,7 +462,7 @@ public final class TypesPage {
         meta.setText(entry.directory
                 ? "文件夹 · " + Format.relativeTime(entry.modified, System.currentTimeMillis())
                 : Format.size(entry.size) + " · " + entry.parentPath());
-        meta.setTextSize(10);
+        meta.setTextSize(11);
         meta.setTextColor(color(R.color.ink3));
         meta.setSingleLine(true);
         meta.setEllipsize(android.text.TextUtils.TruncateAt.END);

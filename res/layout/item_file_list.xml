@@ -4,9 +4,9 @@
     android:layout_height="wrap_content"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:paddingStart="14dp"
+    android:paddingStart="18dp"
     android:paddingTop="9dp"
-    android:paddingEnd="12dp"
+    android:paddingEnd="16dp"
     android:paddingBottom="9dp">
 
     <FrameLayout
@@ -68,13 +68,4 @@
             android:textColor="@color/ink3"
             android:textSize="11sp" />
     </LinearLayout>
-
-    <TextView
-        android:id="@+id/kindTag"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="8dp"
-        android:maxLines="1"
-        android:textColor="@color/ink3"
-        android:textSize="10sp" />
 </LinearLayout>

@@ -176,7 +176,7 @@ public final class SearchPage {
         column.addView(chipRow(filterRow));
 
         status = new TextView(activity);
-        status.setTextSize(10);
+        status.setTextSize(11);
         status.setTextColor(color(R.color.ink3));
         status.setPadding(dp(18), dp(4), dp(18), dp(2));
         column.addView(status, new LinearLayout.LayoutParams(

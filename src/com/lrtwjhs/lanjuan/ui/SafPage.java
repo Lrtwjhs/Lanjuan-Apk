@@ -102,7 +102,7 @@ public final class SafPage {
         column.addView(head);
 
         pathView = new TextView(activity);
-        pathView.setTextSize(10);
+        pathView.setTextSize(11);
         pathView.setSingleLine(true);
         pathView.setEllipsize(android.text.TextUtils.TruncateAt.START);
         pathView.setTextColor(color(R.color.ink3));
@@ -333,7 +333,7 @@ public final class SafPage {
         row.setPadding(0, dp(11), 0, dp(11));
 
         TextView badge = new TextView(activity);
-        badge.setTextSize(9);
+        badge.setTextSize(10);
         badge.setGravity(Gravity.CENTER);
         badge.setSingleLine(true);
         int size = dp(38);
@@ -363,7 +363,7 @@ public final class SafPage {
         name.setTextColor(color(R.color.ink));
         text.addView(name);
         TextView meta = new TextView(activity);
-        meta.setTextSize(10);
+        meta.setTextSize(11);
         meta.setTextColor(color(R.color.ink3));
         meta.setText(entry.directory ? "文件夹" : Format.size(entry.size));
         text.addView(meta);

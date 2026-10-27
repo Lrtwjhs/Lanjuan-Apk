@@ -134,7 +134,7 @@ public final class FilesPage {
         gridView.setHorizontalSpacing(Ui.dp(activity, 6));
         gridView.setVerticalSpacing(Ui.dp(activity, 2));
         gridView.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
-        gridView.setPadding(Ui.dp(activity, 6), Ui.dp(activity, 4), Ui.dp(activity, 6),
+        gridView.setPadding(Ui.dp(activity, 14), Ui.dp(activity, 4), Ui.dp(activity, 14),
                 Ui.dp(activity, 8));
         gridView.setClipToPadding(false);
         gridView.setAdapter(gridAdapter);
@@ -570,8 +570,8 @@ public final class FilesPage {
         gridAdapter.setSelection(selecting, selection);
         int bottom = Ui.dp(activity, selecting ? 96 : 8);
         listView.setPadding(0, Ui.dp(activity, 2), 0, bottom);
-        gridView.setPadding(Ui.dp(activity, 6), Ui.dp(activity, 4),
-                Ui.dp(activity, 6), bottom);
+        gridView.setPadding(Ui.dp(activity, 14), Ui.dp(activity, 4),
+                Ui.dp(activity, 14), bottom);
     }
 
     private List<FileEntry> selectedEntries() {
@@ -838,8 +838,9 @@ public final class FilesPage {
         chipDate.setText(DATE_LABELS[dateMode]);
         Ui.styleChip(chipDate, dateMode > 0);
 
-        chipSort.setText(sort.label());
-        Ui.styleChip(chipSort, sort.field != SortSpec.Field.NAME || !sort.ascending);
+        // 芯片只表达「按什么排」，升降序交给路径行左侧按钮，避免两处重复表态
+        chipSort.setText(SORT_FIELDS[fieldIndex()]);
+        Ui.styleChip(chipSort, sort.field != SortSpec.Field.NAME);
 
         chipView.setText(VIEW_LABELS[viewMode]);
         Ui.styleChip(chipView, viewMode > 0);

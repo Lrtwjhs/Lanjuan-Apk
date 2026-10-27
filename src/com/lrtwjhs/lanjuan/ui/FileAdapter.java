@@ -190,9 +190,6 @@ public final class FileAdapter extends BaseAdapter {
             Ui.tint(holder.folderIcon, TypeRegistry.colorOf(FileKind.FOLDER));
             holder.badge.setVisibility(View.GONE);
             holder.meta.setText(metaText(entry, hit));
-            if (holder.kindTag != null) {
-                holder.kindTag.setText("");
-            }
         } else {
             int color = TypeRegistry.colorOf(kind);
             holder.badge.setBackground(Ui.roundRect(activity,
@@ -200,9 +197,6 @@ public final class FileAdapter extends BaseAdapter {
             holder.badge.setTextColor(kind == FileKind.OTHER ? ink3Color : color);
             holder.badge.setText(shortExtension(entry.ext));
             holder.meta.setText(metaText(entry, hit));
-            if (holder.kindTag != null) {
-                holder.kindTag.setText(kind.label);
-            }
             if (kind == FileKind.IMAGE) {
                 loadThumb(holder, entry);
             }
@@ -295,7 +289,6 @@ public final class FileAdapter extends BaseAdapter {
         final ImageView folderIcon;
         final TextView name;
         final TextView meta;
-        final TextView kindTag;
 
         Holder(View root) {
             badge = root.findViewById(R.id.badge);
@@ -303,7 +296,6 @@ public final class FileAdapter extends BaseAdapter {
             folderIcon = root.findViewById(R.id.folderIcon);
             name = root.findViewById(R.id.name);
             meta = root.findViewById(R.id.meta);
-            kindTag = root.findViewById(R.id.kindTag);
         }
     }
 }
