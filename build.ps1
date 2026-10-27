@@ -95,7 +95,7 @@ $BaseApk = Join-Path $BuildDir "base.apk"
 Invoke-Tool "[2/6] aapt2 link…" {
     & $Aapt2 link -o $BaseApk -I $PlatformJar --manifest $Manifest --java $GenDir `
         --min-sdk-version 24 --target-sdk-version 34 `
-        --version-code $AppCode --version-name "$VerNum" --auto-add-overlay $ResZip
+        --version-code $AppCode --version-name "$AppVer" --auto-add-overlay $ResZip
 }
 
 # ---------- 3. javac 编译 Java 源码 ----------
@@ -156,7 +156,7 @@ if ($verify -notmatch "Verifies") {
     throw "签名校验失败"
 }
 if ($badging -notmatch "versionCode='$AppCode'") { throw "APK versionCode 未同步" }
-if ($badging -notmatch [regex]::Escape("versionName='$VerNum'")) { throw "APK versionName 未同步" }
+if ($badging -notmatch [regex]::Escape("versionName='$AppVer'")) { throw "APK versionName 未同步" }
 
 Write-Host ""
 Write-Host "编译校验通过：$OutApk" -ForegroundColor Green
