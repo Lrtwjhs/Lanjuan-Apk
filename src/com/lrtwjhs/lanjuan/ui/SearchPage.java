@@ -3,7 +3,9 @@ package com.lrtwjhs.lanjuan.ui;
 import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.graphics.PorterDuff;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.Editable;
@@ -159,21 +161,27 @@ public final class SearchPage {
         clearParams.setMarginEnd(dp(6));
         bar.addView(clearButton, clearParams);
 
-        // 匹配模式
-        column.addView(chipRow(createModeChips()));
+        // ① 匹配：怎么找。每次搜索都要确认，保持常驻芯片，折叠反而多一步点击
+        column.addView(labeledRow("匹配", createModeChips(), true));
 
-        // 筛选条件
+        // ② 筛选：限定范围。芯片上直接回显当前值，不看就知道现在筛的什么；
+        //    只有三项，不做横向滚动，保证一屏放得下
         LinearLayout filterRow = new LinearLayout(activity);
         filterRow.setOrientation(LinearLayout.HORIZONTAL);
-        chipType = chip("类型");
-        chipDate = chip("日期");
-        chipSize = chip("大小");
-        chipSort = chip("排序");
-        addChip(filterRow, chipType, 14, 0);
+        chipType = chip(true);
+        chipDate = chip(true);
+        chipSize = chip(true);
+        addChip(filterRow, chipType, 0, 0);
         addChip(filterRow, chipDate, 0, 7);
-        addChip(filterRow, chipSize, 0, 7);
-        addChip(filterRow, chipSort, 0, 14);
-        column.addView(chipRow(filterRow));
+        addChip(filterRow, chipSize, 0, 0);
+        column.addView(labeledRow("筛选", filterRow, true));
+
+        // ③ 排序：决定结果怎么呈现，不是筛选条件，独立成行并换成金色调以示区分
+        LinearLayout sortRow = new LinearLayout(activity);
+        sortRow.setOrientation(LinearLayout.HORIZONTAL);
+        chipSort = chip(true);
+        addChip(sortRow, chipSort, 0, 0);
+        column.addView(labeledRow("排序", sortRow, false));
 
         status = new TextView(activity);
         status.setTextSize(11);
@@ -734,13 +742,39 @@ public final class SearchPage {
                     runSearch();
                 }
             });
-            addChip(row, chip, i == 0 ? 14 : 0, i == 0 ? 0 : 7);
+            addChip(row, chip, 0, i == modes.length - 1 ? 0 : 7);
         }
         return row;
     }
 
-    private HorizontalScrollView chipRow(LinearLayout inner) {
-        inner.setPadding(0, dp(3), 0, dp(2));
+    /** 一组芯片带分组标签：同类靠近、异类分离，靠标签而不是靠猜分清「怎么找 / 限定范围 / 怎么排」 */
+    private View labeledRow(String label, LinearLayout inner, boolean scroll) {
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(14), dp(2), dp(14), dp(2));
+
+        TextView tag = new TextView(activity);
+        tag.setText(label);
+        tag.setTextSize(11);
+        tag.setTextColor(color(R.color.ink3));
+        tag.setLetterSpacing(0.12f);
+        LinearLayout.LayoutParams tagParams = new LinearLayout.LayoutParams(
+                dp(30), LinearLayout.LayoutParams.WRAP_CONTENT);
+        tagParams.setMarginEnd(dp(4));
+        row.addView(tag, tagParams);
+
+        LinearLayout.LayoutParams bodyParams = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        if (scroll) {
+            row.addView(hScroll(inner), bodyParams);
+        } else {
+            row.addView(inner, bodyParams);
+        }
+        return row;
+    }
+
+    private HorizontalScrollView hScroll(LinearLayout inner) {
         HorizontalScrollView scroll = new HorizontalScrollView(activity);
         scroll.setHorizontalScrollBarEnabled(false);
         scroll.addView(inner, new HorizontalScrollView.LayoutParams(
@@ -758,6 +792,28 @@ public final class SearchPage {
         chip.setPadding(dp(11), dp(5), dp(11), dp(5));
         Ui.styleChip(chip, false);
         return chip;
+    }
+
+    /** 可展开的筛选芯片：右侧挂一枚下拉三角，点开弹选择 */
+    private TextView chip(boolean dropdown) {
+        TextView chip = chip("");
+        if (dropdown) {
+            chip.setCompoundDrawablesWithIntrinsicBounds(0, 0, R.drawable.ic_dropdown, 0);
+            chip.setCompoundDrawablePadding(dp(2));
+            chip.setPadding(dp(11), dp(5), dp(6), dp(5));
+        }
+        return chip;
+    }
+
+    /** 三角跟字走色：不选时淡墨，选中时青玉或金 */
+    private void tintDropdown(TextView chip, int tint) {
+        Drawable[] drawables = chip.getCompoundDrawables();
+        if (drawables[2] == null) {
+            return;
+        }
+        Drawable mark = drawables[2].mutate();
+        mark.setColorFilter(tint, PorterDuff.Mode.SRC_IN);
+        chip.setCompoundDrawables(drawables[0], drawables[1], mark, drawables[3]);
     }
 
     private void addChip(LinearLayout row, TextView chip, int start, int gap) {
@@ -842,14 +898,26 @@ public final class SearchPage {
         for (int i = 0; i < modeChips.length; i++) {
             Ui.styleChip(modeChips[i], i == mode.ordinal());
         }
-        chipType.setText(typeKind == null ? "类型" : typeKind.label);
-        Ui.styleChip(chipType, typeKind != null);
-        chipDate.setText(dateMode == 0 ? "日期" : DATE_LABELS[dateMode]);
-        Ui.styleChip(chipDate, dateMode > 0);
-        chipSize.setText(sizeMode == 0 ? "大小" : SIZE_LABELS[sizeMode]);
-        Ui.styleChip(chipSize, sizeMode > 0);
-        chipSort.setText(sortMode == 0 ? "排序" : SORT_LABELS[sortMode]);
-        Ui.styleChip(chipSort, sortMode > 0);
+        // 芯片上回显当前值，而不是只写「类型」「日期」——系统状态要看得见
+        setFilterChip(chipType, typeKind == null ? "全部类型" : typeKind.label, typeKind != null);
+        setFilterChip(chipDate, DATE_LABELS[dateMode], dateMode > 0);
+        setFilterChip(chipSize, SIZE_LABELS[sizeMode], sizeMode > 0);
+        setSortChip(SORT_LABELS[sortMode]);
+    }
+
+    private void setFilterChip(TextView chip, String value, boolean active) {
+        chip.setText(value);
+        Ui.styleChip(chip, active);
+        tintDropdown(chip, color(active ? R.color.jade : R.color.ink3));
+    }
+
+    /** 排序恒有当前值，所以常带金底；描边与底色用金，字取深墨保证对比度 */
+    private void setSortChip(String value) {
+        chipSort.setText(value);
+        chipSort.setBackground(Ui.roundRect(activity, color(R.color.goldSoft), 20,
+                color(R.color.gold), 1));
+        chipSort.setTextColor(color(R.color.ink));
+        tintDropdown(chipSort, color(R.color.ink2));
     }
 
     private void showHint(String text) {
