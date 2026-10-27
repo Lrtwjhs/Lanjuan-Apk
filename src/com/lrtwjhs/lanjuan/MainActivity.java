@@ -364,10 +364,18 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** 右上角三点：关于揽卷（标题、版本、作者） */
+    /** 右上角三点：关于揽卷（标题、版本、体积、作者、用途），不带字段名，四行同字号同行距 */
     private void showAbout() {
+        String apkSize = "—";
+        try {
+            apkSize = Format.size(new File(getApplicationInfo().sourceDir).length());
+        } catch (Exception e) {
+            apkSize = "—";
+        }
         String text = "Version " + BuildInfo.APP_VER + " (" + BuildInfo.APP_CODE + ")\n"
-                + BuildInfo.AUTHOR;
+                + apkSize + "\n"
+                + BuildInfo.AUTHOR + "\n"
+                + "全盘检索、分类浏览与文件管理";
         Dialogs.message(this, getString(R.string.about_title), text);
     }
 
