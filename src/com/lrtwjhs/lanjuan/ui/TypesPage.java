@@ -125,18 +125,25 @@ public final class TypesPage {
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(12), dp(4), dp(14), dp(4));
-        TextView back = new TextView(activity);
-        back.setText("‹ 分类");
-        back.setTextSize(13);
-        back.setTextColor(color(R.color.jade));
-        back.setPadding(dp(6), dp(7), dp(10), dp(7));
+        // 返回：图标按钮，不再用「‹ 分类」文字——那个尖引号字符笔画太细太小
+        ImageButton back = new ImageButton(activity);
+        back.setImageResource(R.drawable.ic_back);
+        back.setPadding(dp(8), dp(8), dp(8), dp(8));
+        back.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        back.setContentDescription("返回");
+        back.setColorFilter(color(R.color.ink2));
+        TypedValue rippleBack = new TypedValue();
+        if (activity.getTheme().resolveAttribute(
+                android.R.attr.selectableItemBackgroundBorderless, rippleBack, true)) {
+            back.setBackgroundResource(rippleBack.resourceId);
+        }
         back.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 goBack();
             }
         });
-        header.addView(back);
+        header.addView(back, new LinearLayout.LayoutParams(dp(40), dp(40)));
         detailTitle = new TextView(activity);
         detailTitle.setTextSize(15);
         detailTitle.setTextColor(color(R.color.ink));
@@ -171,10 +178,7 @@ public final class TypesPage {
         detailBox.addView(header, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        // 详情页自己的日期筛选：放在「图片 · N 项」标题上方
-        LinearLayout.LayoutParams dateRowParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        detailBox.addView(buildDateRow(), 0, dateRowParams);
+        // 详情页不再单放一排日期芯片：总览那排已经够，进去再重复一行显得多余
 
         LinearLayout detailBody = new LinearLayout(activity);
         detailBody.setOrientation(LinearLayout.VERTICAL);

@@ -639,6 +639,8 @@ public final class Dialogs {
         view.setText(text);
         view.setTextSize(13);
         view.setTextColor(color(activity, R.color.ink2));
+        // 一段话居中：标题、正文、按钮三段对称，重心才稳（真机此前漏设 gravity，导致左对齐）
+        view.setGravity(Gravity.CENTER);
         view.setLineSpacing(Ui.dp(activity, 4), 1f);
         view.setPadding(Ui.dp(activity, 22), 0, Ui.dp(activity, 22), Ui.dp(activity, 18));
         return view;

@@ -258,7 +258,7 @@ public final class TrashPanel {
     /** 清空回收站的二次确认：标题带数量，正文说清不可逆，朱红留给取消 */
     private static void confirmEmpty(final Activity activity, final int count, final Host host) {
         Dialogs.confirm(activity, "清空回收站 " + count + " 项？",
-                "将彻底删除回收站里的全部文件，<b>无法恢复</b>。",
+                "将彻底删除回收站里的全部文件，且无法恢复。",
                 "清空", new Runnable() {
                     @Override
                     public void run() {

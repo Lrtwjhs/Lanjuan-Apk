@@ -192,7 +192,7 @@ public final class SettingsPage {
                     return;
                 }
                 Dialogs.confirm(activity, "清空搜索历史 " + n + " 条？",
-                        "将删除全部 " + n + " 条搜索历史，<b>无法恢复</b>。",
+                        "将删除全部 " + n + " 条搜索历史，且无法恢复。",
                         "清空", new Runnable() {
                             @Override
                             public void run() {
