@@ -15,6 +15,7 @@ import com.lrtwjhs.lanjuan.R;
 import com.lrtwjhs.lanjuan.data.IndexStore;
 import com.lrtwjhs.lanjuan.util.Format;
 
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -184,9 +185,45 @@ public final class SettingsPage {
         });
         box.addView(search);
 
+        box.addView(sectionTitle("回收站"));
+        LinearLayout trash = card();
+        final int trashCount = Trash.count(activity);
+        addInfo(trash, "回收站",
+                trashCount == 0 ? "空 · 删除的文件在这里保留 30 天" : trashCount + " 项 · 保留 30 天", false);
+        addAction(trash, "查看回收站", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showTrash();
+            }
+        });
+        addAction(trash, "清空回收站", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (Trash.count(activity) == 0) {
+                    shell.toast("回收站是空的");
+                    return;
+                }
+                Dialogs.confirm(activity, "清空回收站",
+                        "将彻底删除回收站里的 " + Trash.count(activity) + " 项，<b>无法恢复</b>。",
+                        "清空", new Runnable() {
+                            @Override
+                            public void run() {
+                                Trash.empty(activity, new Trash.Done() {
+                                    @Override
+                                    public void onDone() {
+                                        shell.toast("回收站已清空");
+                                        rebuild();
+                                    }
+                                });
+                            }
+                        });
+            }
+        });
+        box.addView(trash);
+
         box.addView(sectionTitle("关于"));
         LinearLayout about = card();
-        addInfo(about, "版本", BuildInfo.APP_VER + "（" + BuildInfo.APP_CODE + "）", false);
+        addInfo(about, "版本", "Version " + BuildInfo.APP_VER + " (" + BuildInfo.APP_CODE + ")", false);
         addInfo(about, "作者", BuildInfo.AUTHOR, false);
         addInfo(about, "用途", "全盘检索、分类浏览与文件管理", true);
         addAction(about, "查看索引详情", new View.OnClickListener() {
@@ -199,6 +236,49 @@ public final class SettingsPage {
             }
         });
         box.addView(about);
+    }
+
+    /** 回收站浏览：列出记录，选中后给恢复 / 彻底删除 */
+    private void showTrash() {
+        final List<Trash.Item> items = Trash.items(activity);
+        if (items.isEmpty()) {
+            shell.toast("回收站是空的");
+            return;
+        }
+        String[] labels = new String[items.size()];
+        for (int i = 0; i < items.size(); i++) {
+            Trash.Item item = items.get(i);
+            String name = item.originalPath.substring(item.originalPath.lastIndexOf('/') + 1);
+            labels[i] = name + " · 剩 " + item.daysLeft() + " 天";
+        }
+        Dialogs.choose(activity, "回收站", labels, -1, new Dialogs.Chooser() {
+            @Override
+            public void onChosen(final int index) {
+                final Trash.Item item = items.get(index);
+                String name = item.originalPath.substring(item.originalPath.lastIndexOf('/') + 1);
+                Dialogs.choose(activity, name, new String[]{"恢复原位置", "彻底删除"}, -1,
+                        new Dialogs.Chooser() {
+                            @Override
+                            public void onChosen(int action) {
+                                if (action == 0) {
+                                    Trash.restore(activity, item, new Trash.Done() {
+                                        @Override
+                                        public void onDone() {
+                                            rebuild();
+                                        }
+                                    });
+                                } else {
+                                    Trash.deleteForever(activity, item, new Trash.Done() {
+                                        @Override
+                                        public void onDone() {
+                                            rebuild();
+                                        }
+                                    });
+                                }
+                            }
+                        });
+            }
+        });
     }
 
     private int historyCount() {

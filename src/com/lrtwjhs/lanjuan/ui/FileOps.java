@@ -240,8 +240,9 @@ public final class FileOps {
                 });
     }
 
-    // ---------------- 删除 ----------------
+    // ---------------- 删除（先入回收站） ----------------
 
+    /** 删除 = 移入回收站，30 天后自动清除；彻底删除走 Trash */
     public static void delete(final Activity activity, final List<File> files, final Done done) {
         if (files == null || files.isEmpty()) {
             return;
@@ -249,66 +250,22 @@ public final class FileOps {
         String text;
         if (files.size() == 1) {
             File file = files.get(0);
-            text = "将永久删除「" + file.getName() + "」"
-                    + (file.isDirectory() ? "及其全部内容" : "") + "，此操作不可撤销。";
+            text = "将把「" + file.getName() + "」"
+                    + (file.isDirectory() ? "及其全部内容" : "") + "移入回收站，30 天后自动清除。";
         } else {
-            text = "将永久删除选中的 " + files.size() + " 项，此操作不可撤销。";
+            text = "将把选中的 " + files.size() + " 项移入回收站，30 天后自动清除。";
         }
         Dialogs.confirm(activity, "删除", text, "删除", new Runnable() {
             @Override
             public void run() {
-                new Thread(new Runnable() {
+                Trash.moveTo(activity, files, new Trash.Done() {
                     @Override
-                    public void run() {
-                        int deleted = 0;
-                        int failed = 0;
-                        IndexStore index = IndexStore.get(activity);
-                        boolean indexChanged = false;
-                        try {
-                            for (File file : files) {
-                                String path = file.getAbsolutePath();
-                                if (!file.exists()) {
-                                    index.removePath(path);
-                                    indexChanged = true;
-                                    continue;
-                                }
-                                int count = deleteTree(file);
-                                if (count > 0) {
-                                    deleted += count;
-                                } else {
-                                    failed++;
-                                }
-                                index.removePath(path);
-                                if (file.exists()) {
-                                    // 未删净时按磁盘实际内容重建，避免索引里留下幽灵条目
-                                    index.addSubtree(file);
-                                }
-                                indexChanged = true;
-                            }
-                        } catch (Exception e) {
-                            failed++;
+                    public void onDone() {
+                        if (done != null) {
+                            done.onDone();
                         }
-                        if (indexChanged) {
-                            index.persist();
-                        }
-                        final int deletedCount = deleted;
-                        final int failedCount = failed;
-                        activity.runOnUiThread(new Runnable() {
-                            @Override
-                            public void run() {
-                                if (failedCount > 0) {
-                                    Ui.toast(activity, "已删除 " + deletedCount + " 项，"
-                                            + failedCount + " 项删除失败");
-                                } else {
-                                    Ui.toast(activity, "已删除 " + deletedCount + " 项");
-                                }
-                                if (done != null) {
-                                    done.onDone();
-                                }
-                            }
-                        });
                     }
-                }, "lanjuan-delete").start();
+                });
             }
         });
     }

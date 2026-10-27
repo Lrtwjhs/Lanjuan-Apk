@@ -24,6 +24,7 @@ import com.lrtwjhs.lanjuan.ui.FilesPage;
 import com.lrtwjhs.lanjuan.ui.SafPage;
 import com.lrtwjhs.lanjuan.ui.SearchPage;
 import com.lrtwjhs.lanjuan.ui.SettingsPage;
+import com.lrtwjhs.lanjuan.ui.Trash;
 import com.lrtwjhs.lanjuan.ui.TypesPage;
 import com.lrtwjhs.lanjuan.ui.Ui;
 import com.lrtwjhs.lanjuan.util.Format;
@@ -202,6 +203,9 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
         Ui.lightBars(this, getResources().getColor(R.color.paper));
+
+        // 回收站过期清理（30 天），后台执行不阻塞启动
+        Trash.purgeExpired(this);
 
         chipScroll = findViewById(R.id.chipScroll);
         pathRow = findViewById(R.id.pathRow);
