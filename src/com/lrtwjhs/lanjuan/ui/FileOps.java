@@ -240,6 +240,65 @@ public final class FileOps {
                 });
     }
 
+    /** 在 parent 下新建空文件，名称需含扩展名 */
+    public static void newFile(final Activity activity, final File parent, final Done done) {
+        Dialogs.input(activity, "新建文件", "新建文件", "文件名称（含扩展名）",
+                new Dialogs.InputHandler() {
+                    @Override
+                    public boolean onInput(String text) {
+                        String name = text.trim();
+                        if (name.isEmpty()) {
+                            Ui.toast(activity, "名称不能为空");
+                            return false;
+                        }
+                        if (name.indexOf('/') >= 0 || name.indexOf('\\') >= 0) {
+                            Ui.toast(activity, "名称不能包含斜杠");
+                            return false;
+                        }
+                        if (name.endsWith(".")) {
+                            Ui.toast(activity, "扩展名不能为空");
+                            return false;
+                        }
+                        final File target = new File(parent, name);
+                        if (target.exists()) {
+                            Ui.toast(activity, "同名文件或文件夹已存在");
+                            return false;
+                        }
+                        new Thread(new Runnable() {
+                            @Override
+                            public void run() {
+                                boolean created;
+                                try {
+                                    created = target.createNewFile();
+                                } catch (Exception e) {
+                                    created = false;
+                                }
+                                final boolean ok = created;
+                                if (ok) {
+                                    IndexStore index = IndexStore.get(activity);
+                                    index.addSubtree(target);
+                                    index.persist();
+                                }
+                                activity.runOnUiThread(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (ok) {
+                                            Ui.toast(activity, "已新建「" + target.getName() + "」");
+                                            if (done != null) {
+                                                done.onDone();
+                                            }
+                                        } else {
+                                            Ui.toast(activity, "新建失败，可能无写入权限");
+                                        }
+                                    }
+                                });
+                            }
+                        }, "lanjuan-newfile").start();
+                        return true;
+                    }
+                });
+    }
+
     // ---------------- 删除（先入回收站） ----------------
 
     /** 删除 = 移入回收站，30 天后自动清除；彻底删除走 Trash */

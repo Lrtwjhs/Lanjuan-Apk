@@ -171,14 +171,15 @@ public final class TypesPage {
         detailBox.addView(header, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
+        // 详情页自己的日期筛选：放在「图片 · N 项」标题上方
+        LinearLayout.LayoutParams dateRowParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        detailBox.addView(buildDateRow(), 0, dateRowParams);
+
         LinearLayout detailBody = new LinearLayout(activity);
         detailBody.setOrientation(LinearLayout.VERTICAL);
         detailBox.addView(detailBody, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        // 详情页自己的日期筛选：贴着「图片 · N 项」标题下面，先选类型再筛日期
-        detailBody.addView(buildDateRow(), new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         FileAdapter.Listener openListener = new FileAdapter.Listener() {
             @Override

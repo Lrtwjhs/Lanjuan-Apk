@@ -39,6 +39,10 @@ public final class FilesPage {
     public interface Shell {
         void showMessage(String text, String actionLabel, View.OnClickListener action);
 
+        /** 目录为空的中央引导：两枚签条（新建文件夹 / 新建文件） */
+        void showEmptyChoices(String text, String aLabel, View.OnClickListener a,
+                              String bLabel, View.OnClickListener b);
+
         void clearMessage();
 
         void toast(String text);
@@ -329,7 +333,22 @@ public final class FilesPage {
             } else {
                 text = "此间尚无卷册";
             }
-            shell.showMessage(text, null, null);
+            if ("此间尚无卷册".equals(text)) {
+                // 空目录给中央引导：新建就发生在当前目录
+                shell.showEmptyChoices(text, "新建文件夹", new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        newFolderHere();
+                    }
+                }, "新建文件", new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        newFileHere();
+                    }
+                });
+            } else {
+                shell.showMessage(text, null, null);
+            }
         } else {
             shell.clearMessage();
         }
@@ -741,6 +760,20 @@ public final class FilesPage {
             return;
         }
         FileOps.newFolder(activity, currentDir, new FileOps.Done() {
+            @Override
+            public void onDone() {
+                refresh();
+            }
+        });
+    }
+
+    /** 在当前目录新建空文件 */
+    public void newFileHere() {
+        if (currentDir == null) {
+            shell.toast("尚未定位当前目录");
+            return;
+        }
+        FileOps.newFile(activity, currentDir, new FileOps.Done() {
             @Override
             public void onDone() {
                 refresh();

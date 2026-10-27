@@ -15,6 +15,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import com.lrtwjhs.lanjuan.BuildInfo;
 import com.lrtwjhs.lanjuan.core.FileKind;
 import com.lrtwjhs.lanjuan.core.TypeRegistry;
 import com.lrtwjhs.lanjuan.data.IndexStore;
@@ -115,6 +116,15 @@ public class MainActivity extends Activity {
         public void showMessage(String text, String actionLabel, View.OnClickListener action) {
             if (currentTab == TAB_FILES && hasPermission()) {
                 showEmpty(text, actionLabel, action);
+            }
+        }
+
+        @Override
+        public void showEmptyChoices(String text, String aLabel, View.OnClickListener a,
+                                     String bLabel, View.OnClickListener b) {
+            if (currentTab == TAB_FILES && hasPermission()) {
+                showEmpty(text, aLabel, a);
+                setSecondEmptyAction(bLabel, b);
             }
         }
 
@@ -349,25 +359,24 @@ public class MainActivity extends Activity {
         more.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                // 「关于揽卷」在设置页已有，菜单只留真正会用到的动作
-                Dialogs.menu(MainActivity.this, "工具",
-                        new String[]{"新建文件夹", getString(R.string.menu_rescan)},
-                        new int[]{R.drawable.ic_folder_add, R.drawable.ic_refresh},
-                        new Dialogs.Chooser() {
-                            @Override
-                            public void onChosen(int index) {
-                                if (index == 0) {
-                                    if (currentTab != TAB_FILES) {
-                                        selectTab(TAB_FILES);
-                                    }
-                                    filesPage.newFolderHere();
-                                } else {
-                                    rescanIndex();
-                                }
-                            }
-                        });
+                showAbout();
             }
         });
+    }
+
+    /** 右上角三点：关于揽卷（标题、版本、体积、作者、用途） */
+    private void showAbout() {
+        long apkBytes = 0;
+        try {
+            apkBytes = new File(getApplicationInfo().sourceDir).length();
+        } catch (Exception e) {
+            apkBytes = 0;
+        }
+        String text = "Version " + BuildInfo.APP_VER + " (" + BuildInfo.APP_CODE + ")\n"
+                + "体积 " + (apkBytes > 0 ? Format.size(apkBytes) : "—") + "\n"
+                + BuildInfo.AUTHOR + "\n"
+                + "用途 全盘检索、分类浏览与文件管理";
+        Dialogs.message(this, getString(R.string.about_title), text);
     }
 
     private void bindStorageCard() {
@@ -510,12 +519,18 @@ public class MainActivity extends Activity {
 
     // ---------------- 存储概览 ----------------
 
+    private TextView emptyAction2;   // 空目录中央引导的第二枚签条，懒创建
+
     private void showEmpty(String text, String actionLabel, View.OnClickListener action) {
         // 先掐掉可能仍在跑的退场，否则它的收尾会把刚显示的空态又藏起来
         emptyView.animate().cancel();
         boolean wasVisible = emptyView.getVisibility() == View.VISIBLE;
         emptyView.setVisibility(View.VISIBLE);
         emptyText.setText(text);
+        if (emptyAction2 != null) {
+            emptyAction2.setVisibility(View.GONE);
+            emptyAction2.setOnClickListener(null);
+        }
         if (actionLabel == null || action == null) {
             emptyAction.setVisibility(View.GONE);
             emptyAction.setOnClickListener(null);
@@ -527,6 +542,35 @@ public class MainActivity extends Activity {
         if (!wasVisible) {
             Ui.riseIn(emptyView, 6);
         }
+    }
+
+    /** 空目录的第二枚签条：样式与 emptyAction 同源，横向并排 */
+    private void setSecondEmptyAction(String label, View.OnClickListener action) {
+        if (emptyAction2 == null) {
+            emptyAction2 = new TextView(this);
+            emptyAction2.setBackgroundResource(R.drawable.bg_chip_active);
+            emptyAction2.setTextColor(getResources().getColor(R.color.jade));
+            emptyAction2.setTextSize(12);
+            emptyAction2.setPadding(Ui.dp(this, 12), Ui.dp(this, 7), Ui.dp(this, 12), Ui.dp(this, 7));
+            emptyAction2.setMinHeight(Ui.dp(this, 30));
+            emptyAction2.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            // 把 emptyAction 摘下来与第二枚签条并排成一行，追加到空态末尾
+            emptyView.removeView(emptyAction);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(android.view.Gravity.CENTER);
+            row.addView(emptyAction, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            row.addView(emptyAction2, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            rowParams.topMargin = Ui.dp(this, 2);
+            emptyView.addView(row, rowParams);
+        }
+        emptyAction2.setText(label);
+        emptyAction2.setVisibility(View.VISIBLE);
+        emptyAction2.setOnClickListener(action);
     }
 
     private void hideEmpty() {
