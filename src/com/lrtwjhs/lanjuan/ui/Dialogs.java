@@ -126,6 +126,16 @@ public final class Dialogs {
      */
     public static void menu(Activity activity, String title, String[] items, int[] icons,
                             final Chooser chooser) {
+        menu(activity, title, items, icons, -1, chooser);
+    }
+
+    /**
+     * 操作菜单：左图标 + 文字的清单，用于「更多」这类入口。
+     * 与 choose 的差别是不做单选、不出勾，行更高，底部固定「收起」。
+     * dangerIndex 指向的项着朱红——那是「入口提示」（这一项危险），与确认弹窗的退路配色不同。
+     */
+    public static void menu(Activity activity, String title, String[] items, int[] icons,
+                            final int dangerIndex, final Chooser chooser) {
         if (items == null || items.length == 0) {
             return;
         }
@@ -164,7 +174,8 @@ public final class Dialogs {
             label.setSingleLine(true);
             label.setLetterSpacing(0.02f);
             label.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            label.setTextColor(color(activity, R.color.ink));
+            label.setTextColor(color(activity,
+                    i == dangerIndex ? R.color.vermilion : R.color.ink));
             row.addView(label, new LinearLayout.LayoutParams(0,
                     LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -180,7 +191,14 @@ public final class Dialogs {
                     LinearLayout.LayoutParams.WRAP_CONTENT));
         }
 
-        column.addView(list, new LinearLayout.LayoutParams(
+        // 项数不定（回收站可能很长），与 choose 同样限高滚动
+        LimitedScrollView scroll = new LimitedScrollView(activity,
+                (int) (activity.getResources().getDisplayMetrics().heightPixels * 0.6f));
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setFillViewport(false);
+        scroll.addView(list, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        column.addView(scroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         addDivider(activity, column);
         addCancel(activity, card, "收起");

@@ -186,10 +186,22 @@ public final class SettingsPage {
         addAction(search, "清空搜索历史", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                activity.getSharedPreferences(SEARCH_PREFS, Activity.MODE_PRIVATE)
-                        .edit().remove(KEY_HISTORY).apply();
-                shell.toast("搜索历史已清空");
-                rebuild();
+                int n = historyCount();
+                if (n == 0) {
+                    shell.toast("暂无搜索历史");
+                    return;
+                }
+                Dialogs.confirm(activity, "清空搜索历史 " + n + " 条？",
+                        "将删除全部 " + n + " 条搜索历史，<b>无法恢复</b>。",
+                        "清空", new Runnable() {
+                            @Override
+                            public void run() {
+                                activity.getSharedPreferences(SEARCH_PREFS, Activity.MODE_PRIVATE)
+                                        .edit().remove(KEY_HISTORY).apply();
+                                shell.toast("搜索历史已清空");
+                                rebuild();
+                            }
+                        });
             }
         });
         box.addView(search);
@@ -205,29 +217,6 @@ public final class SettingsPage {
                 showTrash();
             }
         });
-        addAction(trash, "清空回收站", new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (Trash.count(activity) == 0) {
-                    shell.toast("回收站是空的");
-                    return;
-                }
-                Dialogs.confirm(activity, "清空回收站",
-                        "将彻底删除回收站里的 " + Trash.count(activity) + " 项，<b>无法恢复</b>。",
-                        "清空", new Runnable() {
-                            @Override
-                            public void run() {
-                                Trash.empty(activity, new Trash.Done() {
-                                    @Override
-                                    public void onDone() {
-                                        shell.toast("回收站已清空");
-                                        rebuild();
-                                    }
-                                });
-                            }
-                        });
-            }
-        });
         box.addView(trash);
 
         box.addView(sectionTitle("关于"));
@@ -238,26 +227,31 @@ public final class SettingsPage {
         box.addView(about);
     }
 
-    /** 回收站浏览：列出记录，选中后给恢复 / 彻底删除 */
+    /** 回收站浏览：列出记录，末位「清空回收站」着朱红；选中项给恢复 / 彻底删除 */
     private void showTrash() {
         final List<Trash.Item> items = Trash.items(activity);
         if (items.isEmpty()) {
             shell.toast("回收站是空的");
             return;
         }
-        String[] labels = new String[items.size()];
+        String[] labels = new String[items.size() + 1];
         for (int i = 0; i < items.size(); i++) {
             Trash.Item item = items.get(i);
             String name = item.originalPath.substring(item.originalPath.lastIndexOf('/') + 1);
             labels[i] = name + " · 剩 " + item.daysLeft() + " 天";
         }
-        Dialogs.choose(activity, "回收站", labels, -1, new Dialogs.Chooser() {
+        labels[items.size()] = "清空回收站";
+        Dialogs.menu(activity, "回收站", labels, null, items.size(), new Dialogs.Chooser() {
             @Override
             public void onChosen(final int index) {
+                if (index == items.size()) {
+                    confirmEmptyTrash(items.size());
+                    return;
+                }
                 final Trash.Item item = items.get(index);
                 String name = item.originalPath.substring(item.originalPath.lastIndexOf('/') + 1);
-                Dialogs.choose(activity, name, new String[]{"恢复原位置", "彻底删除"}, -1,
-                        new Dialogs.Chooser() {
+                Dialogs.menu(activity, name, new String[]{"恢复原位置", "彻底删除"},
+                        null, 1, new Dialogs.Chooser() {
                             @Override
                             public void onChosen(int action) {
                                 if (action == 0) {
@@ -279,6 +273,24 @@ public final class SettingsPage {
                         });
             }
         });
+    }
+
+    /** 清空回收站的二次确认：标题带数量，正文说清不可逆，朱红留给取消 */
+    private void confirmEmptyTrash(final int count) {
+        Dialogs.confirm(activity, "清空回收站 " + count + " 项？",
+                "将彻底删除回收站里的全部文件，<b>无法恢复</b>。",
+                "清空", new Runnable() {
+                    @Override
+                    public void run() {
+                        Trash.empty(activity, new Trash.Done() {
+                            @Override
+                            public void onDone() {
+                                shell.toast("回收站已清空");
+                                rebuild();
+                            }
+                        });
+                    }
+                });
     }
 
     private int historyCount() {
