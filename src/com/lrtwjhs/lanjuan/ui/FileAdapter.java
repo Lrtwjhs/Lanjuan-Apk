@@ -27,6 +27,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -57,6 +58,7 @@ public final class FileAdapter extends BaseAdapter {
     private final int selectionColor;
     private final int thumbPx;
     private final int paperColor;
+    private final int ink3Color;
     private final int highlightColor;
     private long now = System.currentTimeMillis();
 
@@ -71,6 +73,7 @@ public final class FileAdapter extends BaseAdapter {
         this.listener = listener;
         this.thumbPx = Ui.dp(activity, grid ? 56 : 44);
         this.paperColor = activity.getResources().getColor(R.color.paper);
+        this.ink3Color = activity.getResources().getColor(R.color.ink3);
         this.highlightColor = activity.getResources().getColor(R.color.vermilion);
         this.selectionColor = activity.getResources().getColor(R.color.jadeSoft);
     }
@@ -186,7 +189,6 @@ public final class FileAdapter extends BaseAdapter {
         holder.thumb.setImageDrawable(null);
         holder.thumb.setTag(null);
         holder.folderIcon.setVisibility(View.GONE);
-        holder.kindIcon.setVisibility(View.GONE);
 
         FileKind kind = entry.kind();
         if (entry.directory) {
@@ -196,39 +198,14 @@ public final class FileAdapter extends BaseAdapter {
             holder.meta.setText(metaText(entry, hit));
         } else {
             int color = TypeRegistry.colorOf(kind);
-            // 类型图标取代文字徽标：底色块保留，图标着类型色居中
             holder.badge.setBackground(Ui.roundRect(activity,
                     Ui.blend(color, paperColor, 0.86f), grid ? 12 : 11, 0, 0));
-            holder.badge.setText("");
-            holder.kindIcon.setImageResource(kindIconOf(kind));
-            Ui.tint(holder.kindIcon, color);
-            holder.kindIcon.setVisibility(View.VISIBLE);
+            holder.badge.setTextColor(kind == FileKind.OTHER ? ink3Color : color);
+            holder.badge.setText(shortExtension(entry.ext));
             holder.meta.setText(metaText(entry, hit));
             if (kind == FileKind.IMAGE) {
                 loadThumb(holder, entry);
             }
-        }
-    }
-
-    /** 大类 → 类型图标；图片在缩略图就绪前也先用图标顶着 */
-    private static int kindIconOf(FileKind kind) {
-        switch (kind) {
-            case VIDEO:
-                return R.drawable.ic_kind_video;
-            case AUDIO:
-                return R.drawable.ic_kind_audio;
-            case DOCUMENT:
-                return R.drawable.ic_kind_doc;
-            case ARCHIVE:
-                return R.drawable.ic_kind_archive;
-            case APK:
-                return R.drawable.ic_kind_apk;
-            case CODE:
-                return R.drawable.ic_kind_code;
-            case IMAGE:
-                return R.drawable.ic_kind_image;
-            default:
-                return R.drawable.ic_kind_other;
         }
     }
 
@@ -299,18 +276,16 @@ public final class FileAdapter extends BaseAdapter {
         });
     }
 
-    /** 摘要图取代类型图标：图片淡入、图标同步淡出，避免中间出现空白 */
+    /** 摘要图取代后缀徽标：图片淡入、徽标同步淡出，避免中间出现空白 */
     private void showThumb(final Holder holder, final String path, Bitmap bitmap, boolean animated) {
         holder.thumb.setImageBitmap(bitmap);
         holder.thumb.setVisibility(View.VISIBLE);
         holder.thumb.animate().cancel();
         holder.badge.animate().cancel();
-        holder.kindIcon.animate().cancel();
         if (!animated) {
             holder.thumb.setAlpha(1f);
             holder.badge.setAlpha(1f);
             holder.badge.setVisibility(View.GONE);
-            holder.kindIcon.setVisibility(View.GONE);
             return;
         }
         holder.thumb.setAlpha(0f);
@@ -331,25 +306,20 @@ public final class FileAdapter extends BaseAdapter {
                     }
                 })
                 .start();
-        holder.kindIcon.animate().alpha(0f)
-                .setDuration(Ui.NORMAL_MS)
-                .withEndAction(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (path.equals(holder.thumb.getTag())) {
-                            holder.kindIcon.setVisibility(View.GONE);
-                        }
-                        holder.kindIcon.setAlpha(1f);
-                    }
-                })
-                .start();
+    }
+
+    private static String shortExtension(String ext) {
+        if (ext == null || ext.isEmpty()) {
+            return "·";
+        }
+        String upper = ext.toUpperCase(Locale.US);
+        return upper.length() <= 4 ? upper : upper.substring(0, 4);
     }
 
     private static final class Holder {
         final TextView badge;
         final ImageView thumb;
         final ImageView folderIcon;
-        final ImageView kindIcon;
         final TextView name;
         final TextView meta;
 
@@ -357,7 +327,6 @@ public final class FileAdapter extends BaseAdapter {
             badge = root.findViewById(R.id.badge);
             thumb = root.findViewById(R.id.thumb);
             folderIcon = root.findViewById(R.id.folderIcon);
-            kindIcon = root.findViewById(R.id.kindIcon);
             name = root.findViewById(R.id.name);
             meta = root.findViewById(R.id.meta);
         }
