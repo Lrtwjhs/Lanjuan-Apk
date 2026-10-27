@@ -2,10 +2,14 @@ package com.lrtwjhs.lanjuan.ui;
 
 import android.app.Activity;
 import android.graphics.drawable.ColorDrawable;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.AbsListView;
 import android.widget.FrameLayout;
+import android.widget.GridView;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -58,15 +62,21 @@ public final class TypesPage {
     private final LinearLayout overviewBox;
     private final LinearLayout detailBox;
     private final ListView detailList;
+    private final GridView detailGrid;
+    private final FrameLayout detailStack;
     private final TextView detailTitle;
     private final TextView detailHint;
     private final TextView[] dateChips = new TextView[DATE_LABELS.length];
     private final FileAdapter detailAdapter;
+    private final FileAdapter detailGridAdapter;
+    private final ImageButton detailViewToggle;
 
     private int dateMode = 0;
     private FileKind selectedKind = null;
     private int overviewGeneration = 0;
     private int detailGeneration = 0;
+    private int detailViewMode = 0;
+    private int lastDetailGridMode = 2;
     private boolean visible = false;
 
     public TypesPage(Activity activity, Shell shell, FrameLayout contentHost, IndexStore store) {
@@ -158,6 +168,30 @@ public final class TypesPage {
         detailTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
         header.addView(detailTitle, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        // 列表 / 宫格切换：与文件页同一个图标语义，点按在两态之间来回
+        detailViewToggle = new ImageButton(activity);
+        detailViewToggle.setImageResource(R.drawable.ic_grid);
+        detailViewToggle.setPadding(dp(9), dp(9), dp(9), dp(9));
+        detailViewToggle.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        detailViewToggle.setContentDescription("切换列表或宫格");
+        detailViewToggle.setColorFilter(color(R.color.ink2));
+        TypedValue ripple = new TypedValue();
+        if (activity.getTheme().resolveAttribute(
+                android.R.attr.selectableItemBackgroundBorderless, ripple, true)) {
+            detailViewToggle.setBackgroundResource(ripple.resourceId);
+        }
+        detailViewToggle.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                toggleDetailView();
+            }
+        });
+        LinearLayout.LayoutParams toggleParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        toggleParams.setMarginStart(dp(6));
+        header.addView(detailViewToggle, toggleParams);
+
         detailBox.addView(header, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
@@ -166,26 +200,49 @@ public final class TypesPage {
         detailBox.addView(detailBody, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        detailAdapter = new FileAdapter(activity, false, new FileAdapter.Listener() {
+        FileAdapter.Listener openListener = new FileAdapter.Listener() {
             @Override
             public void onOpen(FileEntry entry) {
                 openEntry(entry);
             }
-        }, true);
-        detailAdapter.setLongPressListener(new FileAdapter.LongPressListener() {
+        };
+        FileAdapter.LongPressListener longPressListener = new FileAdapter.LongPressListener() {
             @Override
             public void onLongPress(FileEntry entry) {
                 showDetailMenu(entry);
             }
-        });
+        };
+
+        detailAdapter = new FileAdapter(activity, false, openListener, true);
+        detailAdapter.setLongPressListener(longPressListener);
+        detailGridAdapter = new FileAdapter(activity, true, openListener, true);
+        detailGridAdapter.setLongPressListener(longPressListener);
+
+        // 两套视图叠在一起，切换时交叉淡出；沿用文件页的缩略图与长按逻辑
+        detailStack = new FrameLayout(activity);
+        detailBody.addView(detailStack, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
         detailList = new ListView(activity);
         detailList.setDivider(new ColorDrawable(color(R.color.lineSoft)));
         detailList.setDividerHeight(dp(0.5f));
         detailList.setPadding(0, dp(2), 0, dp(8));
         detailList.setClipToPadding(false);
         detailList.setAdapter(detailAdapter);
-        detailBody.addView(detailList, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        detailStack.addView(detailList, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        detailGrid = new GridView(activity);
+        detailGrid.setNumColumns(lastDetailGridMode + 2);
+        detailGrid.setHorizontalSpacing(dp(6));
+        detailGrid.setVerticalSpacing(dp(2));
+        detailGrid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
+        detailGrid.setPadding(dp(14), dp(4), dp(14), dp(8));
+        detailGrid.setClipToPadding(false);
+        detailGrid.setAdapter(detailGridAdapter);
+        detailGrid.setVisibility(View.GONE);
+        detailStack.addView(detailGrid, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         detailHint = new TextView(activity);
         detailHint.setTextSize(12);
@@ -423,7 +480,14 @@ public final class TypesPage {
                 openEntry(entry);
             }
         });
-
+        // 与分类清单一致：长按出操作菜单，不用点进目录再绕一圈
+        row.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                showDetailMenu(entry);
+                return true;
+            }
+        });
         FrameLayout iconHost = new FrameLayout(activity);
         TextView badge = new TextView(activity);
         if (entry.directory) {
@@ -475,6 +539,45 @@ public final class TypesPage {
 
     // ---------------- 分类清单 ----------------
 
+    private View activeDetailView() {
+        return detailViewMode > 0 ? detailGrid : detailList;
+    }
+
+    private void toggleDetailView() {
+        if (detailViewMode == 0) {
+            detailViewMode = lastDetailGridMode;
+        } else {
+            lastDetailGridMode = detailViewMode;
+            detailViewMode = 0;
+        }
+        applyDetailMode(true);
+    }
+
+    /** 按当前模式摆好两套视图；animate 为 true 时由交叉淡出接手 */
+    private void applyDetailMode(boolean animate) {
+        boolean gridOn = detailViewMode > 0;
+        if (gridOn) {
+            detailGrid.setNumColumns(Math.max(2, detailViewMode + 2));
+        }
+        detailViewToggle.setImageResource(gridOn ? R.drawable.ic_list : R.drawable.ic_grid);
+        View show = gridOn ? detailGrid : detailList;
+        View hide = gridOn ? detailList : detailGrid;
+        int index = hide.getVisibility() == View.VISIBLE
+                ? ((AbsListView) hide).getFirstVisiblePosition() : 0;
+        if (animate && show.getVisibility() != View.VISIBLE) {
+            Ui.crossFade(hide, show);
+        } else {
+            show.setAlpha(1f);
+            show.setVisibility(View.VISIBLE);
+            hide.setVisibility(View.GONE);
+        }
+        if (gridOn) {
+            detailGrid.setSelection(index);
+        } else {
+            detailList.setSelection(index);
+        }
+    }
+
     private void loadDetail() {
         if (selectedKind == null) {
             return;
@@ -482,7 +585,7 @@ public final class TypesPage {
         if (!store.isReady()) {
             detailHint.setText("正在编目全盘文件…");
             detailHint.setVisibility(View.VISIBLE);
-            detailList.setVisibility(View.GONE);
+            detailStack.setVisibility(View.GONE);
             detailTitle.setText(selectedKind.label);
             return;
         }
@@ -502,21 +605,22 @@ public final class TypesPage {
                             return;
                         }
                         detailAdapter.setEntries(files);
+                        detailGridAdapter.setEntries(files);
                         String suffix = files.size() >= DETAIL_LIMIT
                                 ? " · 仅显示前 " + DETAIL_LIMIT + " 项" : "";
                         detailTitle.setText(kind.label + " · " + count(files.size()) + " 项" + suffix);
                         if (files.isEmpty()) {
-                            detailList.setVisibility(View.GONE);
+                            detailStack.setVisibility(View.GONE);
                             detailHint.setText("此分类在所选日期内没有文件");
                             detailHint.setVisibility(View.VISIBLE);
                         } else {
                             detailHint.setVisibility(View.GONE);
-                            boolean wasHidden = detailList.getVisibility() != View.VISIBLE;
-                            detailList.setVisibility(View.VISIBLE);
+                            boolean wasHidden = detailStack.getVisibility() != View.VISIBLE;
+                            detailStack.setVisibility(View.VISIBLE);
+                            applyDetailMode(false);
                             if (wasHidden) {
-                                Ui.riseIn(detailList, 6);
+                                Ui.riseIn(activeDetailView(), 6);
                             }
-                            detailList.setSelection(0);
                         }
                     }
                 });
