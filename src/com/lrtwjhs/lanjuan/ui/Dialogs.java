@@ -14,6 +14,7 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -70,8 +71,8 @@ public final class Dialogs {
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setMinimumHeight(Ui.dp(activity, ROW_HEIGHT));
-            row.setPadding(Ui.dp(activity, 20), Ui.dp(activity, 10),
-                    Ui.dp(activity, 18), Ui.dp(activity, 10));
+            row.setPadding(Ui.dp(activity, 22), Ui.dp(activity, 10),
+                    Ui.dp(activity, 22), Ui.dp(activity, 10));
             pressable(row, activity);
 
             TextView label = new TextView(activity);
@@ -83,14 +84,14 @@ public final class Dialogs {
             row.addView(label, new LinearLayout.LayoutParams(0,
                     LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-            View dot = new View(activity);
-            if (on) {
-                dot.setBackgroundResource(R.drawable.bg_dot);
-            }
-            LinearLayout.LayoutParams dotParams = new LinearLayout.LayoutParams(
-                    Ui.dp(activity, 7), Ui.dp(activity, 7));
-            dotParams.setMarginStart(Ui.dp(activity, 10));
-            row.addView(dot, dotParams);
+            // 选中标记用线条勾，比小圆点稳，也与右侧留白对称
+            ImageView check = new ImageView(activity);
+            check.setImageResource(R.drawable.ic_check);
+            check.setVisibility(on ? View.VISIBLE : View.INVISIBLE);
+            LinearLayout.LayoutParams checkParams = new LinearLayout.LayoutParams(
+                    Ui.dp(activity, 18), Ui.dp(activity, 18));
+            checkParams.setMarginStart(Ui.dp(activity, 10));
+            row.addView(check, checkParams);
 
             row.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -115,11 +116,11 @@ public final class Dialogs {
     }
 
     public static void message(Activity activity, String title, String text) {
-        final Card card = card(activity, title);
+        final Card card = card(activity, title, true);
         card.column.addView(body(activity, text), new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         addDivider(activity, card.column);
-        TextView ok = action(activity, "知道了", color(activity, R.color.jade));
+        TextView ok = action(activity, "收起", color(activity, R.color.jade));
         ok.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -139,26 +140,23 @@ public final class Dialogs {
         addDivider(activity, card.column);
 
         LinearLayout row = new LinearLayout(activity);
-        row.setOrientation(LinearLayout.VERTICAL);
+        row.setOrientation(LinearLayout.HORIZONTAL);
 
-        TextView cancel = action(activity, "取消", color(activity, R.color.ink2));
+        TextView cancel = action(activity, "取消", color(activity, R.color.vermilion));
         cancel.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 card.dialog.dismiss();
             }
         });
-        row.addView(cancel, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(activity, ROW_HEIGHT)));
+        row.addView(cancel, new LinearLayout.LayoutParams(0, Ui.dp(activity, ROW_HEIGHT), 1f));
 
         View split = new View(activity);
         split.setBackgroundColor(color(activity, R.color.lineSoft));
-        row.addView(split, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(activity, 1)));
+        row.addView(split, new LinearLayout.LayoutParams(Ui.dp(activity, 1), Ui.dp(activity, ROW_HEIGHT)));
 
-        int positiveColor = "删除".equals(positive)
-                ? color(activity, R.color.vermilion) : color(activity, R.color.jade);
-        TextView ok = action(activity, positive, positiveColor);
+        // 红色只留给退路：执行按钮退为墨色，不再用朱红招引点击
+        TextView ok = action(activity, positive, color(activity, R.color.ink));
         ok.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -166,8 +164,7 @@ public final class Dialogs {
                 action.run();
             }
         });
-        row.addView(ok, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(activity, ROW_HEIGHT)));
+        row.addView(ok, new LinearLayout.LayoutParams(0, Ui.dp(activity, ROW_HEIGHT), 1f));
 
         card.column.addView(row, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -187,18 +184,24 @@ public final class Dialogs {
         edit.setTextSize(15);
         edit.setTextColor(color(activity, R.color.ink));
         edit.setHintTextColor(color(activity, R.color.ink3));
-        edit.setBackground(null);
-        edit.setPadding(Ui.dp(activity, 20), Ui.dp(activity, 2),
-                Ui.dp(activity, 20), Ui.dp(activity, 12));
-        card.column.addView(edit, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        edit.setBackground(Ui.roundRect(activity, color(activity, R.color.card), 10,
+                color(activity, R.color.line), 1f));
+        edit.setMinHeight(Ui.dp(activity, 46));
+        edit.setPadding(Ui.dp(activity, 12), Ui.dp(activity, 12),
+                Ui.dp(activity, 12), Ui.dp(activity, 12));
+        LinearLayout.LayoutParams editParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        editParams.setMarginStart(Ui.dp(activity, 22));
+        editParams.setMarginEnd(Ui.dp(activity, 22));
+        editParams.bottomMargin = Ui.dp(activity, 18);
+        card.column.addView(edit, editParams);
 
         addDivider(activity, card.column);
 
         LinearLayout row = new LinearLayout(activity);
         row.setOrientation(LinearLayout.HORIZONTAL);
 
-        TextView cancel = action(activity, "取消", color(activity, R.color.ink2));
+        TextView cancel = action(activity, "取消", color(activity, R.color.vermilion));
         cancel.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -212,7 +215,7 @@ public final class Dialogs {
         row.addView(split, new LinearLayout.LayoutParams(Ui.dp(activity, 1),
                 Ui.dp(activity, ROW_HEIGHT)));
 
-        TextView ok = action(activity, "确定", color(activity, R.color.jade));
+        TextView ok = action(activity, "确定", color(activity, R.color.ink));
         ok.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -271,7 +274,7 @@ public final class Dialogs {
 
         LinearLayout column = new LinearLayout(activity);
         column.setOrientation(LinearLayout.VERTICAL);
-        column.setBackgroundResource(R.drawable.bg_card);
+        column.setBackgroundResource(R.drawable.bg_dialog);
         column.setClipToOutline(true);
         dialog.setContentView(column, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -287,8 +290,8 @@ public final class Dialogs {
             heading.setGravity(centerTitle ? Gravity.CENTER : Gravity.START);
             heading.setSingleLine(true);
             heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            heading.setPadding(Ui.dp(activity, 20), Ui.dp(activity, 16),
-                    Ui.dp(activity, 20), Ui.dp(activity, 13));
+            heading.setPadding(Ui.dp(activity, 22), Ui.dp(activity, 18),
+                    Ui.dp(activity, 22), Ui.dp(activity, 13));
             column.addView(heading, new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -332,7 +335,7 @@ public final class Dialogs {
         view.setTextSize(13);
         view.setTextColor(color(activity, R.color.ink2));
         view.setLineSpacing(Ui.dp(activity, 4), 1f);
-        view.setPadding(Ui.dp(activity, 20), 0, Ui.dp(activity, 20), Ui.dp(activity, 18));
+        view.setPadding(Ui.dp(activity, 22), 0, Ui.dp(activity, 22), Ui.dp(activity, 18));
         return view;
     }
 
