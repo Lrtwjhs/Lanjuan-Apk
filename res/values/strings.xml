@@ -46,5 +46,6 @@
     <string name="menu_rescan">索引编目</string>
     <string name="menu_about">关于揽卷</string>
     <string name="scan_started">已开始重新索引编目</string>
+    <string name="scan_done">已完成索引编目</string>
     <string name="scan_need_permission">请先授予「所有文件访问」权限</string>
 </resources>

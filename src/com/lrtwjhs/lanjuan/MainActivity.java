@@ -80,10 +80,16 @@ public class MainActivity extends Activity {
     private SafPage safPage;
     private int currentTab = TAB_FILES;
     private boolean permissionApplied = false;
+    private boolean awaitingRescanDone = false;
 
     private final IndexStore.Callback indexCallback = new IndexStore.Callback() {
         @Override
         public void onReady() {
+            // 只有玩家亲手点了索引编目，收尾才提示；首次装载快照不打扰
+            if (awaitingRescanDone) {
+                awaitingRescanDone = false;
+                Ui.toast(MainActivity.this, getString(R.string.scan_done));
+            }
             refreshStorage();
             updateStorageSummary();
             if (searchPage != null) {
@@ -490,6 +496,7 @@ public class MainActivity extends Activity {
             return;
         }
         Ui.toast(this, getString(R.string.scan_started));
+        awaitingRescanDone = true;
         storageLegend.setText(R.string.storage_preparing);
         store.rescan(this, indexCallback);
     }

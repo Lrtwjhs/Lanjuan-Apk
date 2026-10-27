@@ -131,7 +131,7 @@ public final class SettingsPage {
         addInfo(index, "更新时间", updated, true);
         addInfo(index, "状态", store.scanning() ? "正在索引编目全盘文件…"
                 : (store.isReady() ? "就绪" : "正在加载索引…"), true);
-        addAction(index, "索引编目", new View.OnClickListener() {
+        addAction(index, "重建索引", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 shell.rescan();
