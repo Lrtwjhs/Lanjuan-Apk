@@ -108,14 +108,16 @@ public final class TrashPanel {
 
         addDivider(activity, column);
 
-        // 清空：危险入口，朱红提示；点下去先二次确认
+        // 清空：危险入口。朱红只作提示，但要有块面，不然一行字飘在纸上
         TextView clear = new TextView(activity);
         clear.setText("清空回收站");
         clear.setTextSize(14);
         clear.setTextColor(color(activity, R.color.vermilion));
         clear.setGravity(Gravity.CENTER);
         clear.setSingleLine(true);
-        clear.setPadding(dp(activity, 22), dp(activity, 15), dp(activity, 22), dp(activity, 15));
+        clear.setBackground(Ui.roundRect(activity, color(activity, R.color.vermilionSoft), 12,
+                color(activity, R.color.vermilion), 1f));
+        clear.setPadding(dp(activity, 22), dp(activity, 13), dp(activity, 22), dp(activity, 13));
         clear.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -127,8 +129,13 @@ public final class TrashPanel {
                 confirmEmpty(activity, items.size(), host);
             }
         });
-        column.addView(clear, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams clearParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        clearParams.setMarginStart(dp(activity, 16));
+        clearParams.setMarginEnd(dp(activity, 16));
+        clearParams.topMargin = dp(activity, 12);
+        clearParams.bottomMargin = dp(activity, 12);
+        column.addView(clear, clearParams);
 
         addDivider(activity, column);
 
@@ -201,8 +208,10 @@ public final class TrashPanel {
             public void onClick(View v) {
                 dialog.dismiss();
                 final String title = fileName(item.originalPath);
-                Dialogs.menu(activity, title, new String[]{"恢复原位置", "彻底删除"},
-                        null, 1, new Dialogs.Chooser() {
+                Dialogs.menuItem(activity, title, "原位置 " + parentPath(item.originalPath),
+                        new String[]{"恢复原位置", "彻底删除"},
+                        new int[]{R.drawable.ic_restore, R.drawable.ic_trash},
+                        1, new Dialogs.Chooser() {
                             @Override
                             public void onChosen(int action) {
                                 if (action == 0) {
@@ -261,11 +270,15 @@ public final class TrashPanel {
         return slash > 0 ? path.substring(0, slash) : "/";
     }
 
+    /** 分割线内缩，不顶到圆角边——全宽横线在纸本底上太硬 */
     private static void addDivider(Activity activity, LinearLayout column) {
         View line = new View(activity);
         line.setBackgroundColor(color(activity, R.color.lineSoft));
-        column.addView(line, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(activity, 1)));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(activity, 1));
+        params.setMarginStart(dp(activity, 22));
+        params.setMarginEnd(dp(activity, 22));
+        column.addView(line, params);
     }
 
     private static int dp(Context context, float value) {

@@ -205,6 +205,83 @@ public final class Dialogs {
         show(activity, card);
     }
 
+    /**
+     * 对象菜单：标题是被处置的那个对象（文件名），居左降一档；下面可跟一行副说明（原位置）。
+     * 供回收站条目这类「对某一个文件动手」的场景用，与工具菜单的居中签条式标题区分开。
+     * dangerIndex 指向的项着朱红——那是入口提示，这一项危险。
+     */
+    public static void menuItem(Activity activity, String title, String subtitle, String[] items,
+                                int[] icons, final int dangerIndex, final Chooser chooser) {
+        if (items == null || items.length == 0) {
+            return;
+        }
+        final Card card = card(activity, title, false);
+        LinearLayout column = card.column;
+        if (subtitle != null && subtitle.length() > 0) {
+            TextView sub = new TextView(activity);
+            sub.setText(subtitle);
+            sub.setTextSize(11.5f);
+            sub.setTextColor(color(activity, R.color.ink3));
+            sub.setSingleLine(true);
+            sub.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+            sub.setPadding(Ui.dp(activity, 22), 0, Ui.dp(activity, 22), Ui.dp(activity, 10));
+            column.addView(sub);
+        }
+        addDivider(activity, column);
+
+        LinearLayout list = new LinearLayout(activity);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(0, Ui.dp(activity, 5), 0, Ui.dp(activity, 5));
+
+        for (int i = 0; i < items.length; i++) {
+            final int index = i;
+            LinearLayout row = new LinearLayout(activity);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(Ui.dp(activity, MENU_ROW_HEIGHT));
+            row.setPadding(Ui.dp(activity, 22), Ui.dp(activity, 11),
+                    Ui.dp(activity, 22), Ui.dp(activity, 11));
+            pressable(row, activity);
+
+            if (icons != null && i < icons.length && icons[i] != 0) {
+                ImageView icon = new ImageView(activity);
+                icon.setImageResource(icons[i]);
+                icon.setColorFilter(color(activity, R.color.ink2));
+                LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(
+                        Ui.dp(activity, 20), Ui.dp(activity, 20));
+                iconParams.setMarginEnd(Ui.dp(activity, 15));
+                row.addView(icon, iconParams);
+            }
+
+            TextView label = new TextView(activity);
+            label.setText(items[i]);
+            label.setTextSize(14.5f);
+            label.setSingleLine(true);
+            label.setLetterSpacing(0.02f);
+            label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            label.setTextColor(color(activity,
+                    i == dangerIndex ? R.color.vermilion : R.color.ink));
+            row.addView(label, new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    card.dialog.dismiss();
+                    chooser.onChosen(index);
+                }
+            });
+            list.addView(row, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
+        column.addView(list, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        addDivider(activity, column);
+        addCancel(activity, card, "收起");
+        show(activity, card);
+    }
+
     public static void message(Activity activity, String title, String text) {
         final Card card = card(activity, title, true);
         card.column.addView(body(activity, text), new LinearLayout.LayoutParams(
@@ -358,9 +435,9 @@ public final class Dialogs {
         FrameLayout root = new FrameLayout(activity);
 
         // 自绘蒙版：Dialog 自带的 dim 只有黑色，压到纸本底上发脏，改用墨色。
-        // 取 82% 而不是弹窗的 45%：取词时视线要落在输入框，底下的文件名不该抢戏
+        // 取 65%：比弹窗的 45% 沉，底下的文件名不抢戏；但不压到全黑，留一点纸本底色
         View scrim = new View(activity);
-        scrim.setBackgroundColor(0xD11F2421);
+        scrim.setBackgroundColor(0xA61F2421);
         scrim.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
