@@ -626,8 +626,20 @@ public final class SearchPage {
         clearAll.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                saveHistory(new ArrayList<String>());
-                buildHistory();
+                final int n = history == null ? 0 : history.size();
+                if (n == 0) {
+                    Ui.toast(activity, "暂无搜索历史");
+                    return;
+                }
+                Dialogs.confirm(activity, "清空搜索历史 " + n + " 条？",
+                        "将删除全部 " + n + " 条搜索历史，且无法恢复。",
+                        "清空", new Runnable() {
+                            @Override
+                            public void run() {
+                                saveHistory(new ArrayList<String>());
+                                buildHistory();
+                            }
+                        });
             }
         });
         titleRow.addView(clearAll);
