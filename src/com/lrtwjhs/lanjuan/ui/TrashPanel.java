@@ -106,18 +106,17 @@ public final class TrashPanel {
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         }
 
-        addDivider(activity, column);
-
-        // 清空：危险入口，用灰调块面代替朱红——形状上仍是单独一块，但颜色不招人
+        // 清空：危险入口，用灰调块面代替朱红——形状上仍是单独一块，但颜色不招人；
+        // 上面的分割线拿掉，块面小一号居中，别占满一行
         TextView clear = new TextView(activity);
         clear.setText("清空回收站");
-        clear.setTextSize(13);
+        clear.setTextSize(12.5f);
         clear.setTextColor(color(activity, R.color.ink2));
         clear.setGravity(Gravity.CENTER);
         clear.setSingleLine(true);
-        clear.setBackground(Ui.roundRect(activity, color(activity, R.color.card), 12,
+        clear.setPadding(dp(activity, 22), 0, dp(activity, 22), 0);
+        clear.setBackground(Ui.roundRect(activity, color(activity, R.color.card), 19,
                 color(activity, R.color.line), 1f));
-        clear.setPadding(dp(activity, 22), dp(activity, 13), dp(activity, 22), dp(activity, 13));
         clear.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -130,11 +129,10 @@ public final class TrashPanel {
             }
         });
         LinearLayout.LayoutParams clearParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        clearParams.setMarginStart(dp(activity, 16));
-        clearParams.setMarginEnd(dp(activity, 16));
-        clearParams.topMargin = dp(activity, 12);
-        clearParams.bottomMargin = dp(activity, 12);
+                LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(activity, 36));
+        clearParams.gravity = Gravity.CENTER_HORIZONTAL;
+        clearParams.topMargin = dp(activity, 8);
+        clearParams.bottomMargin = dp(activity, 8);
         column.addView(clear, clearParams);
 
         addDivider(activity, column);
