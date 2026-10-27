@@ -435,9 +435,9 @@ public final class Dialogs {
         FrameLayout root = new FrameLayout(activity);
 
         // 自绘蒙版：Dialog 自带的 dim 只有黑色，压到纸本底上发脏，改用墨色。
-        // 取 65%：比弹窗的 45% 沉，底下的文件名不抢戏；但不压到全黑，留一点纸本底色
+        // 取 73%：比弹窗的 45% 沉，底下的文件名不抢戏；但不压到全黑，留一点纸本底色
         View scrim = new View(activity);
-        scrim.setBackgroundColor(0xA61F2421);
+        scrim.setBackgroundColor(0xBA1F2421);
         scrim.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {

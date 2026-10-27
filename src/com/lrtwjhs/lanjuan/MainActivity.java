@@ -546,19 +546,11 @@ public class MainActivity extends Activity {
             emptyAction2.setPadding(Ui.dp(this, 12), Ui.dp(this, 7), Ui.dp(this, 12), Ui.dp(this, 7));
             emptyAction2.setMinHeight(Ui.dp(this, 30));
             emptyAction2.setGravity(android.view.Gravity.CENTER_VERTICAL);
-            // 把 emptyAction 摘下来与第二枚签条并排成一行，追加到空态末尾
-            emptyView.removeView(emptyAction);
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(android.view.Gravity.CENTER);
-            row.addView(emptyAction, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-            row.addView(emptyAction2, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-            LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+            // 第二枚签条直接排在 emptyAction 下面，上下留 10dp——横排会把两枚胶囊挤在一起
+            LinearLayout.LayoutParams chipParams = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            rowParams.topMargin = Ui.dp(this, 2);
-            emptyView.addView(row, rowParams);
+            chipParams.topMargin = Ui.dp(this, 10);
+            emptyView.addView(emptyAction2, chipParams);
         }
         emptyAction2.setText(label);
         emptyAction2.setVisibility(View.VISIBLE);
