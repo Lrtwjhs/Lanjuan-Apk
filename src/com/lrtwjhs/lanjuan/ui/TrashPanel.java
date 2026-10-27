@@ -11,13 +11,18 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.lrtwjhs.lanjuan.R;
+import com.lrtwjhs.lanjuan.core.FileKind;
+import com.lrtwjhs.lanjuan.core.TypeRegistry;
 
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 回收站面板：一张卡片列出被删的卷册，底部一条居中的「清空回收站」。
@@ -92,18 +97,24 @@ public final class TrashPanel {
         } else {
             LinearLayout list = new LinearLayout(activity);
             list.setOrientation(LinearLayout.VERTICAL);
+            View firstRow = null;
             for (int i = 0; i < items.size(); i++) {
-                list.addView(row(activity, dialog, items.get(i), host),
-                        new LinearLayout.LayoutParams(
-                                LinearLayout.LayoutParams.MATCH_PARENT,
-                                LinearLayout.LayoutParams.WRAP_CONTENT));
+                View v = row(activity, dialog, items.get(i), host);
+                if (firstRow == null) {
+                    firstRow = v;
+                }
+                list.addView(v, new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT));
             }
             ScrollView scroll = new ScrollView(activity);
             scroll.setVerticalScrollBarEnabled(false);
             scroll.addView(list, new ScrollView.LayoutParams(
                     ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+            // 普遍保留 5 行的位置：不足 5 条也把空间留住，超出在框内滚动
+            firstRow.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
             column.addView(scroll, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+                    LinearLayout.LayoutParams.MATCH_PARENT, 5 * firstRow.getMeasuredHeight()));
         }
 
         // 底部双按钮：左边清空（灰，不招人），右边返回（青玉，带颜色）；不再单设「收起」
@@ -138,7 +149,7 @@ public final class TrashPanel {
         TextView back = new TextView(activity);
         back.setText("返回");
         back.setTextSize(14);
-        back.setTextColor(color(activity, R.color.jade));
+        back.setTextColor(color(activity, R.color.vermilion));
         back.setGravity(Gravity.CENTER);
         back.setSingleLine(true);
         back.setOnClickListener(new View.OnClickListener() {
@@ -168,6 +179,16 @@ public final class TrashPanel {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(activity, 22), dp(activity, 11), dp(activity, 22), dp(activity, 11));
+
+        // 文件前的小图标：裸线稿着类型色，不带色块，按原路径后缀推类型
+        FileKind kind = TypeRegistry.kindOfExtension(extensionOf(item.originalPath));
+        ImageView icon = new ImageView(activity);
+        icon.setImageResource(kindIconOf(kind));
+        Ui.tint(icon, TypeRegistry.colorOf(kind));
+        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(
+                dp(activity, 22), dp(activity, 22));
+        iconParams.setMarginEnd(dp(activity, 13));
+        row.addView(icon, iconParams);
 
         LinearLayout text = new LinearLayout(activity);
         text.setOrientation(LinearLayout.VERTICAL);
@@ -258,6 +279,41 @@ public final class TrashPanel {
         }
         int slash = path.lastIndexOf('/');
         return slash >= 0 ? path.substring(slash + 1) : path;
+    }
+
+    /** 小写后缀；无后缀给空串，由 kindOfExtension 落到其他类 */
+    private static String extensionOf(String path) {
+        if (path == null) {
+            return "";
+        }
+        int dot = path.lastIndexOf('.');
+        int slash = path.lastIndexOf('/');
+        if (dot < 0 || dot < slash) {
+            return "";
+        }
+        return path.substring(dot + 1).toLowerCase(Locale.US);
+    }
+
+    /** 回收站条目用的类型图标（与文件页后缀徽标同一套线稿） */
+    private static int kindIconOf(FileKind kind) {
+        switch (kind) {
+            case IMAGE:
+                return R.drawable.ic_kind_image;
+            case VIDEO:
+                return R.drawable.ic_kind_video;
+            case AUDIO:
+                return R.drawable.ic_kind_audio;
+            case DOCUMENT:
+                return R.drawable.ic_kind_doc;
+            case ARCHIVE:
+                return R.drawable.ic_kind_archive;
+            case APK:
+                return R.drawable.ic_kind_apk;
+            case CODE:
+                return R.drawable.ic_kind_code;
+            default:
+                return R.drawable.ic_kind_other;
+        }
     }
 
     private static String parentPath(String path) {

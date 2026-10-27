@@ -309,21 +309,8 @@ public final class Dialogs {
         LinearLayout row = new LinearLayout(activity);
         row.setOrientation(LinearLayout.HORIZONTAL);
 
-        TextView cancel = action(activity, "取消", color(activity, R.color.vermilion));
-        cancel.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                card.dialog.dismiss();
-            }
-        });
-        row.addView(cancel, new LinearLayout.LayoutParams(0, Ui.dp(activity, ROW_HEIGHT), 1f));
-
-        View split = new View(activity);
-        split.setBackgroundColor(color(activity, R.color.lineSoft));
-        row.addView(split, new LinearLayout.LayoutParams(Ui.dp(activity, 1), Ui.dp(activity, ROW_HEIGHT)));
-
-        // 红色只留给退路：执行按钮退为墨色，不再用朱红招引点击
-        TextView ok = action(activity, positive, color(activity, R.color.ink));
+        // 危险动作不强调：执行动词退灰居左，取消朱红居右，别把视线往红上引
+        TextView ok = action(activity, positive, color(activity, R.color.ink2));
         ok.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -332,6 +319,19 @@ public final class Dialogs {
             }
         });
         row.addView(ok, new LinearLayout.LayoutParams(0, Ui.dp(activity, ROW_HEIGHT), 1f));
+
+        View split = new View(activity);
+        split.setBackgroundColor(color(activity, R.color.lineSoft));
+        row.addView(split, new LinearLayout.LayoutParams(Ui.dp(activity, 1), Ui.dp(activity, ROW_HEIGHT)));
+
+        TextView cancel = action(activity, "取消", color(activity, R.color.vermilion));
+        cancel.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                card.dialog.dismiss();
+            }
+        });
+        row.addView(cancel, new LinearLayout.LayoutParams(0, Ui.dp(activity, ROW_HEIGHT), 1f));
 
         card.column.addView(row, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
