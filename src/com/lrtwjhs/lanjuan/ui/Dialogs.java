@@ -129,7 +129,8 @@ public final class Dialogs {
         if (items == null || items.length == 0) {
             return;
         }
-        final Card card = card(activity, title);
+        // 菜单是纯动作清单，标题居中更像一枚签条，与下方居左图标行也不打架
+        final Card card = card(activity, title, true);
         LinearLayout column = card.column;
         addDivider(activity, column);
 
@@ -338,9 +339,10 @@ public final class Dialogs {
 
         FrameLayout root = new FrameLayout(activity);
 
-        // 自绘蒙版：Dialog 自带的 dim 只有黑色，压到纸本底上发脏，改用墨色
+        // 自绘蒙版：Dialog 自带的 dim 只有黑色，压到纸本底上发脏，改用墨色。
+        // 取 82% 而不是弹窗的 45%：取词时视线要落在输入框，底下的文件名不该抢戏
         View scrim = new View(activity);
-        scrim.setBackgroundColor(0x731F2421);
+        scrim.setBackgroundColor(0xD11F2421);
         scrim.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {

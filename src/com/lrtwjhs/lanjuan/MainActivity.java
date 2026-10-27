@@ -345,11 +345,10 @@ public class MainActivity extends Activity {
         more.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                // 「关于揽卷」在设置页已有，菜单只留真正会用到的动作
                 Dialogs.menu(MainActivity.this, "工具",
-                        new String[]{"新建文件夹", getString(R.string.menu_rescan),
-                                getString(R.string.menu_about)},
-                        new int[]{R.drawable.ic_folder_add, R.drawable.ic_refresh,
-                                R.drawable.ic_info},
+                        new String[]{"新建文件夹", getString(R.string.menu_rescan)},
+                        new int[]{R.drawable.ic_folder_add, R.drawable.ic_refresh},
                         new Dialogs.Chooser() {
                             @Override
                             public void onChosen(int index) {
@@ -358,10 +357,8 @@ public class MainActivity extends Activity {
                                         selectTab(TAB_FILES);
                                     }
                                     filesPage.newFolderHere();
-                                } else if (index == 1) {
-                                    rescanIndex();
                                 } else {
-                                    showAbout();
+                                    rescanIndex();
                                 }
                             }
                         });
@@ -505,14 +502,6 @@ public class MainActivity extends Activity {
         awaitingRescanDone = true;
         storageLegend.setText(R.string.storage_preparing);
         store.rescan(this, indexCallback);
-    }
-
-    private void showAbout() {
-        String text = "版本 " + BuildInfo.APP_VER + "\n"
-                + "已收录 " + count(store.size()) + " 项 · 索引 "
-                + Format.size(store.sizeBytes()) + "\n\n"
-                + "作者 " + BuildInfo.AUTHOR;
-        Dialogs.message(this, getString(R.string.about_title), text);
     }
 
     // ---------------- 存储概览 ----------------
