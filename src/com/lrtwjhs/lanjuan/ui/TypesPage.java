@@ -95,10 +95,10 @@ public final class TypesPage {
         page.addView(column, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        // 日期筛选
+        // 日期筛选：上下留足呼吸，芯片行不贴着存储卡与列表
         LinearLayout dateRow = new LinearLayout(activity);
         dateRow.setOrientation(LinearLayout.HORIZONTAL);
-        dateRow.setPadding(0, dp(3), 0, dp(2));
+        dateRow.setPadding(0, dp(10), 0, dp(9));
         for (int i = 0; i < DATE_LABELS.length; i++) {
             final int index = i;
             TextView chip = chip(DATE_LABELS[i]);

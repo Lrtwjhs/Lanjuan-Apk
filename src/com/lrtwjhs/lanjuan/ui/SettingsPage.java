@@ -138,6 +138,15 @@ public final class SettingsPage {
                 shell.rescan();
             }
         });
+        addAction(index, "查看索引详情", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Dialogs.message(activity, "索引", "已收录 " + count(store.size()) + " 项\n"
+                        + "索引占用 " + Format.size(store.sizeBytes()) + "\n"
+                        + "更新于 " + (store.scannedAt() > 0
+                        ? Format.fullTime(store.scannedAt()) : "尚未建立"));
+            }
+        });
         box.addView(index);
 
         box.addView(sectionTitle("浏览"));
@@ -226,15 +235,6 @@ public final class SettingsPage {
         addInfo(about, "版本", "Version " + BuildInfo.APP_VER + " (" + BuildInfo.APP_CODE + ")", false);
         addInfo(about, "作者", BuildInfo.AUTHOR, false);
         addInfo(about, "用途", "全盘检索、分类浏览与文件管理", true);
-        addAction(about, "查看索引详情", new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                Dialogs.message(activity, "揽卷", "已收录 " + count(store.size()) + " 项\n"
-                        + "索引占用 " + Format.size(store.sizeBytes()) + "\n"
-                        + "更新于 " + (store.scannedAt() > 0
-                        ? Format.fullTime(store.scannedAt()) : "尚未建立"));
-            }
-        });
         box.addView(about);
     }
 
