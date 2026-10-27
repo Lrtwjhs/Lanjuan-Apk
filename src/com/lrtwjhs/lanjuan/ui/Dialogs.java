@@ -8,12 +8,15 @@ import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -309,6 +312,143 @@ public final class Dialogs {
                 }
             }
         });
+    }
+
+    /** 顶部搜索浮层的回调：拿到关键词后交给搜索页 */
+    public interface SearchHandler {
+        void onSearch(String keyword);
+    }
+
+    /**
+     * 搜索浮层：蒙版压暗整屏，最上面一只搜索框。
+     * 回车或点「搜索」才关窗交词，点空白处只收起、不检索。
+     */
+    public static void search(final Activity activity, final SearchHandler handler) {
+        final Dialog dialog = new Dialog(activity);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setCanceledOnTouchOutside(true);
+
+        final Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.setGravity(Gravity.TOP);
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                    | WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        }
+
+        FrameLayout root = new FrameLayout(activity);
+
+        // 自绘蒙版：Dialog 自带的 dim 只有黑色，压到纸本底上发脏，改用墨色
+        View scrim = new View(activity);
+        scrim.setBackgroundColor(0x731F2421);
+        scrim.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+            }
+        });
+        root.addView(scrim, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        LinearLayout box = new LinearLayout(activity);
+        box.setOrientation(LinearLayout.HORIZONTAL);
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        box.setBackgroundResource(R.drawable.bg_dialog);
+        box.setClipToOutline(true);
+
+        ImageView glass = new ImageView(activity);
+        glass.setImageResource(R.drawable.ic_search);
+        Ui.tint(glass, color(activity, R.color.ink3));
+        LinearLayout.LayoutParams glassParams = new LinearLayout.LayoutParams(
+                Ui.dp(activity, 17), Ui.dp(activity, 17));
+        glassParams.setMarginStart(Ui.dp(activity, 15));
+        box.addView(glass, glassParams);
+
+        final EditText edit = new EditText(activity);
+        edit.setSingleLine(true);
+        edit.setHint("搜索文件名、后缀");
+        edit.setHintTextColor(color(activity, R.color.ink3));
+        edit.setTextSize(15);
+        edit.setTextColor(color(activity, R.color.ink));
+        edit.setBackground(null);
+        edit.setInputType(EditorInfo.TYPE_CLASS_TEXT);
+        edit.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        edit.setPadding(Ui.dp(activity, 11), Ui.dp(activity, 14),
+                Ui.dp(activity, 8), Ui.dp(activity, 14));
+        box.addView(edit, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView go = new TextView(activity);
+        go.setText("搜索");
+        go.setTextSize(14);
+        go.setTextColor(color(activity, R.color.jade));
+        go.setPadding(Ui.dp(activity, 10), Ui.dp(activity, 14),
+                Ui.dp(activity, 15), Ui.dp(activity, 14));
+        pressable(go, activity);
+        go.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                submitSearch(activity, dialog, edit, handler);
+            }
+        });
+        box.addView(go, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        edit.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            @Override
+            public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
+                if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                    submitSearch(activity, dialog, edit, handler);
+                    return true;
+                }
+                return false;
+            }
+        });
+
+        FrameLayout.LayoutParams boxParams = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        boxParams.gravity = Gravity.TOP;
+        // 窗口本身已在状态栏之下，8dp 就是「最上面」
+        boxParams.topMargin = Ui.dp(activity, 8);
+        boxParams.setMarginStart(Ui.dp(activity, 18));
+        boxParams.setMarginEnd(Ui.dp(activity, 18));
+        root.addView(box, boxParams);
+
+        dialog.setContentView(root, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        dialog.show();
+        if (window != null) {
+            window.setLayout(WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT);
+        }
+
+        edit.requestFocus();
+        edit.post(new Runnable() {
+            @Override
+            public void run() {
+                InputMethodManager imm = (InputMethodManager) edit.getContext()
+                        .getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (imm != null) {
+                    imm.showSoftInput(edit, InputMethodManager.SHOW_IMPLICIT);
+                }
+            }
+        });
+    }
+
+    private static void submitSearch(Activity activity, Dialog dialog, EditText edit,
+                                     SearchHandler handler) {
+        String keyword = edit.getText().toString().trim();
+        if (keyword.length() == 0) {
+            Ui.toast(activity, "请输入要搜索的关键词");
+            return;
+        }
+        InputMethodManager imm = (InputMethodManager) activity
+                .getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null) {
+            imm.hideSoftInputFromWindow(edit.getWindowToken(), 0);
+        }
+        dialog.dismiss();
+        handler.onSearch(keyword);
     }
 
     // ---------------- 卡片与控件 ----------------

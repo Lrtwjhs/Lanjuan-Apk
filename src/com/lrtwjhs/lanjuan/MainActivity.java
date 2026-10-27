@@ -332,14 +332,20 @@ public class MainActivity extends Activity {
         search.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                selectTab(TAB_SEARCH);
+                Dialogs.search(MainActivity.this, new Dialogs.SearchHandler() {
+                    @Override
+                    public void onSearch(String keyword) {
+                        searchPage.searchFor(keyword);
+                        selectTab(TAB_SEARCH);
+                    }
+                });
             }
         });
         ImageButton more = findViewById(R.id.btnHeaderMore);
         more.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                Dialogs.menu(MainActivity.this, "更多",
+                Dialogs.menu(MainActivity.this, "工具",
                         new String[]{"新建文件夹", getString(R.string.menu_rescan),
                                 getString(R.string.menu_about)},
                         new int[]{R.drawable.ic_folder_add, R.drawable.ic_refresh,

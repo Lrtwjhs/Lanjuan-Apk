@@ -258,6 +258,22 @@ public final class SearchPage {
         hideKeyboard();
     }
 
+    /** 顶部搜索浮层交来关键词：填进输入框，随后由 show() 统一发起检索 */
+    public void searchFor(String keyword) {
+        if (keyword == null) {
+            return;
+        }
+        String text = keyword.trim();
+        if (text.isEmpty()) {
+            return;
+        }
+        input.setText(text);
+        input.setSelection(input.getText().length());
+        // 掐掉输入监听里的延时任务，避免同一关键词连查两次
+        handler.removeCallbacks(pendingSearch);
+        remember(text);
+    }
+
     /** 索引就绪后由主界面调用 */
     public void onIndexReady() {
         if (!visible) {
