@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 返回：左向箭头（青玉色，与导航/取消同色系；不用文字字符 ‹，笔画太细太小）。
-     固有尺寸 20dp，与缩到 32dp 的圆底成比例；viewport 仍是 24，笔画等比变细 -->
+     开叉从约 94° 收到约 75°（两臂往中间合拢），固有尺寸 16dp，
+     与缩到 26dp 的圆底成比例；viewport 仍是 24，笔画等比变细 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="20dp" android:height="20dp"
+    android:width="16dp" android:height="16dp"
     android:viewportWidth="24" android:viewportHeight="24">
     <path android:fillColor="@android:color/transparent"
         android:strokeColor="#3F6C5B" android:strokeWidth="2.4"
         android:strokeLineCap="round" android:strokeLineJoin="round"
-        android:pathData="M15 5 L8.5 12 L15 19" />
+        android:pathData="M15 7.5 L9.2 12 L15 16.5" />
 </vector>

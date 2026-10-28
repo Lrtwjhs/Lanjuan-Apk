@@ -134,11 +134,11 @@ public final class TypesPage {
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(12), dp(2), dp(14), dp(2));
         // 返回：圆形浅玉底图标按钮，不再用「‹ 分类」文字（尖引号笔画太细太小）。
-        // 视觉 32dp 圆底（bg_back_btn 里的 6dp inset 收出来的），触控热区 44dp，
-        // 所以这里按 44dp 摆放、图标用 12dp padding 居中
+        // 视觉 26dp 圆底（bg_back_btn 里的 9dp inset 收出来的），触控热区 44dp，
+        // 所以这里按 44dp 摆放、图标用 14dp padding 居中
         ImageButton back = new ImageButton(activity);
         back.setImageResource(R.drawable.ic_back);
-        back.setPadding(dp(12), dp(12), dp(12), dp(12));
+        back.setPadding(dp(14), dp(14), dp(14), dp(14));
         back.setScaleType(ImageView.ScaleType.FIT_CENTER);
         back.setContentDescription("返回");
         back.setColorFilter(color(R.color.jade));
