@@ -428,10 +428,13 @@ public final class Trash {
                 SharedPreferences sp = prefs(activity);
                 SharedPreferences.Editor editor = sp.edit();
                 int kept = 0;
+                // 记录里清不掉的名字：孤儿清扫时跳过，否则同一文件会被数两次
+                java.util.Set<String> counted = new java.util.HashSet<>();
                 for (String name : new ArrayList<>(sp.getAll().keySet())) {
                     File dir = dirForTrashName(activity, name);
                     if (dir == null) {
                         kept++;
+                        counted.add(name);
                         continue;
                     }
                     File target = new File(dir, name);
@@ -440,6 +443,7 @@ public final class Trash {
                     }
                     if (target.exists()) {
                         kept++;
+                        counted.add(name);
                     } else {
                         editor.remove(name);
                     }
@@ -455,7 +459,7 @@ public final class Trash {
                         continue;
                     }
                     for (File file : files) {
-                        if (file == null) {
+                        if (file == null || counted.contains(file.getName())) {
                             continue;
                         }
                         FileOps.deleteTree(file);
@@ -538,7 +542,9 @@ public final class Trash {
                 continue;
             }
             String rootPath = root.dir.getAbsolutePath();
-            if ((path.equals(rootPath) || path.startsWith(rootPath + "/"))
+            // Android 上 separator 就是 /，与原判断等价；兼容 \ 是为桌面 JVM 可测性
+            if ((path.equals(rootPath) || path.startsWith(rootPath + "/")
+                    || path.startsWith(rootPath + File.separator))
                     && rootPath.length() > bestLen) {
                 best = root;
                 bestLen = rootPath.length();
