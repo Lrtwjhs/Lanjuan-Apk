@@ -51,6 +51,8 @@ public final class TypesPage {
     private static final long DAY = 24L * 60 * 60 * 1000;
     private static final int DETAIL_LIMIT = 2000;
     private static final int RECENT_LIMIT = 24;
+    /** 概览「最近文件」宫格列数，与详情页默认四宫格一致 */
+    private static final int RECENT_COLS = 4;
     private static final FileKind[] KINDS = {
             FileKind.IMAGE, FileKind.VIDEO, FileKind.AUDIO, FileKind.DOCUMENT,
             FileKind.ARCHIVE, FileKind.APK, FileKind.CODE, FileKind.OTHER};
@@ -73,6 +75,15 @@ public final class TypesPage {
     private final FileAdapter detailAdapter;
     private final FileAdapter detailGridAdapter;
     private final ImageButton detailViewToggle;
+
+    /** 概览「最近文件」：与详情页同一套列表 / 四宫格切换（列数＝模式＋2，默认 4 列） */
+    private FrameLayout recentStack;
+    private LinearLayout recentListBox;
+    /** 概览整体在 ScrollView 里，宫格若用 GridView 量不出高度，故手搓网格 */
+    private LinearLayout recentGridBox;
+    private ImageButton recentViewToggle;
+    private int recentViewMode = 0;
+    private int lastRecentGridMode = 2;
 
     /** 详情页当前清单，多选「全选」与按路径反查都用它 */
     private final List<FileEntry> detailEntries = new ArrayList<>();
@@ -273,6 +284,21 @@ public final class TypesPage {
         });
         selectionBar.attach(page);
 
+        // 概览「最近文件」：列表与四宫格两套视图叠在一起，切换时交叉淡出。
+        // 与详情页的区别只在于手势——概览是摘要行、不是可多选清单，长按一律出菜单，不进多选
+        recentStack = new FrameLayout(activity);
+        recentListBox = new LinearLayout(activity);
+        recentListBox.setOrientation(LinearLayout.VERTICAL);
+        recentStack.addView(recentListBox, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+
+        recentGridBox = new LinearLayout(activity);
+        recentGridBox.setOrientation(LinearLayout.VERTICAL);
+        recentGridBox.setPadding(0, dp(4), 0, dp(4));
+        recentGridBox.setVisibility(View.GONE);
+        recentStack.addView(recentGridBox, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+
         updateDateChips();
     }
 
@@ -428,7 +454,28 @@ public final class TypesPage {
         recentCount.setText(recent.isEmpty() ? "近 30 天" : "近 30 天 · " + recent.size() + " 项");
         recentCount.setTextSize(11);
         recentCount.setTextColor(color(R.color.ink3));
+        recentCount.setPadding(0, 0, dp(4), 0);
         recentHeader.addView(recentCount);
+        // 列表 / 四宫格切换：与详情页同一个图标语义，摆在计数右侧
+        recentViewToggle = new ImageButton(activity);
+        recentViewToggle.setImageResource(R.drawable.ic_grid);
+        recentViewToggle.setPadding(dp(9), dp(9), dp(9), dp(9));
+        recentViewToggle.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        recentViewToggle.setContentDescription("切换列表或宫格");
+        recentViewToggle.setColorFilter(color(R.color.ink2));
+        TypedValue recentRipple = new TypedValue();
+        if (activity.getTheme().resolveAttribute(
+                android.R.attr.selectableItemBackgroundBorderless, recentRipple, true)) {
+            recentViewToggle.setBackgroundResource(recentRipple.resourceId);
+        }
+        recentViewToggle.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                toggleRecentView();
+            }
+        });
+        recentHeader.addView(recentViewToggle, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         overviewBox.addView(recentHeader);
 
         if (recent.isEmpty()) {
@@ -440,12 +487,53 @@ public final class TypesPage {
             overviewBox.addView(empty);
             return;
         }
+        recentListBox.removeAllViews();
         for (FileEntry entry : recent) {
             View divider = new View(activity);
             divider.setBackgroundColor(color(R.color.lineSoft));
-            overviewBox.addView(divider, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, 1));
-            overviewBox.addView(buildRecentRow(entry));
+            recentListBox.addView(divider, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 1));
+            recentListBox.addView(buildRecentRow(entry));
+        }
+        recentGridBox.removeAllViews();
+        LinearLayout row = null;
+        for (int i = 0; i < recent.size(); i++) {
+            if (i % RECENT_COLS == 0) {
+                row = new LinearLayout(activity);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                recentGridBox.addView(row, new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT));
+            }
+            row.addView(buildRecentCell(recent.get(i)), new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        overviewBox.addView(recentStack);
+        applyRecentMode(false);
+    }
+
+    /** 概览「最近文件」：列表 / 四宫格来回切 */
+    private void toggleRecentView() {
+        if (recentViewMode == 0) {
+            recentViewMode = lastRecentGridMode;
+        } else {
+            lastRecentGridMode = recentViewMode;
+            recentViewMode = 0;
+        }
+        applyRecentMode(true);
+    }
+
+    private void applyRecentMode(boolean animate) {
+        boolean gridOn = recentViewMode > 0;
+        recentViewToggle.setImageResource(gridOn ? R.drawable.ic_list : R.drawable.ic_grid);
+        View show = gridOn ? recentGridBox : recentListBox;
+        View hide = gridOn ? recentListBox : recentGridBox;
+        if (animate && show.getVisibility() != View.VISIBLE) {
+            Ui.crossFade(hide, show);
+        } else {
+            show.setAlpha(1f);
+            show.setVisibility(View.VISIBLE);
+            hide.setVisibility(View.GONE);
         }
     }
 
@@ -564,6 +652,74 @@ public final class TypesPage {
         meta.setPadding(0, dp(2), 0, 0);
         text.addView(meta);
         return row;
+    }
+
+    /** 概览「最近文件」的宫格单元：与 item_file_grid 同一套（56dp 图标位 + 12sp 名 + 10sp 副行） */
+    private View buildRecentCell(final FileEntry entry) {
+        LinearLayout cell = new LinearLayout(activity);
+        cell.setOrientation(LinearLayout.VERTICAL);
+        cell.setGravity(Gravity.CENTER_HORIZONTAL);
+        cell.setPadding(dp(2), dp(8), dp(2), dp(8));
+        cell.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (entry.directory) {
+                    openEntry(entry);          // 文件夹：单击即进入
+                } else {
+                    showEntryMenu(entry);      // 文件：单击出操作菜单
+                }
+            }
+        });
+        // 概览是摘要行、不是可多选清单，长按同样出菜单，不进多选
+        cell.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                showEntryMenu(entry);
+                return true;
+            }
+        });
+
+        FrameLayout iconHost = new FrameLayout(activity);
+        FileKind kind = entry.kind();
+        if (entry.directory) {
+            ImageView folder = new ImageView(activity);
+            folder.setImageResource(R.drawable.ic_folder);
+            Ui.tint(folder, TypeRegistry.colorOf(FileKind.FOLDER));
+            folder.setPadding(dp(13), dp(13), dp(13), dp(13));
+            folder.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            iconHost.addView(folder, new FrameLayout.LayoutParams(dp(56), dp(56)));
+        } else {
+            TextView badge = new TextView(activity);
+            badge.setText(extensionOf(entry.ext));
+            badge.setTextSize(12);
+            badge.setGravity(Gravity.CENTER);
+            badge.setSingleLine(true);
+            badge.setTypeface(android.graphics.Typeface.SERIF);
+            badge.setBackground(Ui.roundRect(activity,
+                    Ui.blend(TypeRegistry.colorOf(kind), color(R.color.paper), 0.86f), 12, 0, 0));
+            badge.setTextColor(kind == FileKind.OTHER ? color(R.color.ink3)
+                    : TypeRegistry.colorOf(kind));
+            iconHost.addView(badge, new FrameLayout.LayoutParams(dp(56), dp(56)));
+        }
+        cell.addView(iconHost, new LinearLayout.LayoutParams(dp(56), dp(56)));
+
+        TextView name = new TextView(activity);
+        name.setText(entry.name);
+        name.setTextSize(12);
+        name.setGravity(Gravity.CENTER);
+        name.setMaxLines(2);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        cell.addView(name);
+
+        TextView meta = new TextView(activity);
+        meta.setText(entry.directory ? "文件夹" : Format.size(entry.size));
+        meta.setTextSize(10);
+        meta.setGravity(Gravity.CENTER);
+        meta.setSingleLine(true);
+        meta.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        meta.setTextColor(color(R.color.ink3));
+        cell.addView(meta);
+        return cell;
     }
 
     // ---------------- 分类清单 ----------------
