@@ -358,7 +358,67 @@ public final class Dialogs {
      */
     public static void input(Activity activity, String title, String initial, String hint,
                              int maxLength, final InputHandler handler) {
+        inputWithSuffix(activity, title, initial, hint, null, maxLength, handler);
+    }
+
+    /**
+     * 单行输入，右侧挂一段只读后缀文本（如「.TXT」）。后缀传空时输入框自动铺满。
+     * 供重命名用：文件类型不该在这一步改动，所以只做提示 —— 不带框、不可点。
+     */
+    public static void inputWithSuffix(Activity activity, String title, String initial, String hint,
+                                       final String suffix, int maxLength,
+                                       final InputHandler handler) {
+        Tail tail = null;
+        if (suffix != null && suffix.length() > 0) {
+            tail = new Tail() {
+                @Override
+                public View create(Activity activity, EditText edit) {
+                    TextView view = new TextView(activity);
+                    view.setText(suffix);
+                    view.setTextSize(14);
+                    view.setTextColor(color(activity, R.color.ink3));
+                    view.setSingleLine(true);
+                    view.setGravity(Gravity.CENTER_VERTICAL);
+                    view.setPadding(Ui.dp(activity, 9), 0, 0, 0);
+                    return view;
+                }
+            };
+        }
+        inputCard(activity, title, initial, hint, maxLength, tail, new Confirm() {
+            @Override
+            public boolean run(String text) {
+                return handler.onInput(text);
+            }
+        });
+    }
+
+    /** 输入框右侧可挂的附加控件；返回 null 表示不加 */
+    private interface Tail {
+        View create(Activity activity, EditText edit);
+    }
+
+    /** 确定按钮的判定：true 关窗，false 留着让用户改 */
+    private interface Confirm {
+        boolean run(String text);
+    }
+
+    /**
+     * 输入卡片的骨架：标题 + 一行输入（右侧可挂附加控件）+ 取消 / 确定。
+     * 重命名、新建文件夹、新建文件共用这一套，免得三处各写一遍按钮行。
+     */
+    private static void inputCard(Activity activity, String title, String initial, String hint,
+                                  int maxLength, Tail tail, final Confirm confirm) {
         final Card card = card(activity, title, true);
+
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rowParams.setMarginStart(Ui.dp(activity, 22));
+        rowParams.setMarginEnd(Ui.dp(activity, 22));
+        rowParams.bottomMargin = Ui.dp(activity, 18);
+        card.column.addView(row, rowParams);
 
         final EditText edit = new EditText(activity);
         edit.setSingleLine(true);
@@ -376,17 +436,21 @@ public final class Dialogs {
         if (maxLength > 0) {
             edit.setFilters(new InputFilter[]{new InputFilter.LengthFilter(maxLength)});
         }
-        LinearLayout.LayoutParams editParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        editParams.setMarginStart(Ui.dp(activity, 22));
-        editParams.setMarginEnd(Ui.dp(activity, 22));
-        editParams.bottomMargin = Ui.dp(activity, 18);
-        card.column.addView(edit, editParams);
+        row.addView(edit, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (tail != null) {
+            View extra = tail.create(activity, edit);
+            if (extra != null) {
+                // 不传 params：附加控件自己定宽高，后缀文本随字数自适应
+                row.addView(extra);
+            }
+        }
 
         addDivider(activity, card.column);
 
-        LinearLayout row = new LinearLayout(activity);
-        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout btnRow = new LinearLayout(activity);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
 
         TextView cancel = action(activity, "取消", color(activity, R.color.vermilion));
         cancel.setOnClickListener(new View.OnClickListener() {
@@ -395,25 +459,26 @@ public final class Dialogs {
                 card.dialog.dismiss();
             }
         });
-        row.addView(cancel, new LinearLayout.LayoutParams(0, Ui.dp(activity, ROW_HEIGHT), 1f));
+        btnRow.addView(cancel, new LinearLayout.LayoutParams(0, Ui.dp(activity, ROW_HEIGHT), 1f));
 
         View split = new View(activity);
         split.setBackgroundColor(color(activity, R.color.lineSoft));
-        row.addView(split, new LinearLayout.LayoutParams(Ui.dp(activity, 1),
-                Ui.dp(activity, ROW_HEIGHT)));
+        btnRow.addView(split, new LinearLayout.LayoutParams(
+                Ui.dp(activity, 1), Ui.dp(activity, ROW_HEIGHT)));
 
         TextView ok = action(activity, "确定", color(activity, R.color.ink));
         ok.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (handler.onInput(edit.getText().toString())) {
+                // 校验不过就留着，输入内容不清空
+                if (confirm.run(edit.getText().toString())) {
                     card.dialog.dismiss();
                 }
             }
         });
-        row.addView(ok, new LinearLayout.LayoutParams(0, Ui.dp(activity, ROW_HEIGHT), 1f));
+        btnRow.addView(ok, new LinearLayout.LayoutParams(0, Ui.dp(activity, ROW_HEIGHT), 1f));
 
-        card.column.addView(row, new LinearLayout.LayoutParams(
+        card.column.addView(btnRow, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         show(activity, card);
 
@@ -449,135 +514,72 @@ public final class Dialogs {
                 || typeLabels.length != typeExts.length) {
             return;
         }
-        final Card card = card(activity, title, true);
         // 当前项放在单元素数组里：匿名内部类要改它，而索引本身不必是成员
         final int[] picked = {Math.max(0, Math.min(initialIndex, typeExts.length - 1))};
 
-        LinearLayout row = new LinearLayout(activity);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        rowParams.setMarginStart(Ui.dp(activity, 22));
-        rowParams.setMarginEnd(Ui.dp(activity, 22));
-        rowParams.bottomMargin = Ui.dp(activity, 18);
-        card.column.addView(row, rowParams);
-
-        final EditText edit = new EditText(activity);
-        edit.setSingleLine(true);
-        edit.setText(initial);
-        edit.setHint(hint);
-        edit.setSelection(edit.getText().length());
-        edit.setTextSize(15);
-        edit.setTextColor(color(activity, R.color.ink));
-        edit.setHintTextColor(color(activity, R.color.ink3));
-        edit.setBackground(Ui.roundRect(activity, color(activity, R.color.card), 10,
-                color(activity, R.color.line), 1f));
-        edit.setMinHeight(Ui.dp(activity, 46));
-        edit.setPadding(Ui.dp(activity, 12), Ui.dp(activity, 12),
-                Ui.dp(activity, 12), Ui.dp(activity, 12));
-        if (maxLength > 0) {
-            edit.setFilters(new InputFilter[]{new InputFilter.LengthFilter(maxLength)});
-        }
-        row.addView(edit, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        final TextView picker = new TextView(activity);
-        picker.setText(suffixLabel(typeExts[picked[0]]));
-        picker.setTextSize(14);
-        picker.setTextColor(color(activity, R.color.ink));
-        picker.setGravity(Gravity.CENTER);
-        picker.setSingleLine(true);
-        // 与输入框同款描边圆角；点击反馈用圆角 ripple，selectableItemBackground 会盖掉描边
-        picker.setBackground(new RippleDrawable(ColorStateList.valueOf(0x1F1F2421),
-                Ui.roundRect(activity, color(activity, R.color.card), 10,
-                        color(activity, R.color.line), 1f),
-                Ui.roundRect(activity, color(activity, R.color.card), 10,
-                        color(activity, R.color.line), 1f)));
-        LinearLayout.LayoutParams pickerParams = new LinearLayout.LayoutParams(
-                Ui.dp(activity, 84), Ui.dp(activity, 46));
-        pickerParams.setMarginStart(Ui.dp(activity, 8));
-        row.addView(picker, pickerParams);
-
-        picker.setOnClickListener(new View.OnClickListener() {
+        Tail tail = new Tail() {
             @Override
-            public void onClick(View v) {
-                showTypePopup(activity, picker, typeLabels, typeExts, picked[0],
-                        new Chooser() {
-                            @Override
-                            public void onChosen(int index) {
-                                picked[0] = index;
-                                picker.setText(suffixLabel(typeExts[index]));
-                                // 选完把焦点交回输入框，接着打字，不用再点一次
-                                edit.requestFocus();
-                                edit.post(new Runnable() {
+            public View create(final Activity act, final EditText edit) {
+                final TextView picker = new TextView(act);
+                picker.setText(suffixLabel(typeExts[picked[0]]));
+                picker.setTextSize(14);
+                picker.setTextColor(color(act, R.color.ink));
+                picker.setGravity(Gravity.CENTER);
+                picker.setSingleLine(true);
+                // 与输入框同款描边圆角；点击反馈用圆角 ripple，selectableItemBackground 会盖掉描边
+                picker.setBackground(new RippleDrawable(ColorStateList.valueOf(0x1F1F2421),
+                        Ui.roundRect(act, color(act, R.color.card), 10,
+                                color(act, R.color.line), 1f),
+                        Ui.roundRect(act, color(act, R.color.card), 10,
+                                color(act, R.color.line), 1f)));
+                LinearLayout.LayoutParams pickerParams = new LinearLayout.LayoutParams(
+                        Ui.dp(act, 84), Ui.dp(act, 46));
+                pickerParams.setMarginStart(Ui.dp(act, 8));
+                picker.setLayoutParams(pickerParams);
+
+                picker.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        showTypePopup(act, picker, typeLabels, typeExts, picked[0],
+                                new Chooser() {
                                     @Override
-                                    public void run() {
-                                        InputMethodManager imm = (InputMethodManager) edit
-                                                .getContext()
-                                                .getSystemService(Context.INPUT_METHOD_SERVICE);
-                                        if (imm != null) {
-                                            imm.showSoftInput(edit,
-                                                    InputMethodManager.SHOW_IMPLICIT);
-                                        }
+                                    public void onChosen(int index) {
+                                        picked[0] = index;
+                                        picker.setText(suffixLabel(typeExts[index]));
+                                        // 选完把焦点交回输入框，接着打字，不用再点一次
+                                        edit.requestFocus();
+                                        edit.post(new Runnable() {
+                                            @Override
+                                            public void run() {
+                                                InputMethodManager imm =
+                                                        (InputMethodManager) edit.getContext()
+                                                        .getSystemService(
+                                                                Context.INPUT_METHOD_SERVICE);
+                                                if (imm != null) {
+                                                    imm.showSoftInput(edit,
+                                                            InputMethodManager.SHOW_IMPLICIT);
+                                                }
+                                            }
+                                        });
                                     }
                                 });
-                            }
-                        });
+                    }
+                });
+                return picker;
             }
-        });
+        };
 
-        addDivider(activity, card.column);
-
-        LinearLayout btnRow = new LinearLayout(activity);
-        btnRow.setOrientation(LinearLayout.HORIZONTAL);
-
-        TextView cancel = action(activity, "取消", color(activity, R.color.vermilion));
-        cancel.setOnClickListener(new View.OnClickListener() {
+        inputCard(activity, title, initial, hint, maxLength, tail, new Confirm() {
             @Override
-            public void onClick(View v) {
-                card.dialog.dismiss();
-            }
-        });
-        btnRow.addView(cancel, new LinearLayout.LayoutParams(0, Ui.dp(activity, ROW_HEIGHT), 1f));
-
-        View btnSplit = new View(activity);
-        btnSplit.setBackgroundColor(color(activity, R.color.lineSoft));
-        btnRow.addView(btnSplit, new LinearLayout.LayoutParams(
-                Ui.dp(activity, 1), Ui.dp(activity, ROW_HEIGHT)));
-
-        TextView ok = action(activity, "确定", color(activity, R.color.ink));
-        ok.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                // 校验不过就留着，输入内容不清空
-                if (handler.onInput(edit.getText().toString(), typeExts[picked[0]])) {
-                    card.dialog.dismiss();
-                }
-            }
-        });
-        btnRow.addView(ok, new LinearLayout.LayoutParams(0, Ui.dp(activity, ROW_HEIGHT), 1f));
-
-        card.column.addView(btnRow, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        show(activity, card);
-
-        edit.requestFocus();
-        edit.post(new Runnable() {
-            @Override
-            public void run() {
-                InputMethodManager imm = (InputMethodManager) edit.getContext()
-                        .getSystemService(Context.INPUT_METHOD_SERVICE);
-                if (imm != null) {
-                    imm.showSoftInput(edit, InputMethodManager.SHOW_IMPLICIT);
-                }
+            public boolean run(String text) {
+                return handler.onInput(text, typeExts[picked[0]]);
             }
         });
     }
 
-    /** 类型按钮上的文字：后缀大写 + 展开箭头 */
+    /** 类型按钮上的文字：带点的后缀，按钮本身就是可点的，不再画展开箭头 */
     private static String suffixLabel(String ext) {
-        return ext.toUpperCase(Locale.US) + "  ▾";
+        return "." + ext.toUpperCase(Locale.US);
     }
 
     /**
@@ -618,16 +620,32 @@ public final class Dialogs {
         }
 
         ScrollView scroll = new ScrollView(activity);
-        scroll.setBackgroundResource(R.drawable.bg_dialog);
-        scroll.setClipToOutline(true);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(list, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
 
+        // 底部常驻一行「共 N 种」：清单本来就长，得让人知道还有多少没翻到，
+        // 也顺带交代了这个弹层是「全部类型」而不是随手列的几个
+        TextView footer = new TextView(activity);
+        footer.setText("共 " + labels.length + " 种");
+        footer.setTextSize(12);
+        footer.setTextColor(color(activity, R.color.ink3));
+        footer.setGravity(Gravity.CENTER);
+        footer.setLetterSpacing(0.06f);
+
+        LinearLayout box = new LinearLayout(activity);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundResource(R.drawable.bg_dialog);
+        box.setClipToOutline(true);
+        box.addView(scroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        box.addView(footer, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(activity, 32)));
+
         int width = Ui.dp(activity, 238);
-        int height = Math.min(labels.length * rowHeight + Ui.dp(activity, 10),
+        int height = Math.min(labels.length * rowHeight + Ui.dp(activity, 42),
                 Ui.dp(activity, 330));
-        popup.setContentView(scroll);
+        popup.setContentView(box);
         popup.setWidth(width);
         popup.setHeight(height);
         popup.setFocusable(true);

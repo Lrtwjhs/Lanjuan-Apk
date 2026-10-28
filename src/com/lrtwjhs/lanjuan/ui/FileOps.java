@@ -138,7 +138,10 @@ public final class FileOps {
             return;
         }
         String initial = entry.directory ? entry.name : stripExtension(entry.name);
-        Dialogs.input(activity, "重命名", initial, "输入新名称", NAME_MAX,
+        // 类型不在这里改，只在右侧标出后缀；文件夹与无后缀文件不占位，输入框自己铺满
+        String shown = (entry.directory || entry.ext.isEmpty())
+                ? null : "." + entry.ext.toUpperCase(Locale.US);
+        Dialogs.inputWithSuffix(activity, "重命名", initial, "输入新名称", shown, NAME_MAX,
                 new Dialogs.InputHandler() {
             @Override
             public boolean onInput(String text) {
