@@ -131,7 +131,9 @@ public final class SettingsPage {
                 + Format.size(store.sizeBytes()), false);
         addInfo(index, "更新时间", updated, true);
         addInfo(index, "状态", store.scanning() ? "正在索引编目全盘文件…"
-                : (store.isReady() ? "就绪" : "正在加载索引…"), true);
+                : (store.isReady()
+                ? (store.isTruncated() ? "就绪 · 已达 40 万条上限，仅收录前段" : "就绪")
+                : "正在加载索引…"), true);
         addAction(index, "重建索引", new View.OnClickListener() {
             @Override
             public void onClick(View v) {

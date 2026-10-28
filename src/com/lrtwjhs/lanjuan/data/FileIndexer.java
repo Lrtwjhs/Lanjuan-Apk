@@ -26,19 +26,25 @@ public final class FileIndexer {
         /** 主线程回调，每 400 条左右一次 */
         void onProgress(int scanned, String currentDir);
 
-        /** 主线程回调，cancelled 为真时 entries 可能不完整 */
-        void onFinished(boolean cancelled, List<FileEntry> entries, long costMillis);
+        /**
+         * 主线程回调。
+         * cancelled 为真表示被用户中断，结果不可用；
+         * truncated 为真表示条目数触及上限而提前收尾，结果**可用但不完整**，
+         * 两者语义不同，调用方须分别处理（曾因合并成一个标志导致索引永不就绪）。
+         */
+        void onFinished(boolean cancelled, boolean truncated, List<FileEntry> entries, long costMillis);
     }
 
     private static final int PROGRESS_STEP = 400;
     private static final long PROGRESS_GAP_MS = 160;
-    private static final int MAX_ENTRIES = 400_000;
+    /** 条目上限：触顶即收尾，结果可用但不完整（IndexStore 按此值还原截断标志） */
+    static final int MAX_ENTRIES = 400_000;
 
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
     private final Handler main = new Handler(Looper.getMainLooper());
     private Thread worker;
     private volatile boolean running;
-    /** 条目数触顶时置真：结果不完整，不能当作完整快照落盘 */
+    /** 条目数触顶时置真：结果可用但不完整，需单独向上层标记（不能与 cancelled 混为一谈） */
     private volatile boolean truncated;
 
     public boolean running() {
@@ -69,14 +75,15 @@ public final class FileIndexer {
                 } catch (Exception ignored) {
                     // 任何扫描异常都不应导致界面崩溃
                 }
-                final boolean wasCancelled = cancelled.get() || truncated;
+                final boolean wasCancelled = cancelled.get();
+                final boolean wasTruncated = truncated;
                 final List<FileEntry> result = entries;
                 final long cost = System.currentTimeMillis() - startedAt;
                 running = false;
                 main.post(new Runnable() {
                     @Override
                     public void run() {
-                        listener.onFinished(wasCancelled, result, cost);
+                        listener.onFinished(wasCancelled, wasTruncated, result, cost);
                     }
                 });
             }

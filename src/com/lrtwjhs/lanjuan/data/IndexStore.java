@@ -54,6 +54,8 @@ public final class IndexStore {
     private volatile List<FileEntry> entries = Collections.emptyList();
     private volatile long snapshotSavedAt = 0;
     private volatile boolean ready = false;
+    /** 上次扫描是否因条目上限而截断：结果可用但不完整，界面据此提示 */
+    private volatile boolean truncated = false;
     private volatile boolean loading = false;
     private volatile int scanGeneration = 0;
     private volatile boolean rescanQueued = false;
@@ -82,6 +84,11 @@ public final class IndexStore {
 
     public boolean isReady() {
         return ready;
+    }
+
+    /** 索引是否不完整（条目数触及上限，仅收录了前 MAX_ENTRIES 项） */
+    public boolean isTruncated() {
+        return truncated;
     }
 
     public int size() {
@@ -117,6 +124,8 @@ public final class IndexStore {
                         // 载入期间若已开始重扫，则不覆盖新结果
                         entries = snapshot.entries;
                         snapshotSavedAt = snapshot.savedAt;
+                        // 快照不记录截断标志，按条目数还原，保证冷启动后界面提示一致
+                        truncated = entries.size() >= FileIndexer.MAX_ENTRIES;
                         ready = true;
                         loading = false;
                         main.post(new Runnable() {
@@ -212,11 +221,14 @@ public final class IndexStore {
             }
 
             @Override
-            public void onFinished(boolean cancelled, List<FileEntry> result, long costMillis) {
+            public void onFinished(boolean cancelled, boolean truncated, List<FileEntry> result, long costMillis) {
                 if (!cancelled) {
+                    // 触顶截断也按完成处理：残缺索引远好过永不就绪。
+                    // 若把截断当取消，ready 永远为假，搜索页会永久停在「正在索引编目」。
                     entries = result;
                     snapshotSavedAt = System.currentTimeMillis();
                     ready = true;
+                    IndexStore.this.truncated = truncated;
                     persist();
                 }
                 if (rescanQueued) {
