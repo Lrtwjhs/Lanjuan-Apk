@@ -24,6 +24,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 文件操作：打开、分享、重命名、删除、新建文件夹、复制与移动。
@@ -35,6 +36,39 @@ public final class FileOps {
     public interface Done {
         void onDone();
     }
+
+    /** 新建时可输名称的字数上限，与输入框过滤保持一致 */
+    static final int NAME_MAX = 16;
+
+    /**
+     * 新建文件可选类型，标签按「后缀　中文说明」排，常用的在前。
+     * 三个数组一一对应，后缀由选择决定，用户只填名称。
+     */
+    private static final String[] NEW_FILE_LABELS = {
+            "TXT　纯文本", "MD　Markdown", "DOCX　Word 文档", "XLSX　Excel 表格",
+            "PPTX　演示文稿", "PDF　便携文档", "CSV　表格数据", "HTML　网页",
+            "JSON　数据", "XML　数据", "YAML　配置", "LOG　日志", "INI　配置",
+            "JAVA　源代码", "KT　Kotlin", "JS　JavaScript", "TS　TypeScript",
+            "PY　Python", "C　源代码", "CPP　C++", "GO　源代码", "SH　Shell 脚本",
+            "SQL　语句", "CSS　样式", "SVG　矢量图", "ZIP　压缩包"};
+
+    private static final String[] NEW_FILE_EXTS = {
+            "txt", "md", "docx", "xlsx", "pptx", "pdf", "csv", "html",
+            "json", "xml", "yml", "log", "ini",
+            "java", "kt", "js", "ts", "py", "c", "cpp", "go", "sh", "sql", "css",
+            "svg", "zip"};
+
+    private static final int[] NEW_FILE_ICONS = {
+            R.drawable.ic_kind_doc, R.drawable.ic_kind_doc, R.drawable.ic_kind_doc,
+            R.drawable.ic_kind_doc, R.drawable.ic_kind_doc, R.drawable.ic_kind_doc,
+            R.drawable.ic_kind_doc, R.drawable.ic_kind_doc, R.drawable.ic_kind_doc,
+            R.drawable.ic_kind_doc, R.drawable.ic_kind_doc, R.drawable.ic_kind_doc,
+            R.drawable.ic_kind_doc,
+            R.drawable.ic_kind_code, R.drawable.ic_kind_code, R.drawable.ic_kind_code,
+            R.drawable.ic_kind_code, R.drawable.ic_kind_code, R.drawable.ic_kind_code,
+            R.drawable.ic_kind_code, R.drawable.ic_kind_code, R.drawable.ic_kind_code,
+            R.drawable.ic_kind_code, R.drawable.ic_kind_code,
+            R.drawable.ic_kind_image, R.drawable.ic_kind_archive};
 
     private FileOps() {
     }
@@ -193,7 +227,7 @@ public final class FileOps {
     // ---------------- 新建文件夹 ----------------
 
     public static void newFolder(final Activity activity, final File parent, final Done done) {
-        Dialogs.input(activity, "新建文件夹", "新建文件夹", "文件夹名称",
+        Dialogs.input(activity, "新建文件夹", "新建文件夹", "文件夹名称", NAME_MAX,
                 new Dialogs.InputHandler() {
                     @Override
                     public boolean onInput(String text) {
@@ -240,63 +274,87 @@ public final class FileOps {
                 });
     }
 
-    /** 在 parent 下新建空文件，名称需含扩展名 */
+    /**
+     * 在 parent 下新建空文件：先选类型定后缀，再输名称。
+     * 早先是让用户自己打「名称（含扩展名）」，实际输入时后缀漏写、写成大写、写成中文标点的
+     * 都很常见，建出来的文件既不被本 App 归类、也调不起能打开它的 App，所以改由类型定后缀。
+     */
     public static void newFile(final Activity activity, final File parent, final Done done) {
-        Dialogs.input(activity, "新建文件", "新建文件", "文件名称（含扩展名）",
-                new Dialogs.InputHandler() {
+        Dialogs.menu(activity, "新建文件", NEW_FILE_LABELS, NEW_FILE_ICONS,
+                new Dialogs.Chooser() {
+                    @Override
+                    public void onChosen(int index) {
+                        if (index < 0 || index >= NEW_FILE_EXTS.length) {
+                            return;
+                        }
+                        promptFileName(activity, parent, NEW_FILE_EXTS[index], done);
+                    }
+                });
+    }
+
+    /** 第二步：只要名字，后缀由上一步选定的类型决定 */
+    private static void promptFileName(final Activity activity, final File parent,
+                                       final String ext, final Done done) {
+        Dialogs.input(activity, "新建 " + ext.toUpperCase(Locale.US) + " 文件",
+                "", "文件名称", NAME_MAX, new Dialogs.InputHandler() {
                     @Override
                     public boolean onInput(String text) {
-                        String name = text.trim();
-                        if (name.isEmpty()) {
+                        String base = text.trim();
+                        if (base.isEmpty()) {
                             Ui.toast(activity, "名称不能为空");
                             return false;
                         }
-                        if (name.indexOf('/') >= 0 || name.indexOf('\\') >= 0) {
+                        if (base.indexOf('/') >= 0 || base.indexOf('\\') >= 0) {
                             Ui.toast(activity, "名称不能包含斜杠");
                             return false;
                         }
-                        if (name.endsWith(".")) {
-                            Ui.toast(activity, "扩展名不能为空");
-                            return false;
-                        }
+                        // 用户自己补了同名后缀就不再叠加，避免 note.txt.txt
+                        String suffix = "." + ext;
+                        String name = base.toLowerCase(Locale.US).endsWith(suffix)
+                                ? base : base + suffix;
                         final File target = new File(parent, name);
                         if (target.exists()) {
                             Ui.toast(activity, "同名文件或文件夹已存在");
                             return false;
                         }
-                        new Thread(new Runnable() {
-                            @Override
-                            public void run() {
-                                boolean created;
-                                try {
-                                    created = target.createNewFile();
-                                } catch (Exception e) {
-                                    created = false;
-                                }
-                                final boolean ok = created;
-                                if (ok) {
-                                    IndexStore index = IndexStore.get(activity);
-                                    index.addSubtree(target);
-                                    index.persist();
-                                }
-                                activity.runOnUiThread(new Runnable() {
-                                    @Override
-                                    public void run() {
-                                        if (ok) {
-                                            Ui.toast(activity, "已新建「" + target.getName() + "」");
-                                            if (done != null) {
-                                                done.onDone();
-                                            }
-                                        } else {
-                                            Ui.toast(activity, "新建失败，可能无写入权限");
-                                        }
-                                    }
-                                });
-                            }
-                        }, "lanjuan-newfile").start();
+                        createEmptyFile(activity, target, done);
                         return true;
                     }
                 });
+    }
+
+    private static void createEmptyFile(final Activity activity, final File target,
+                                        final Done done) {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                boolean created;
+                try {
+                    created = target.createNewFile();
+                } catch (Exception e) {
+                    created = false;
+                }
+                final boolean ok = created;
+                if (ok) {
+                    IndexStore index = IndexStore.get(activity);
+                    index.addSubtree(target);
+                    index.persist();
+                }
+                activity.runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (ok) {
+                            Ui.toast(activity, "已新建「" + target.getName() + "」");
+                            if (done != null) {
+                                done.onDone();
+                            }
+                        } else {
+                            Ui.toast(activity, "新建失败，可能无写入权限");
+                        }
+                    }
+                });
+            }
+        }, "lanjuan-newfile").start();
     }
 
     // ---------------- 删除（先入回收站） ----------------

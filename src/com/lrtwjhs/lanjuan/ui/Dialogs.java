@@ -6,6 +6,7 @@ import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
+import android.text.InputFilter;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -341,6 +342,15 @@ public final class Dialogs {
     /** 单行文字输入，确定后走校验回调 */
     public static void input(Activity activity, String title, String initial, String hint,
                              final InputHandler handler) {
+        input(activity, title, initial, hint, 0, handler);
+    }
+
+    /**
+     * 单行文字输入，maxLength 大于 0 时限制可输入的字符数（0 表示不限）。
+     * 文件名不宜过长：超过 16 字在列表里会被省略号吃掉，也难在不同 App 间传递。
+     */
+    public static void input(Activity activity, String title, String initial, String hint,
+                             int maxLength, final InputHandler handler) {
         final Card card = card(activity, title, true);
 
         final EditText edit = new EditText(activity);
@@ -356,6 +366,9 @@ public final class Dialogs {
         edit.setMinHeight(Ui.dp(activity, 46));
         edit.setPadding(Ui.dp(activity, 12), Ui.dp(activity, 12),
                 Ui.dp(activity, 12), Ui.dp(activity, 12));
+        if (maxLength > 0) {
+            edit.setFilters(new InputFilter[]{new InputFilter.LengthFilter(maxLength)});
+        }
         LinearLayout.LayoutParams editParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         editParams.setMarginStart(Ui.dp(activity, 22));

@@ -379,8 +379,10 @@ public class MainActivity extends Activity {
                 if (filesPage == null) {
                     return;
                 }
-                Dialogs.choose(MainActivity.this, "新建",
-                        new String[]{"新建文件夹", "新建文件"}, -1, new Dialogs.Chooser() {
+                Dialogs.menu(MainActivity.this, "新建",
+                        new String[]{"新建文件夹", "新建文件"},
+                        new int[]{R.drawable.ic_folder, R.drawable.ic_file_blank},
+                        new Dialogs.Chooser() {
                             @Override
                             public void onChosen(int index) {
                                 if (index == 0) {

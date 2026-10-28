@@ -316,7 +316,7 @@ public final class DirPicker {
         if (current == null) {
             return;
         }
-        Dialogs.input(activity, "新建文件夹", "新建文件夹", "文件夹名称",
+        Dialogs.input(activity, "新建文件夹", "新建文件夹", "文件夹名称", FileOps.NAME_MAX,
                 new Dialogs.InputHandler() {
                     @Override
                     public boolean onInput(String text) {
