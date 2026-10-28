@@ -383,8 +383,23 @@ public final class SearchPage {
             @Override
             public void run() {
                 long startedAt = System.currentTimeMillis();
-                final List<SearchHit> hits = store.search(query, filter, sortSpec,
-                        relevanceFirst, SEARCH_LIMIT);
+                List<SearchHit> result;
+                try {
+                    result = store.search(query, filter, sortSpec, relevanceFirst, SEARCH_LIMIT);
+                } catch (Throwable error) {
+                    // 正则回溯爆栈、OOM 等：必须在此复位 searching，
+                    // 否则后续每次查询都卡在 searching==true 的分支直接返回，搜索页永久「检索中…」
+                    activity.runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            searching = false;
+                            dirty = false;
+                            status.setText("检索失败，请简化关键词后重试");
+                        }
+                    });
+                    return;
+                }
+                final List<SearchHit> hits = result;
                 final long cost = System.currentTimeMillis() - startedAt;
                 activity.runOnUiThread(new Runnable() {
                     @Override
