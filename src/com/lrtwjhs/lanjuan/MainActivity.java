@@ -366,6 +366,32 @@ public class MainActivity extends Activity {
                 showAbout();
             }
         });
+
+        // 新建：非空目录也能建，不必等目录空了才有入口
+        ImageButton btnNew = findViewById(R.id.btnNew);
+        btnNew.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (safPage != null && safPage.isVisible()) {
+                    Ui.toast(MainActivity.this, "只读授权目录内暂不支持新建");
+                    return;
+                }
+                if (filesPage == null) {
+                    return;
+                }
+                Dialogs.choose(MainActivity.this, "新建",
+                        new String[]{"新建文件夹", "新建文件"}, -1, new Dialogs.Chooser() {
+                            @Override
+                            public void onChosen(int index) {
+                                if (index == 0) {
+                                    filesPage.newFolderHere();
+                                } else if (index == 1) {
+                                    filesPage.newFileHere();
+                                }
+                            }
+                        });
+            }
+        });
     }
 
     /** 右上角三点：关于揽卷（标题、版本、体积、作者、用途），不带字段名，四行同字号同行距 */
