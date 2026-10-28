@@ -9,6 +9,7 @@ import android.graphics.drawable.Drawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.Editable;
+import android.text.InputFilter;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
@@ -54,6 +55,8 @@ public final class SearchPage {
     }
 
     private static final int SEARCH_LIMIT = 600;
+    /** 关键词可输字数上限，与顶部搜索浮层共用同一个值 */
+    private static final int QUERY_MAX = Dialogs.SEARCH_MAX;
     private static final long DAY = 24L * 60 * 60 * 1000;
     private static final long MB = 1024L * 1024;
     private static final long GB = 1024L * MB;
@@ -149,6 +152,8 @@ public final class SearchPage {
         input = new EditText(activity);
         input.setSingleLine(true);
         input.setTextSize(15);
+        // 关键词长度上限，过长既无实际匹配价值，也容易触发正则回溯的开销
+        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(QUERY_MAX)});
         input.setHint("检索文件名、扩展名、拼音首字母");
         input.setHintTextColor(color(R.color.ink3));
         input.setTextColor(color(R.color.ink));

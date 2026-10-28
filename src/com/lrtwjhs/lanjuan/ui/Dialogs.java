@@ -45,6 +45,8 @@ public final class Dialogs {
     private static final int CARD_MAX_WIDTH = 400;
     private static final int ROW_HEIGHT = 47;
     private static final int MENU_ROW_HEIGHT = 53;
+    /** 搜索关键词字数上限，搜索页与顶部浮层共用 */
+    static final int SEARCH_MAX = 30;
 
     private Dialogs() {
     }
@@ -347,7 +349,7 @@ public final class Dialogs {
 
     /**
      * 单行文字输入，maxLength 大于 0 时限制可输入的字符数（0 表示不限）。
-     * 文件名不宜过长：超过 16 字在列表里会被省略号吃掉，也难在不同 App 间传递。
+     * 文件名不宜过长：超过 20 字在列表里会被省略号吃掉，也难在不同 App 间传递。
      */
     public static void input(Activity activity, String title, String initial, String hint,
                              int maxLength, final InputHandler handler) {
@@ -476,6 +478,7 @@ public final class Dialogs {
 
         final EditText edit = new EditText(activity);
         edit.setSingleLine(true);
+        edit.setFilters(new InputFilter[]{new InputFilter.LengthFilter(SEARCH_MAX)});
         edit.setHint("搜索文件名、后缀");
         edit.setHintTextColor(color(activity, R.color.ink3));
         edit.setTextSize(15);

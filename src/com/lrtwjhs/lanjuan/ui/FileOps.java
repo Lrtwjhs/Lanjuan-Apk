@@ -37,8 +37,8 @@ public final class FileOps {
         void onDone();
     }
 
-    /** 新建时可输名称的字数上限，与输入框过滤保持一致 */
-    static final int NAME_MAX = 16;
+    /** 新建与重命名时可输名称的字数上限，与输入框过滤保持一致 */
+    static final int NAME_MAX = 20;
 
     /**
      * 新建文件可选类型，标签按「后缀　中文说明」排，常用的在前。
@@ -150,7 +150,8 @@ public final class FileOps {
             return;
         }
         String initial = entry.directory ? entry.name : stripExtension(entry.name);
-        Dialogs.input(activity, "重命名", initial, "输入新名称", new Dialogs.InputHandler() {
+        Dialogs.input(activity, "重命名", initial, "输入新名称", NAME_MAX,
+                new Dialogs.InputHandler() {
             @Override
             public boolean onInput(String text) {
                 String name = text.trim();
