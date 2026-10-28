@@ -963,9 +963,19 @@ public final class TrashPage {
 
     // ---------------- 小工具 ----------------
 
+    /**
+     * 操作条顶端的 1px 分隔线。
+     *
+     * <p>高度必须显式给死。裸 View 的 onMeasure 走 getDefaultSize()，而它在
+     * AT_MOST 与 EXACTLY 下都直接返回 specSize——selBar 高度是 WRAP_CONTENT、
+     * 父级传下 AT_MOST(内容区高度) 时，这条线会被测成整个内容区那么高，
+     * 把标题栏、列表和三枚芯片全盖住，表现为「长按后整页变空白」。
+     */
     private View divider() {
         View line = new View(activity);
         line.setBackgroundColor(color(R.color.lineSoft));
+        line.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 1));
         return line;
     }
 
