@@ -6,8 +6,8 @@ package com.lrtwjhs.lanjuan;
  * Author: 一苇杭之 · Copyright @Lrtwjhs
  */
 public final class BuildInfo {
-    public static final String APP_VER = "1.0.12 Beta";
-    public static final int APP_CODE = 10012;
+    public static final String APP_VER = "1.1.0 Beta";
+    public static final int APP_CODE = 10100;
     public static final String AUTHOR = "一苇杭之 · Copyright ©2026 Lrtwjhs";
 
     private BuildInfo() {
