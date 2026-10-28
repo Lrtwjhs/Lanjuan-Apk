@@ -204,6 +204,14 @@ public final class TrashPage {
         return header;
     }
 
+    /**
+     * 空态：图标 + 主文案 + 两行说明，整块垂直居中。
+     *
+     * <p>宽度必须撑满、文字必须居中——容器若用 WRAP_CONTENT，宽度会被最宽子项
+     * （图标 76dp 或某行文字的理论宽度）贴死，中文在「测量宽 = 文字宽」的临界点上
+     * 会因按字取整而多换一行，而高度是按测量时的行数定的，多出的行就被整行裁掉，
+     * 出现过「回收站是」而丢了「空的」、说明文案第三行整行不见的故障。
+     */
     private FrameLayout buildEmptyView() {
         FrameLayout host = new FrameLayout(activity);
 
@@ -222,8 +230,11 @@ public final class TrashPage {
         main.setTextSize(15);
         main.setTextColor(color(R.color.ink2));
         main.setLetterSpacing(0.2f);
+        main.setGravity(Gravity.CENTER);
+        main.setSingleLine(true);
         main.setPadding(0, dp(6), 0, 0);
-        box.addView(main);
+        box.addView(main, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         TextView sub = new TextView(activity);
         sub.setText("删除的文件会先来到这里\n保留 60 天，可随时放回");
@@ -232,10 +243,11 @@ public final class TrashPage {
         sub.setGravity(Gravity.CENTER);
         sub.setLineSpacing(dp(5), 1f);
         sub.setPadding(0, dp(10), 0, 0);
-        box.addView(sub);
+        box.addView(sub, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         host.addView(box, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER));
         return host;
     }
