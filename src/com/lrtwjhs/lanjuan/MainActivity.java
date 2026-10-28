@@ -26,6 +26,7 @@ import com.lrtwjhs.lanjuan.ui.SafPage;
 import com.lrtwjhs.lanjuan.ui.SearchPage;
 import com.lrtwjhs.lanjuan.ui.SettingsPage;
 import com.lrtwjhs.lanjuan.ui.Trash;
+import com.lrtwjhs.lanjuan.ui.TrashPage;
 import com.lrtwjhs.lanjuan.ui.TypesPage;
 import com.lrtwjhs.lanjuan.ui.Ui;
 import com.lrtwjhs.lanjuan.util.Format;
@@ -80,6 +81,7 @@ public class MainActivity extends Activity {
     private TypesPage typesPage;
     private SettingsPage settingsPage;
     private SafPage safPage;
+    private TrashPage trashPage;
     private int currentTab = TAB_FILES;
     private boolean permissionApplied = false;
     private boolean awaitingRescanDone = false;
@@ -184,6 +186,11 @@ public class MainActivity extends Activity {
         }
 
         @Override
+        public void openTrash() {
+            trashPage.show();
+        }
+
+        @Override
         public void toast(String text) {
             Ui.toast(MainActivity.this, text);
         }
@@ -238,6 +245,15 @@ public class MainActivity extends Activity {
         typesPage = new TypesPage(this, typesShell, contentHost, store);
         settingsPage = new SettingsPage(this, settingsShell, contentHost, store);
         safPage = new SafPage(this, safShell, contentHost);
+        // 回收站子级页面：盖在内容区上（存储栏之下、底部导航之上），退场时刷新设置页概览
+        trashPage = new TrashPage(this, contentHost, new TrashPage.Host() {
+            @Override
+            public void onHidden() {
+                if (currentTab == TAB_SETTINGS) {
+                    settingsPage.show();
+                }
+            }
+        });
         filesPage.setShowHidden(settingsPage.isShowHidden());
 
         bindNav();
@@ -282,6 +298,9 @@ public class MainActivity extends Activity {
     public void onBackPressed() {
         if (safPage != null && safPage.isVisible()) {
             safPage.handleBack();
+            return;
+        }
+        if (trashPage != null && trashPage.handleBack()) {
             return;
         }
         if (currentTab == TAB_FILES && filesPage.cancelSelection()) {
@@ -439,6 +458,10 @@ public class MainActivity extends Activity {
         currentTab = tab;
         if (safPage != null) {
             safPage.hide();
+        }
+        // 回收站是内容区上的浮层，切走标签页要一并收起
+        if (trashPage != null) {
+            trashPage.hide();
         }
         boolean filesTab = tab == TAB_FILES;
         chipScroll.setVisibility(filesTab ? View.VISIBLE : View.GONE);

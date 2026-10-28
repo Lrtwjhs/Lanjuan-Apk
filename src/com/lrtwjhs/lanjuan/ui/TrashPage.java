@@ -1,0 +1,789 @@
+package com.lrtwjhs.lanjuan.ui;
+
+import android.app.Activity;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.ImageButton;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import com.lrtwjhs.lanjuan.R;
+import com.lrtwjhs.lanjuan.core.FileKind;
+import com.lrtwjhs.lanjuan.core.TypeRegistry;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * 回收站子级页面：挂在主页内容区（存储栏之下、底部导航之上），
+ * 与分类页详情同一交互模型——不是全屏弹窗，是主界面里的第二空间。
+ *
+ * <p>结构：标题栏（返回 / 标题 / 清空）→ 统计行 → 列表（未登记置顶）→ 空态插画。
+ * 点行弹「放回原处 / 彻底删除」，两样都要过二次确认；长按进多选，
+ * 底部操作条三枚居中芯片：放回原处 / 彻底删除 / 全选。
+ *
+ * <p>确认文案遵循两条铁律：彻底删除必说「无法恢复」；
+ * 批量里含未登记项时，必须写清未登记项的去向（无原位置，放到所在存储根目录）。
+ *
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
+ */
+public final class TrashPage {
+
+    /** 页面退场时回调，主页据此刷新设置页的回收站概览计数 */
+    public interface Host {
+        void onHidden();
+    }
+
+    private final Activity activity;
+    private final Host host;
+    private final FrameLayout page;
+
+    private final TextView statLine;
+    private final ScrollView scroll;
+    private final LinearLayout list;
+    private final LinearLayout emptyView;
+    private final LinearLayout selBar;
+    private TextView selCount;
+
+    private final List<Trash.Item> items = new ArrayList<>();
+    private final List<Trash.Orphan> orphans = new ArrayList<>();
+    /** 选中项的键：回收站内实际文件名（记录与孤儿不会重名，单字段够用） */
+    private final Set<String> selection = new HashSet<>();
+    private boolean selecting = false;
+    private boolean visible = false;
+
+    public TrashPage(Activity activity, FrameLayout contentHost, Host host) {
+        this.activity = activity;
+        this.host = host;
+
+        page = new FrameLayout(activity);
+        page.setBackgroundColor(color(R.color.paper));
+        page.setVisibility(View.GONE);
+        contentHost.addView(page, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        LinearLayout column = new LinearLayout(activity);
+        column.setOrientation(LinearLayout.VERTICAL);
+        page.addView(column, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        column.addView(buildHeader());
+        statLine = new TextView(activity);
+        statLine.setTextSize(11);
+        statLine.setTextColor(color(R.color.ink3));
+        statLine.setLetterSpacing(0.04f);
+        statLine.setPadding(dp(20), 0, dp(20), dp(8));
+        column.addView(statLine);
+        column.addView(divider());
+
+        FrameLayout body = new FrameLayout(activity);
+        scroll = new ScrollView(activity);
+        scroll.setVerticalScrollBarEnabled(false);
+        list = new LinearLayout(activity);
+        list.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(list, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        body.addView(scroll, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        emptyView = buildEmptyView();
+        body.addView(emptyView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        column.addView(body, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        selBar = buildSelBar();
+        page.addView(selBar, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+    }
+
+    // ---------------- 头部 ----------------
+
+    private LinearLayout buildHeader() {
+        LinearLayout header = new LinearLayout(activity);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(12), dp(2), dp(14), dp(2));
+
+        // 与分类页详情同一枚返回钮：44dp 触控热区 / 32dp 视觉圆底
+        ImageButton back = new ImageButton(activity);
+        back.setImageResource(R.drawable.ic_back);
+        back.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        back.setPadding(dp(12), dp(12), dp(12), dp(12));
+        back.setContentDescription("返回");
+        back.setColorFilter(color(R.color.jade));
+        back.setBackgroundResource(R.drawable.bg_back_btn);
+        back.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                handleBack();
+            }
+        });
+        header.addView(back, new LinearLayout.LayoutParams(dp(44), dp(44)));
+
+        TextView title = new TextView(activity);
+        title.setText("回收站");
+        title.setTextSize(15);
+        title.setTextColor(color(R.color.ink));
+        header.addView(title, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView clear = new TextView(activity);
+        clear.setText("清空");
+        clear.setTextSize(12);
+        clear.setTextColor(color(R.color.vermilion));
+        clear.setPadding(dp(12), dp(8), dp(6), dp(8));
+        Dialogs.pressable(clear, activity);
+        clear.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                confirmEmpty();
+            }
+        });
+        header.addView(clear);
+        return header;
+    }
+
+    private LinearLayout buildEmptyView() {
+        LinearLayout box = new LinearLayout(activity);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setPadding(0, dp(40), 0, dp(40));
+
+        ImageView icon = new ImageView(activity);
+        icon.setImageResource(R.drawable.ic_trash);
+        icon.setPadding(dp(18), dp(18), dp(18), dp(6));
+        Ui.tint(icon, color(R.color.ink3));
+        box.addView(icon, new LinearLayout.LayoutParams(dp(76), dp(76)));
+
+        TextView main = new TextView(activity);
+        main.setText("回收站是空的");
+        main.setTextSize(15);
+        main.setTextColor(color(R.color.ink2));
+        main.setLetterSpacing(0.2f);
+        main.setPadding(0, dp(6), 0, 0);
+        box.addView(main);
+
+        TextView sub = new TextView(activity);
+        sub.setText("删除的文件会先来到这里\n保留 60 天，可随时放回");
+        sub.setTextSize(12);
+        sub.setTextColor(color(R.color.ink3));
+        sub.setGravity(Gravity.CENTER);
+        sub.setLineSpacing(dp(5), 1f);
+        sub.setPadding(0, dp(10), 0, 0);
+        box.addView(sub);
+        return box;
+    }
+
+    // ---------------- 底部多选操作条 ----------------
+
+    private LinearLayout buildSelBar() {
+        LinearLayout bar = new LinearLayout(activity);
+        bar.setOrientation(LinearLayout.VERTICAL);
+        bar.setBackgroundColor(color(R.color.card));
+        bar.setVisibility(View.GONE);
+        bar.addView(divider());
+
+        LinearLayout head = new LinearLayout(activity);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(16), dp(8), dp(10), 0);
+        selCount = new TextView(activity);
+        selCount.setTextSize(13);
+        selCount.setTextColor(color(R.color.ink));
+        head.addView(selCount, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView cancel = new TextView(activity);
+        cancel.setText("取消");
+        cancel.setTextSize(12);
+        cancel.setTextColor(color(R.color.jade));
+        cancel.setPadding(dp(10), dp(5), dp(10), dp(5));
+        cancel.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                exitSelection();
+            }
+        });
+        head.addView(cancel);
+        bar.addView(head);
+
+        // 三枚芯片整组居中：回收站里只有两件事能干，加上全选，摆中间最稳
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER);
+        row.setPadding(dp(12), dp(2), dp(12), dp(10));
+        row.addView(actionChip("放回原处", false, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                confirmBatch(false);
+            }
+        }));
+        row.addView(actionChip("彻底删除", true, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                confirmBatch(true);
+            }
+        }), marginParams());
+        row.addView(actionChip("全选", false, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                for (Trash.Item item : items) {
+                    selection.add(item.trashName);
+                }
+                for (Trash.Orphan orphan : orphans) {
+                    selection.add(orphan.trashName);
+                }
+                updateSelectionBar();
+            }
+        }), marginParams());
+        return bar;
+    }
+
+    private LinearLayout.LayoutParams marginParams() {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        params.setMarginStart(dp(6));
+        return params;
+    }
+
+    private TextView actionChip(String label, boolean danger, View.OnClickListener click) {
+        TextView chip = new TextView(activity);
+        chip.setText(label);
+        chip.setTextSize(12);
+        chip.setSingleLine(true);
+        chip.setGravity(Gravity.CENTER);
+        chip.setPadding(dp(12), dp(6), dp(12), dp(6));
+        Ui.styleChip(chip, false);
+        if (danger) {
+            chip.setTextColor(color(R.color.vermilion));
+        }
+        chip.setOnClickListener(click);
+        return chip;
+    }
+
+    // ---------------- 显隐与返回 ----------------
+
+    public void show() {
+        visible = true;
+        exitSelection();
+        reload();
+        page.setVisibility(View.VISIBLE);
+        Ui.riseIn(page, 6);
+    }
+
+    public void hide() {
+        if (!visible) {
+            return;
+        }
+        visible = false;
+        exitSelection();
+        page.setVisibility(View.GONE);
+        if (host != null) {
+            host.onHidden();
+        }
+    }
+
+    public boolean isVisible() {
+        return visible;
+    }
+
+    /** 返回键/返回按钮：多选时先退选，否则退页；吃掉事件返回 true */
+    public boolean handleBack() {
+        if (!visible) {
+            return false;
+        }
+        if (selecting) {
+            exitSelection();
+            return true;
+        }
+        hide();
+        return true;
+    }
+
+    // ---------------- 数据与列表 ----------------
+
+    private void reload() {
+        items.clear();
+        items.addAll(Trash.items(activity));
+        orphans.clear();
+        orphans.addAll(Trash.orphans(activity));
+
+        int total = items.size() + orphans.size();
+        statLine.setText(total == 0 ? "空"
+                : (orphans.isEmpty() ? total + " 项 · 保留 60 天"
+                        : total + " 项 · 保留 60 天 · " + orphans.size() + " 项未登记"));
+
+        list.removeAllViews();
+        // 未登记置顶：最需要用户处置的放最上面，带朱红小签一眼可见
+        for (Trash.Orphan orphan : orphans) {
+            list.addView(orphanRow(orphan));
+        }
+        for (Trash.Item item : items) {
+            list.addView(itemRow(item));
+        }
+        boolean empty = total == 0;
+        emptyView.setVisibility(empty ? View.VISIBLE : View.GONE);
+        scroll.setVisibility(empty ? View.GONE : View.VISIBLE);
+        applySelectionLooks();
+        updateSelectionBar();
+    }
+
+    /** 已登记项的行：徽标 + 名称 + 「原位置 · 剩 N 天」 */
+    private View itemRow(final Trash.Item item) {
+        final LinearLayout row = baseRow();
+        row.setTag(item.trashName);
+
+        String path = item.originalPath == null ? "" : item.originalPath;
+        addBadge(row, extensionOf(path), false);
+        addTexts(row, fileName(path), null,
+                "原位置 " + parentPath(path) + " · 剩 " + item.daysLeft() + " 天");
+
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (selecting) {
+                    toggle(item.trashName);
+                    return;
+                }
+                showItemMenu(item);
+            }
+        });
+        row.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                enterSelection(item.trashName);
+                return true;
+            }
+        });
+        return row;
+    }
+
+    /** 未登记项的行：名称右端朱红「未登记」小签，副行写明恢复落点 */
+    private View orphanRow(final Trash.Orphan orphan) {
+        final LinearLayout row = baseRow();
+        row.setTag(orphan.trashName);
+
+        addBadge(row, extensionOf(orphan.originalName), orphan.isDirectory());
+        addTexts(row, orphan.originalName, "未登记",
+                "无原位置 · 将放到 " + orphan.rootLabel + " 根目录");
+
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (selecting) {
+                    toggle(orphan.trashName);
+                    return;
+                }
+                showOrphanMenu(orphan);
+            }
+        });
+        row.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                enterSelection(orphan.trashName);
+                return true;
+            }
+        });
+        return row;
+    }
+
+    private LinearLayout baseRow() {
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(20), dp(9), dp(20), dp(9));
+        return row;
+    }
+
+    /** 36dp 类型徽标，与文件页 / 分类页同一套体例；目录给线稿文件夹图标 */
+    private void addBadge(LinearLayout row, String ext, boolean directory) {
+        FrameLayout host = new FrameLayout(activity);
+        if (directory) {
+            ImageView folder = new ImageView(activity);
+            folder.setImageResource(R.drawable.ic_folder);
+            Ui.tint(folder, TypeRegistry.colorOf(FileKind.FOLDER));
+            folder.setPadding(dp(3), dp(3), dp(3), dp(3));
+            host.addView(folder, new FrameLayout.LayoutParams(dp(36), dp(36)));
+        } else {
+            FileKind kind = TypeRegistry.kindOfExtension(ext);
+            TextView badge = new TextView(activity);
+            badge.setText(shortExt(ext));
+            badge.setTextSize(11);
+            badge.setGravity(Gravity.CENTER);
+            badge.setBackground(Ui.roundRect(activity,
+                    Ui.blend(TypeRegistry.colorOf(kind), color(R.color.paper), 0.86f), 10, 0, 0));
+            badge.setTextColor(kind == FileKind.OTHER ? color(R.color.ink3)
+                    : TypeRegistry.colorOf(kind));
+            host.addView(badge, new FrameLayout.LayoutParams(dp(36), dp(36)));
+        }
+        row.addView(host, new LinearLayout.LayoutParams(dp(36), dp(36)));
+    }
+
+    private void addTexts(LinearLayout row, String name, String tag, String meta) {
+        LinearLayout text = new LinearLayout(activity);
+        text.setOrientation(LinearLayout.VERTICAL);
+
+        if (tag == null) {
+            TextView nameView = new TextView(activity);
+            nameView.setText(name);
+            nameView.setTextSize(14);
+            nameView.setTextColor(color(R.color.ink));
+            nameView.setSingleLine(true);
+            nameView.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+            text.addView(nameView);
+        } else {
+            // 名称 + 朱红小签：标签必须可让位，名称截断不受影响
+            LinearLayout nameRow = new LinearLayout(activity);
+            nameRow.setOrientation(LinearLayout.HORIZONTAL);
+            nameRow.setGravity(Gravity.CENTER_VERTICAL);
+            TextView nameView = new TextView(activity);
+            nameView.setText(name);
+            nameView.setTextSize(14);
+            nameView.setTextColor(color(R.color.ink));
+            nameView.setSingleLine(true);
+            nameView.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+            nameRow.addView(nameView, new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            TextView tagView = new TextView(activity);
+            tagView.setText(tag);
+            tagView.setTextSize(9.5f);
+            tagView.setTextColor(color(R.color.vermilion));
+            tagView.setBackgroundResource(R.drawable.bg_tag_orphan);
+            tagView.setPadding(dp(5), dp(1), dp(5), dp(1));
+            LinearLayout.LayoutParams tagParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            tagParams.setMarginStart(dp(6));
+            nameRow.addView(tagView, tagParams);
+            text.addView(nameRow);
+        }
+
+        TextView metaView = new TextView(activity);
+        metaView.setText(meta);
+        metaView.setTextSize(11);
+        metaView.setTextColor(color(R.color.ink3));
+        metaView.setSingleLine(true);
+        metaView.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        metaView.setPadding(0, dp(2), 0, 0);
+        text.addView(metaView);
+
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        params.setMarginStart(dp(11));
+        row.addView(text, params);
+    }
+
+    // ---------------- 单条操作 ----------------
+
+    private void showItemMenu(final Trash.Item item) {
+        String name = fileName(item.originalPath);
+        Dialogs.menuItem(activity, name,
+                "原位置 " + parentPath(item.originalPath) + " · 剩 " + item.daysLeft() + " 天",
+                new String[]{"放回原处", "彻底删除"},
+                new int[]{R.drawable.ic_restore, R.drawable.ic_trash},
+                1, new Dialogs.Chooser() {
+                    @Override
+                    public void onChosen(int index) {
+                        if (index == 0) {
+                            confirmRestoreOne(item, null);
+                        } else {
+                            confirmDeleteOne(item, null);
+                        }
+                    }
+                });
+    }
+
+    private void showOrphanMenu(final Trash.Orphan orphan) {
+        Dialogs.menuItem(activity, orphan.originalName,
+                "未登记 · 将放到 " + orphan.rootLabel + " 根目录",
+                new String[]{"放回原处", "彻底删除"},
+                new int[]{R.drawable.ic_restore, R.drawable.ic_trash},
+                1, new Dialogs.Chooser() {
+                    @Override
+                    public void onChosen(int index) {
+                        if (index == 0) {
+                            confirmRestoreOne(null, orphan);
+                        } else {
+                            confirmDeleteOne(null, orphan);
+                        }
+                    }
+                });
+    }
+
+    /** 单条放回的二次确认；未登记项没有原位置，必须把真实落点说清 */
+    private void confirmRestoreOne(final Trash.Item item, final Trash.Orphan orphan) {
+        String name = item != null ? fileName(item.originalPath) : orphan.originalName;
+        String text;
+        if (item != null) {
+            text = "将恢复到原位置：\n" + parentPath(item.originalPath);
+        } else {
+            text = "该文件未登记，无原位置可回，\n将放到「" + orphan.rootLabel + "」根目录。";
+        }
+        Dialogs.confirm(activity, "放回原处「" + name + "」？", text, "放回", new Runnable() {
+            @Override
+            public void run() {
+                if (item != null) {
+                    Trash.restore(activity, item, reloadDone());
+                } else {
+                    Trash.restoreOrphan(activity, orphan, reloadDone());
+                }
+            }
+        });
+    }
+
+    private void confirmDeleteOne(final Trash.Item item, final Trash.Orphan orphan) {
+        String name = item != null ? fileName(item.originalPath) : orphan.originalName;
+        String text = item != null
+                ? "将永久删除该文件，无法恢复。"
+                : "该文件未登记，将永久删除，无法恢复。";
+        Dialogs.confirm(activity, "彻底删除「" + name + "」？", text, "删除", new Runnable() {
+            @Override
+            public void run() {
+                if (item != null) {
+                    Trash.deleteForever(activity, item, reloadDone());
+                } else {
+                    Trash.deleteOrphan(activity, orphan, reloadDone());
+                }
+            }
+        });
+    }
+
+    // ---------------- 多选 ----------------
+
+    private void enterSelection(String key) {
+        selecting = true;
+        selection.clear();
+        selection.add(key);
+        updateSelectionBar();
+        applySelectionLooks();
+    }
+
+    private void toggle(String key) {
+        if (!selection.remove(key)) {
+            selection.add(key);
+        }
+        if (selection.isEmpty()) {
+            exitSelection();
+            return;
+        }
+        updateSelectionBar();
+        applySelectionLooks();
+    }
+
+    private void exitSelection() {
+        selecting = false;
+        selection.clear();
+        updateSelectionBar();
+        applySelectionLooks();
+    }
+
+    private void updateSelectionBar() {
+        if (selecting) {
+            selCount.setText("已选 " + selection.size() + " 项");
+            selBar.setVisibility(View.VISIBLE);
+        } else {
+            selBar.setVisibility(View.GONE);
+        }
+        // 操作条浮在列表上，多选时给末尾留出不被遮住的空间
+        list.setPadding(0, 0, 0, dp(selecting ? 108 : 0));
+    }
+
+    /** 选中行垫一层浅玉底；未选中行恢复涟漪底。逐行比对 tag（回收站内实际文件名） */
+    private void applySelectionLooks() {
+        for (int i = 0; i < list.getChildCount(); i++) {
+            View child = list.getChildAt(i);
+            Object tag = child.getTag();
+            if (!(tag instanceof String)) {
+                continue;
+            }
+            if (selecting && selection.contains(tag)) {
+                child.setBackgroundColor(color(R.color.jadeSoft));
+            } else {
+                Dialogs.pressable(child, activity);
+            }
+        }
+    }
+
+    private List<Trash.Item> selectedItems() {
+        List<Trash.Item> out = new ArrayList<>();
+        for (Trash.Item item : items) {
+            if (selection.contains(item.trashName)) {
+                out.add(item);
+            }
+        }
+        return out;
+    }
+
+    private List<Trash.Orphan> selectedOrphans() {
+        List<Trash.Orphan> out = new ArrayList<>();
+        for (Trash.Orphan orphan : orphans) {
+            if (selection.contains(orphan.trashName)) {
+                out.add(orphan);
+            }
+        }
+        return out;
+    }
+
+    /** 批量放回 / 彻底删除的二次确认；含未登记项时补一句去向说明 */
+    private void confirmBatch(final boolean delete) {
+        final List<Trash.Item> chosen = selectedItems();
+        final List<Trash.Orphan> chosenOrphans = selectedOrphans();
+        int total = chosen.size() + chosenOrphans.size();
+        if (total == 0) {
+            exitSelection();
+            return;
+        }
+        String title = (delete ? "彻底删除 " : "放回原处 ") + total + " 项？";
+        StringBuilder text = new StringBuilder();
+        if (delete) {
+            text.append("将永久删除选中的 ").append(total).append(" 项，无法恢复。");
+            if (!chosenOrphans.isEmpty()) {
+                text.append("\n含 ").append(chosenOrphans.size())
+                        .append(" 项未登记文件，将一并删除。");
+            }
+        } else {
+            if (!chosen.isEmpty()) {
+                text.append(chosen.size()).append(" 项将恢复到各自原位置。");
+            }
+            if (!chosenOrphans.isEmpty()) {
+                text.append(chosen.isEmpty() ? "全部 " : "其中 ");
+                text.append(chosenOrphans.size())
+                        .append(" 项未登记，无原位置可回，将放到所在存储根目录。");
+            }
+        }
+        String positive = delete ? "删除" : "放回";
+        Dialogs.confirm(activity, title, text.toString(), positive, new Runnable() {
+            @Override
+            public void run() {
+                exitSelection();
+                runBatch(chosen, chosenOrphans, delete);
+            }
+        });
+    }
+
+    /** 逐项执行（各自在后台线程），全部收尾后统一刷新一次列表 */
+    private void runBatch(List<Trash.Item> chosen, List<Trash.Orphan> chosenOrphans,
+                          final boolean delete) {
+        final int total = chosen.size() + chosenOrphans.size();
+        final AtomicInteger finished = new AtomicInteger(0);
+        final Trash.Done done = new Trash.Done() {
+            @Override
+            public void onDone() {
+                if (finished.incrementAndGet() >= total) {
+                    reload();
+                }
+            }
+        };
+        for (Trash.Item item : chosen) {
+            if (delete) {
+                Trash.deleteForever(activity, item, done);
+            } else {
+                Trash.restore(activity, item, done);
+            }
+        }
+        for (Trash.Orphan orphan : chosenOrphans) {
+            if (delete) {
+                Trash.deleteOrphan(activity, orphan, done);
+            } else {
+                Trash.restoreOrphan(activity, orphan, done);
+            }
+        }
+    }
+
+    // ---------------- 清空 ----------------
+
+    private void confirmEmpty() {
+        final int recorded = items.size();
+        final int orphanCount = orphans.size();
+        if (recorded + orphanCount == 0) {
+            Ui.toast(activity, "回收站是空的");
+            return;
+        }
+        String text = orphanCount > 0
+                ? "将彻底删除回收站里的全部文件（含 " + orphanCount + " 项未登记），且无法恢复。"
+                : "将彻底删除回收站里的全部文件，且无法恢复。";
+        Dialogs.confirm(activity, "清空回收站 " + (recorded + orphanCount) + " 项？",
+                text, "清空", new Runnable() {
+                    @Override
+                    public void run() {
+                        Trash.empty(activity, new Trash.Done() {
+                            @Override
+                            public void onDone() {
+                                Ui.toast(activity, "回收站已清空");
+                                reload();
+                            }
+                        });
+                    }
+                });
+    }
+
+    // ---------------- 小工具 ----------------
+
+    private Trash.Done reloadDone() {
+        return new Trash.Done() {
+            @Override
+            public void onDone() {
+                reload();
+            }
+        };
+    }
+
+    private View divider() {
+        View line = new View(activity);
+        line.setBackgroundColor(color(R.color.lineSoft));
+        return line;
+    }
+
+    private static String fileName(String path) {
+        if (path == null) {
+            return "";
+        }
+        int slash = path.lastIndexOf('/');
+        return slash >= 0 ? path.substring(slash + 1) : path;
+    }
+
+    private static String parentPath(String path) {
+        if (path == null) {
+            return "";
+        }
+        int slash = path.lastIndexOf('/');
+        return slash > 0 ? path.substring(0, slash) : "/";
+    }
+
+    /** 小写后缀；无后缀给空串，由 kindOfExtension 落到其他类 */
+    private static String extensionOf(String path) {
+        if (path == null) {
+            return "";
+        }
+        int dot = path.lastIndexOf('.');
+        int slash = path.lastIndexOf('/');
+        if (dot < 0 || dot < slash) {
+            return "";
+        }
+        return path.substring(dot + 1).toLowerCase(Locale.US);
+    }
+
+    /** 徽标用短后缀：无后缀给「·」，最长 4 字，与分类页同一规则 */
+    private static String shortExt(String ext) {
+        if (ext == null || ext.isEmpty()) {
+            return "·";
+        }
+        String upper = ext.toUpperCase(Locale.US);
+        return upper.length() <= 4 ? upper : upper.substring(0, 4);
+    }
+
+    private int dp(float value) {
+        return Ui.dp(activity, value);
+    }
+
+    private int color(int resource) {
+        return activity.getResources().getColor(resource);
+    }
+}

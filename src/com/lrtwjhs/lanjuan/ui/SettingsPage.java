@@ -32,6 +32,8 @@ public final class SettingsPage {
 
         void openSaf();
 
+        void openTrash();
+
         void toast(String text);
     }
 
@@ -229,14 +231,9 @@ public final class SettingsPage {
         box.addView(about);
     }
 
-    /** 回收站浏览：一张卡片列出记录，底部居中「清空回收站」 */
+    /** 回收站已是主界面里的子级页面，由主页负责开 */
     private void showTrash() {
-        TrashPanel.show(activity, new TrashPanel.Host() {
-            @Override
-            public void onChanged() {
-                rebuild();
-            }
-        });
+        shell.openTrash();
     }
 
     private int historyCount() {
