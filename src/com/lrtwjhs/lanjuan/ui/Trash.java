@@ -160,8 +160,9 @@ public final class Trash {
                 File src = item.trashFile(activity);
                 File target = new File(item.originalPath);
                 File parent = target.getParentFile();
+                final boolean sourceMissing = !src.exists();
                 boolean ok = false;
-                if (src.exists()) {
+                if (!sourceMissing) {
                     if (parent != null) {
                         //noinspection ResultOfMethodCallIgnored
                         parent.mkdirs();
@@ -171,7 +172,12 @@ public final class Trash {
                     }
                     ok = src.renameTo(target);
                 }
-                prefs(activity).edit().remove(item.trashName).apply();
+                // 仅「已恢复」或「回收站内本就没有该文件」才删记录。
+                // renameTo 失败时必须保留记录：否则文件滞留在 .lanjuan_trash 且再无记录，
+                // 30 天自动清理永远扫不到它，等于永久占用空间。
+                if (ok || sourceMissing) {
+                    prefs(activity).edit().remove(item.trashName).apply();
+                }
                 if (ok) {
                     IndexStore index = IndexStore.get(activity);
                     index.addSubtree(target);
@@ -182,7 +188,9 @@ public final class Trash {
                 activity.runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
-                        Ui.toast(activity, success ? "已恢复 " + restored.getName() : "恢复失败，文件可能已被清除");
+                        Ui.toast(activity, success ? "已恢复 " + restored.getName()
+                                : (sourceMissing ? "恢复失败，文件可能已被清除"
+                                : "恢复失败，文件仍保留在回收站"));
                         if (done != null) {
                             done.onDone();
                         }
