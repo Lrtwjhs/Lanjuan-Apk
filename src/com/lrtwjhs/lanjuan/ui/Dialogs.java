@@ -795,8 +795,8 @@ public final class Dialogs {
         FrameLayout.LayoutParams boxParams = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
         boxParams.gravity = Gravity.TOP;
-        // 窗口本身已在状态栏之下；36dp 让浮层落下来一层，同时仍在首屏上三分之内，不挡历史列表
-        boxParams.topMargin = Ui.dp(activity, 36);
+        // 窗口本身已在状态栏之下；48dp 让浮层再落下一层，同时仍在首屏上三分之内，不挡历史列表
+        boxParams.topMargin = Ui.dp(activity, 48);
         boxParams.setMarginStart(Ui.dp(activity, 18));
         boxParams.setMarginEnd(Ui.dp(activity, 18));
         root.addView(box, boxParams);
