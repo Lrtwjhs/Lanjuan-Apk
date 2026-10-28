@@ -2,15 +2,22 @@ package com.lrtwjhs.lanjuan.ui;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.widget.AbsListView;
 import android.widget.BaseAdapter;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -29,7 +36,9 @@ import java.util.List;
 
 /**
  * 目录选择器：浏览子目录、就地新建文件夹，用于复制与移动的目标选择。
- * 视觉与弹窗规范一致——标题居中、路径下置、目录列表、双按钮（取消朱红，执行退墨）。
+ *
+ * <p>四个入口恒在：上一级、新建文件夹、取消、选此目录。列表最多显示屏幕允许的
+ * 5 行，超出时出现细滑轨；路径用面包屑呈现，导航与工具固定在列表上方，不随内容滚走。</p>
  *
  * Author: 一苇杭之 · Copyright @Lrtwjhs
  */
@@ -38,6 +47,10 @@ public final class DirPicker {
     public interface Listener {
         void onPicked(File dir);
     }
+
+    private static final int ROW_DP = 52;
+    private static final int LIST_PAD_DP = 3;
+    private static final int LIST_GAP_DP = 6;
 
     private DirPicker() {
     }
@@ -60,51 +73,217 @@ public final class DirPicker {
             window.setAttributes(params);
         }
 
-        final LinearLayout column = new LinearLayout(activity);
-        column.setOrientation(LinearLayout.VERTICAL);
-        column.setBackgroundResource(R.drawable.bg_dialog);
-        column.setClipToOutline(true);
-        dialog.setContentView(column, new ViewGroup.LayoutParams(
+        final LinearLayout card = new LinearLayout(activity);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(activity, 18), dp(activity, 22), dp(activity, 18), dp(activity, 17));
+        card.setBackground(Ui.roundRect(activity, color(activity, R.color.card), 24,
+                color(activity, R.color.line), 1));
+        card.setClipToOutline(true);
+        card.setElevation(dp(activity, 18));
+        dialog.setContentView(card, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // 标题：居中，宋体
+        // 标题与副标题：标题四向居中，副标题只做安静的说明
         TextView heading = new TextView(activity);
         heading.setText(title);
-        heading.setTextSize(16);
-        heading.setTextColor(activity.getResources().getColor(R.color.ink));
+        heading.setTextSize(20);
         heading.setTypeface(Typeface.create("serif", Typeface.NORMAL));
+        heading.setTextColor(color(activity, R.color.ink));
         heading.setGravity(Gravity.CENTER);
         heading.setSingleLine(true);
-        // 上下留白相等（原 18/12 不等会让文字偏上），与 Dialogs 的弹窗标题同尺度
-        heading.setPadding(Ui.dp(activity, 22), Ui.dp(activity, 16),
-                Ui.dp(activity, 22), Ui.dp(activity, 16));
-        column.addView(heading, new LinearLayout.LayoutParams(
+        heading.setLetterSpacing(0.04f);
+        heading.setIncludeFontPadding(false);
+        card.addView(heading, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        column.addView(divider(activity));
+        TextView subtitle = new TextView(activity);
+        subtitle.setText("选择目标文件夹");
+        subtitle.setTextSize(11.5f);
+        subtitle.setTextColor(color(activity, R.color.ink3));
+        subtitle.setGravity(Gravity.CENTER);
+        subtitle.setSingleLine(true);
+        subtitle.setLetterSpacing(0.04f);
+        subtitle.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams subtitleParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subtitleParams.topMargin = dp(activity, 5);
+        card.addView(subtitle, subtitleParams);
 
-        // 当前路径：小字、起首省略，紧贴上方标题
-        final TextView pathView = new TextView(activity);
-        pathView.setTextSize(11);
-        pathView.setSingleLine(true);
-        pathView.setEllipsize(android.text.TextUtils.TruncateAt.START);
-        pathView.setTextColor(activity.getResources().getColor(R.color.ink3));
-        pathView.setPadding(Ui.dp(activity, 22), Ui.dp(activity, 10),
-                Ui.dp(activity, 22), Ui.dp(activity, 4));
-        pathView.setText(start == null ? "" : start.getAbsolutePath());
-        column.addView(pathView, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // 面包屑：根目录 + 当前相对路径，路径太长时保留开头
+        final TextView crumbRoot = new TextView(activity);
+        crumbRoot.setTextSize(12);
+        crumbRoot.setTextColor(color(activity, R.color.ink2));
+        crumbRoot.setSingleLine(true);
+        crumbRoot.setIncludeFontPadding(false);
 
-        // 目录列表：上一级 + 各子目录，48dp 行高，行间不画线
+        final TextView crumbSep = new TextView(activity);
+        crumbSep.setText("›");
+        crumbSep.setTextSize(14);
+        crumbSep.setTextColor(Color.parseColor("#B3B7AF"));
+        crumbSep.setGravity(Gravity.CENTER);
+        crumbSep.setPadding(dp(activity, 6), 0, dp(activity, 6), 0);
+
+        final TextView crumbCurrent = new TextView(activity);
+        crumbCurrent.setTextSize(12);
+        crumbCurrent.setTextColor(color(activity, R.color.jadeDeep));
+        crumbCurrent.setSingleLine(true);
+        crumbCurrent.setEllipsize(TextUtils.TruncateAt.END);
+        crumbCurrent.setIncludeFontPadding(false);
+
+        LinearLayout crumb = new LinearLayout(activity);
+        crumb.setOrientation(LinearLayout.HORIZONTAL);
+        crumb.setGravity(Gravity.CENTER_VERTICAL);
+        crumb.setPadding(dp(activity, 12), 0, dp(activity, 12), 0);
+        crumb.setBackground(Ui.roundRect(activity, Color.parseColor("#F1EDE4"), 13,
+                Color.parseColor("#E7E0D4"), 1));
+
+        ImageView homeIcon = new ImageView(activity);
+        homeIcon.setImageResource(R.drawable.ic_home);
+        homeIcon.setColorFilter(color(activity, R.color.jade));
+        LinearLayout.LayoutParams homeParams = new LinearLayout.LayoutParams(
+                dp(activity, 16), dp(activity, 16));
+        homeParams.setMarginEnd(dp(activity, 8));
+        crumb.addView(homeIcon, homeParams);
+        crumb.addView(crumbRoot, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        crumb.addView(crumbSep, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        crumb.addView(crumbCurrent, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        LinearLayout.LayoutParams crumbParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 43));
+        crumbParams.topMargin = dp(activity, 18);
+        card.addView(crumb, crumbParams);
+
+        // 固定在列表上方的导航行：上一级（左） / 新建文件夹（右）
+        final LinearLayout upButton = new LinearLayout(activity);
+        upButton.setOrientation(LinearLayout.HORIZONTAL);
+        upButton.setGravity(Gravity.CENTER_VERTICAL);
+        upButton.setMinimumHeight(dp(activity, 47));
+        upButton.setPadding(dp(activity, 8), 0, dp(activity, 8), 0);
+        upButton.setClickable(true);
+        upButton.setFocusable(true);
+
+        ImageView upIcon = new ImageView(activity);
+        upIcon.setImageResource(R.drawable.ic_back);
+        upIcon.setColorFilter(color(activity, R.color.ink2));
+        LinearLayout.LayoutParams upIconParams = new LinearLayout.LayoutParams(
+                dp(activity, 16), dp(activity, 16));
+        upIconParams.setMarginEnd(dp(activity, 5));
+        upButton.addView(upIcon, upIconParams);
+        TextView upText = new TextView(activity);
+        upText.setText("上一级");
+        upText.setTextSize(12.5f);
+        upText.setTextColor(color(activity, R.color.ink2));
+        upText.setIncludeFontPadding(false);
+        upButton.addView(upText, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout newFolder = new LinearLayout(activity);
+        newFolder.setOrientation(LinearLayout.HORIZONTAL);
+        newFolder.setGravity(Gravity.CENTER_VERTICAL);
+        newFolder.setMinimumHeight(dp(activity, 47));
+        newFolder.setPadding(dp(activity, 8), 0, dp(activity, 8), 0);
+        newFolder.setClickable(true);
+        newFolder.setFocusable(true);
+
+        ImageView addIcon = new ImageView(activity);
+        addIcon.setImageResource(R.drawable.ic_add);
+        addIcon.setColorFilter(color(activity, R.color.jade));
+        LinearLayout.LayoutParams addIconParams = new LinearLayout.LayoutParams(
+                dp(activity, 16), dp(activity, 16));
+        addIconParams.setMarginEnd(dp(activity, 7));
+        newFolder.addView(addIcon, addIconParams);
+        TextView addText = new TextView(activity);
+        addText.setText("新建文件夹");
+        addText.setTextSize(12.5f);
+        addText.setTextColor(color(activity, R.color.jade));
+        addText.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        addText.setIncludeFontPadding(false);
+        newFolder.addView(addText, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout nav = new LinearLayout(activity);
+        nav.setOrientation(LinearLayout.HORIZONTAL);
+        nav.setGravity(Gravity.CENTER_VERTICAL);
+        nav.setPadding(dp(activity, 2), 0, dp(activity, 2), 0);
+        nav.addView(upButton, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        nav.addView(new View(activity), new LinearLayout.LayoutParams(0, 1, 1f));
+        nav.addView(newFolder, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        LinearLayout.LayoutParams navParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 47));
+        navParams.topMargin = dp(activity, 2);
+        card.addView(nav, navParams);
+
+        int screenHeightDp = Math.round(activity.getResources().getDisplayMetrics().heightPixels
+                / activity.getResources().getDisplayMetrics().density);
+        final int maxRows = screenHeightDp >= 600 ? 5 : (screenHeightDp >= 520 ? 4 : 3);
+
+        // 目录列表：圆角容器 + 内容底部的淡出 + 右侧细滑轨
+        final FrameLayout listWrap = new FrameLayout(activity);
+        listWrap.setBackground(Ui.roundRect(activity, color(activity, R.color.card), 16,
+                Color.parseColor("#E7E0D4"), 1));
+        listWrap.setClipToOutline(true);
+
+        final ListView list = new ListView(activity);
+        list.setDividerHeight(0);
+        list.setVerticalScrollBarEnabled(false);
+        list.setCacheColorHint(Color.TRANSPARENT);
+        list.setSelector(new ColorDrawable(Color.TRANSPARENT));
+        list.setPadding(dp(activity, 5), dp(activity, LIST_PAD_DP),
+                dp(activity, 9), dp(activity, LIST_PAD_DP));
+        list.setClipToPadding(false);
+        listWrap.addView(list, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        final TextView emptyView = new TextView(activity);
+        emptyView.setText("此目录下没有子文件夹");
+        emptyView.setTextSize(12);
+        emptyView.setTextColor(color(activity, R.color.ink3));
+        emptyView.setGravity(Gravity.CENTER);
+        emptyView.setVisibility(View.GONE);
+        listWrap.addView(emptyView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        View fade = new View(activity);
+        GradientDrawable fadeDrawable = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.TRANSPARENT, color(activity, R.color.card)});
+        fade.setBackground(fadeDrawable);
+        fade.setClickable(false);
+        fade.setFocusable(false);
+        FrameLayout.LayoutParams fadeParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 20), Gravity.BOTTOM);
+        fadeParams.leftMargin = dp(activity, 5);
+        fadeParams.rightMargin = dp(activity, 12);
+        listWrap.addView(fade, fadeParams);
+
+        final ScrollRail rail = new ScrollRail(activity, list);
+        FrameLayout.LayoutParams railParams = new FrameLayout.LayoutParams(
+                dp(activity, 12), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END);
+        railParams.topMargin = dp(activity, 8);
+        railParams.bottomMargin = dp(activity, 8);
+        listWrap.addView(rail, railParams);
+        rail.setVisibility(View.INVISIBLE);
+
+        LinearLayout.LayoutParams listParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                maxRows * dp(activity, ROW_DP) + dp(activity, LIST_GAP_DP));
+        listParams.topMargin = dp(activity, 10);
+        card.addView(listWrap, listParams);
+
         final BaseAdapter adapter = new BaseAdapter() {
             @Override
             public int getCount() {
-                return dirs.size() + 1;
+                return dirs.size();
             }
 
             @Override
             public Object getItem(int position) {
-                return position == 0 ? null : dirs.get(position - 1);
+                return dirs.get(position);
             }
 
             @Override
@@ -117,76 +296,97 @@ public final class DirPicker {
                 LinearLayout row = (LinearLayout) convertView;
                 if (row == null) {
                     row = new LinearLayout(activity);
-                    row.setOrientation(LinearLayout.HORIZONTAL);
-                    row.setGravity(Gravity.CENTER_VERTICAL);
-                    row.setMinimumHeight(Ui.dp(activity, 48));
-                    row.setPadding(Ui.dp(activity, 22), Ui.dp(activity, 10),
-                            Ui.dp(activity, 22), Ui.dp(activity, 10));
+                    row.setOrientation(LinearLayout.VERTICAL);
 
-                    ImageView icon = new ImageView(activity);
-                    icon.setImageResource(R.drawable.ic_folder);
-                    icon.setTag("icon");
-                    LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(
-                            Ui.dp(activity, 20), Ui.dp(activity, 20));
-                    iconParams.setMarginEnd(Ui.dp(activity, 15));
-                    row.addView(icon, iconParams);
+                    LinearLayout content = new LinearLayout(activity);
+                    content.setOrientation(LinearLayout.HORIZONTAL);
+                    content.setGravity(Gravity.CENTER_VERTICAL);
+                    content.setMinimumHeight(dp(activity, ROW_DP - 1));
+                    content.setPadding(dp(activity, 9), 0, dp(activity, 9), 0);
+                    content.setTag("content");
+                    row.addView(content, new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, ROW_DP - 1)));
 
-                    TextView label = new TextView(activity);
-                    label.setTextSize(14.5f);
-                    label.setSingleLine(true);
-                    label.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-                    label.setTag("label");
-                    row.addView(label, new LinearLayout.LayoutParams(0,
+                    LinearLayout folderBox = new LinearLayout(activity);
+                    folderBox.setGravity(Gravity.CENTER);
+                    folderBox.setBackground(Ui.roundRect(activity, color(activity, R.color.jadeSoft),
+                            10, Color.TRANSPARENT, 0));
+                    folderBox.setTag("folderBox");
+                    LinearLayout.LayoutParams boxParams = new LinearLayout.LayoutParams(
+                            dp(activity, 34), dp(activity, 34));
+                    boxParams.setMarginEnd(dp(activity, 11));
+                    content.addView(folderBox, boxParams);
+
+                    ImageView folder = new ImageView(activity);
+                    folder.setImageResource(R.drawable.ic_folder);
+                    folder.setColorFilter(color(activity, R.color.jade));
+                    folderBox.addView(folder, new LinearLayout.LayoutParams(
+                            dp(activity, 19), dp(activity, 19)));
+
+                    LinearLayout textBox = new LinearLayout(activity);
+                    textBox.setOrientation(LinearLayout.VERTICAL);
+                    textBox.setTag("textBox");
+                    textBox.addView(new TextView(activity), new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 18)));
+                    textBox.addView(new TextView(activity), new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 15)));
+                    content.addView(textBox, new LinearLayout.LayoutParams(0,
                             ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                    ImageView chevron = new ImageView(activity);
+                    chevron.setImageResource(R.drawable.ic_chevron);
+                    chevron.setColorFilter(Color.parseColor("#B0B5AE"));
+                    content.addView(chevron, new LinearLayout.LayoutParams(
+                            dp(activity, 15), dp(activity, 15)));
+
+                    View sep = new View(activity);
+                    sep.setBackgroundColor(color(activity, R.color.lineSoft));
+                    sep.setTag("sep");
+                    LinearLayout.LayoutParams sepParams = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 1));
+                    sepParams.leftMargin = dp(activity, 54);
+                    sepParams.rightMargin = dp(activity, 9);
+                    row.addView(sep, sepParams);
                 }
-                ImageView icon = (ImageView) row.findViewWithTag("icon");
-                TextView label = (TextView) row.findViewWithTag("label");
-                if (position == 0) {
-                    // 上一级给淡玉青底，避免与下方子目录行同形而被淹没
-                    row.setBackgroundColor(activity.getResources().getColor(R.color.jadeSoft));
-                    icon.setColorFilter(activity.getResources().getColor(R.color.jade));
-                    label.setText("↑ 上一级");
-                    label.setTextColor(activity.getResources().getColor(R.color.jade));
-                } else {
-                    row.setBackgroundColor(Color.TRANSPARENT);
-                    File dir = dirs.get(position - 1);
-                    icon.setColorFilter(activity.getResources().getColor(R.color.ink3));
-                    label.setText(dir.getName());
-                    label.setTextColor(activity.getResources().getColor(R.color.ink));
-                }
+
+                LinearLayout textBox = (LinearLayout) row.findViewWithTag("textBox");
+                TextView name = (TextView) textBox.getChildAt(0);
+                TextView count = (TextView) textBox.getChildAt(1);
+                File dir = dirs.get(position);
+                name.setText(dir.getName());
+                name.setTextSize(14);
+                name.setTextColor(color(activity, R.color.ink));
+                name.setSingleLine(true);
+                name.setEllipsize(TextUtils.TruncateAt.END);
+                name.setIncludeFontPadding(false);
+                count.setText(countText(dir));
+                count.setTextSize(10.5f);
+                count.setTextColor(color(activity, R.color.ink3));
+                count.setSingleLine(true);
+                count.setIncludeFontPadding(false);
+
+                View sep = row.findViewWithTag("sep");
+                sep.setVisibility(position == dirs.size() - 1 ? View.GONE : View.VISIBLE);
                 return row;
             }
         };
 
-        final ListView list = new ListView(activity);
         list.setAdapter(adapter);
-        list.setDividerHeight(0);
-        list.setVerticalScrollBarEnabled(false);
-        column.addView(list, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 264)));
+        list.setOnScrollListener(new AbsListView.OnScrollListener() {
+            @Override
+            public void onScrollStateChanged(AbsListView view, int scrollState) {
+                rail.invalidate();
+            }
 
-        // 就地新建文件夹：挂在目录列表上方的独立动作行
-        LinearLayout newFolder = new LinearLayout(activity);
-        newFolder.setOrientation(LinearLayout.HORIZONTAL);
-        newFolder.setGravity(Gravity.CENTER_VERTICAL);
-        newFolder.setMinimumHeight(Ui.dp(activity, 48));
-        newFolder.setPadding(Ui.dp(activity, 22), Ui.dp(activity, 10),
-                Ui.dp(activity, 22), Ui.dp(activity, 10));
-        ImageView addIcon = new ImageView(activity);
-        addIcon.setImageResource(R.drawable.ic_folder_add);
-        addIcon.setColorFilter(activity.getResources().getColor(R.color.jade));
-        LinearLayout.LayoutParams addIconParams = new LinearLayout.LayoutParams(
-                Ui.dp(activity, 20), Ui.dp(activity, 20));
-        addIconParams.setMarginEnd(Ui.dp(activity, 15));
-        newFolder.addView(addIcon, addIconParams);
-        TextView addLabel = new TextView(activity);
-        addLabel.setText("新建文件夹");
-        addLabel.setTextSize(14.5f);
-        addLabel.setTextColor(activity.getResources().getColor(R.color.jade));
-        newFolder.addView(addLabel, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            @Override
+            public void onScroll(AbsListView view, int firstVisibleItem,
+                                 int visibleItemCount, int totalItemCount) {
+                rail.invalidate();
+            }
+        });
 
-        final Runnable reload = reload(activity, current, dirs, pathView, adapter, list);
+        final Runnable reload = reload(activity, current, dirs, roots, adapter, list, listWrap,
+                emptyView, crumbRoot, crumbSep, crumbCurrent, upButton, rail, maxRows);
 
         newFolder.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -194,22 +394,24 @@ public final class DirPicker {
                 promptNewFolder(activity, current[0], reload);
             }
         });
-        column.addView(newFolder, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        upButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                File parentDir = current[0] == null ? null : current[0].getParentFile();
+                if (canGoUp(parentDir, roots)) {
+                    current[0] = parentDir;
+                    reload.run();
+                }
+            }
+        });
 
         list.setOnItemClickListener(new android.widget.AdapterView.OnItemClickListener() {
             @Override
             public void onItemClick(android.widget.AdapterView<?> parent, View view,
                                     int position, long id) {
-                if (position > 0) {
-                    current[0] = dirs.get(position - 1);
-                    reload.run();
-                    return;
-                }
-                File parentDir = current[0] == null ? null : current[0].getParentFile();
-                if (parentDir != null && withinRoots(parentDir, roots)
-                        && parentDir.isDirectory() && parentDir.canRead()) {
-                    current[0] = parentDir;
+                if (position >= 0 && position < dirs.size()) {
+                    current[0] = dirs.get(position);
                     reload.run();
                 }
             }
@@ -222,41 +424,54 @@ public final class DirPicker {
             }
         });
 
-        column.addView(divider(activity));
-
-        // 底部双按钮：取消朱红（退路），「选此目录」为执行确认
-        // 该按钮自初版即有，改弹窗风格时只换皮肤、不得删并；
-        // 此前一度用标题文字（"复制到"）充当按钮，与顶部标题重复，让人以为只是标题而点不下去
-        LinearLayout buttons = new LinearLayout(activity);
-        buttons.setOrientation(LinearLayout.HORIZONTAL);
-        buttons.setGravity(Gravity.CENTER_VERTICAL);
+        // 底部双按钮：等宽等高；取消是退路，选此目录是执行
+        LinearLayout actions = new LinearLayout(activity);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView cancel = new TextView(activity);
         cancel.setText("取消");
-        cancel.setTextSize(15);
-        cancel.setTextColor(activity.getResources().getColor(R.color.vermilion));
+        cancel.setTextSize(14);
+        cancel.setTextColor(color(activity, R.color.ink2));
         cancel.setGravity(Gravity.CENTER);
-        cancel.setPadding(0, Ui.dp(activity, 15), 0, Ui.dp(activity, 15));
+        cancel.setBackground(Ui.roundRect(activity, color(activity, R.color.card), 14,
+                Color.parseColor("#DED7CA"), 1));
         cancel.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 dialog.dismiss();
             }
         });
-        buttons.addView(cancel, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        actions.addView(cancel, new LinearLayout.LayoutParams(0, dp(activity, 46), 1f));
 
-        View vsep = new View(activity);
-        vsep.setBackgroundColor(activity.getResources().getColor(R.color.lineSoft));
-        buttons.addView(vsep, new LinearLayout.LayoutParams(Ui.dp(activity, 1),
-                ViewGroup.LayoutParams.MATCH_PARENT));
+        actions.addView(new View(activity), new LinearLayout.LayoutParams(dp(activity, 11), 1));
 
-        TextView confirm = new TextView(activity);
-        confirm.setText("选此目录");
-        confirm.setTextSize(15);
-        confirm.setTextColor(activity.getResources().getColor(R.color.ink));
+        LinearLayout confirm = new LinearLayout(activity);
+        confirm.setOrientation(LinearLayout.HORIZONTAL);
         confirm.setGravity(Gravity.CENTER);
-        confirm.setPadding(0, Ui.dp(activity, 15), 0, Ui.dp(activity, 15));
+        confirm.setBackground(Ui.roundRect(activity, color(activity, R.color.jade), 14,
+                Color.TRANSPARENT, 0));
+        confirm.setElevation(dp(activity, 2));
+        confirm.setClickable(true);
+        confirm.setFocusable(true);
+
+        ImageView check = new ImageView(activity);
+        check.setImageResource(R.drawable.ic_check);
+        check.setColorFilter(Color.WHITE);
+        LinearLayout.LayoutParams checkParams = new LinearLayout.LayoutParams(
+                dp(activity, 17), dp(activity, 17));
+        checkParams.setMarginEnd(dp(activity, 7));
+        confirm.addView(check, checkParams);
+
+        TextView pick = new TextView(activity);
+        pick.setText("选此目录");
+        pick.setTextSize(14);
+        pick.setTextColor(Color.WHITE);
+        pick.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        pick.setIncludeFontPadding(false);
+        confirm.addView(pick, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         confirm.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -268,24 +483,29 @@ public final class DirPicker {
                 listener.onPicked(current[0]);
             }
         });
-        buttons.addView(confirm, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        buttons.setMinimumHeight(Ui.dp(activity, 50));
-        column.addView(buttons, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        actions.addView(confirm, new LinearLayout.LayoutParams(0, dp(activity, 46), 1f));
+
+        LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        actionParams.topMargin = dp(activity, 18);
+        card.addView(actions, actionParams);
 
         dialog.show();
 
         int screen = activity.getResources().getDisplayMetrics().widthPixels;
-        int width = Math.min(Ui.dp(activity, 400), screen - Ui.dp(activity, 48));
+        int width = Math.min(dp(activity, 400), screen - dp(activity, 48));
         if (window != null) {
             window.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT);
         }
     }
 
     private static Runnable reload(final Activity activity, final File[] current,
-                                   final List<File> dirs, final TextView pathView,
-                                   final BaseAdapter adapter, final ListView list) {
+                                   final List<File> dirs, final List<StorageRoots.Root> roots,
+                                   final BaseAdapter adapter, final ListView list,
+                                   final FrameLayout listWrap, final TextView emptyView,
+                                   final TextView crumbRoot, final TextView crumbSep,
+                                   final TextView crumbCurrent, final View upButton,
+                                   final ScrollRail rail, final int maxRows) {
         return new Runnable() {
             @Override
             public void run() {
@@ -293,7 +513,7 @@ public final class DirPicker {
                 if (dir == null) {
                     return;
                 }
-                pathView.setText(dir.getAbsolutePath());
+                updateCrumb(activity, crumbRoot, crumbSep, crumbCurrent, dir, roots);
                 dirs.clear();
                 File[] children = dir.listFiles();
                 if (children != null) {
@@ -312,9 +532,77 @@ public final class DirPicker {
                     }
                 });
                 adapter.notifyDataSetChanged();
+
+                int rows = Math.min(dirs.size(), maxRows);
+                int height = rows == 0 ? dp(activity, 74)
+                        : rows * dp(activity, ROW_DP) + dp(activity, LIST_GAP_DP);
+                ViewGroup.LayoutParams params = listWrap.getLayoutParams();
+                if (params != null) {
+                    params.height = height;
+                    listWrap.setLayoutParams(params);
+                }
+                emptyView.setVisibility(dirs.isEmpty() ? View.VISIBLE : View.GONE);
+                rail.setVisibility(dirs.size() > maxRows ? View.VISIBLE : View.INVISIBLE);
+                rail.invalidate();
+
+                boolean canUp = current[0] != null && canGoUp(current[0].getParentFile(), roots);
+                upButton.setEnabled(canUp);
+                upButton.setAlpha(canUp ? 1f : 0.38f);
                 list.setSelection(0);
             }
         };
+    }
+
+    private static void updateCrumb(Activity activity, TextView rootLabel, TextView sep,
+                                    TextView currentLabel, File dir,
+                                    List<StorageRoots.Root> roots) {
+        StorageRoots.Root root = findRoot(dir, roots);
+        if (root == null || root.dir == null) {
+            rootLabel.setText("存储");
+            sep.setVisibility(View.GONE);
+            currentLabel.setVisibility(View.GONE);
+            return;
+        }
+        rootLabel.setText(root.label);
+        String rootPath = root.dir.getAbsolutePath();
+        String path = dir.getAbsolutePath();
+        if (path.equals(rootPath)) {
+            sep.setVisibility(View.GONE);
+            currentLabel.setVisibility(View.GONE);
+            return;
+        }
+        sep.setVisibility(View.VISIBLE);
+        currentLabel.setVisibility(View.VISIBLE);
+        String relative = path.startsWith(rootPath + "/")
+                ? path.substring(rootPath.length() + 1) : dir.getName();
+        currentLabel.setText(relative.replace("/", " › "));
+    }
+
+    private static StorageRoots.Root findRoot(File dir, List<StorageRoots.Root> roots) {
+        if (dir == null) {
+            return null;
+        }
+        String path = dir.getAbsolutePath();
+        for (StorageRoots.Root root : roots) {
+            if (root.dir == null) {
+                continue;
+            }
+            String rootPath = root.dir.getAbsolutePath();
+            if (path.equals(rootPath) || path.startsWith(rootPath + "/")) {
+                return root;
+            }
+        }
+        return null;
+    }
+
+    private static boolean canGoUp(File parent, List<StorageRoots.Root> roots) {
+        return parent != null && withinRoots(parent, roots)
+                && parent.isDirectory() && parent.canRead();
+    }
+
+    private static String countText(File dir) {
+        File[] children = dir.listFiles();
+        return (children == null ? 0 : children.length) + " 项";
     }
 
     private static void promptNewFolder(final Activity activity, final File current,
@@ -362,14 +650,6 @@ public final class DirPicker {
                 });
     }
 
-    private static View divider(Activity activity) {
-        View v = new View(activity);
-        v.setBackgroundColor(activity.getResources().getColor(R.color.lineSoft));
-        v.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 1)));
-        return v;
-    }
-
     /** 只在存储根目录范围内允许上行，避免翻到 / 或不可读路径 */
     private static boolean withinRoots(File dir, List<StorageRoots.Root> roots) {
         if (dir == null) {
@@ -386,5 +666,56 @@ public final class DirPicker {
             }
         }
         return false;
+    }
+
+    private static int color(Activity activity, int res) {
+        return activity.getResources().getColor(res);
+    }
+
+    private static int dp(Activity activity, int value) {
+        return Ui.dp(activity, value);
+    }
+
+    /** 目录卡片右侧的细滑轨：只有超出可视行数时才显示 */
+    private static final class ScrollRail extends View {
+        private final ListView list;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int trackColor;
+        private final int thumbColor;
+
+        ScrollRail(Activity activity, ListView list) {
+            super(activity);
+            this.list = list;
+            this.trackColor = Color.parseColor("#EDE9E0");
+            this.thumbColor = Color.parseColor("#91A398");
+            setWillNotDraw(false);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int total = list.getAdapter() == null ? 0 : list.getAdapter().getCount();
+            int visible = list.getChildCount();
+            if (total <= visible || visible <= 0) {
+                return;
+            }
+            float width = getWidth();
+            float height = getHeight();
+            float barWidth = Ui.dp(getContext(), 3);
+            float left = width - Ui.dp(getContext(), 4) - barWidth;
+            paint.setColor(trackColor);
+            canvas.drawRoundRect(new RectF(left, 0, left + barWidth, height),
+                    barWidth / 2, barWidth / 2, paint);
+
+            int first = list.getFirstVisiblePosition();
+            float thumbHeight = Math.max(Ui.dp(getContext(), 38),
+                    height * visible / (float) total);
+            float maxTop = height - thumbHeight;
+            float progress = total <= visible ? 0f
+                    : first / (float) (total - visible);
+            float top = maxTop * Math.max(0f, Math.min(1f, progress));
+            paint.setColor(thumbColor);
+            canvas.drawRoundRect(new RectF(left, top, left + barWidth, top + thumbHeight),
+                    barWidth / 2, barWidth / 2, paint);
+        }
     }
 }
