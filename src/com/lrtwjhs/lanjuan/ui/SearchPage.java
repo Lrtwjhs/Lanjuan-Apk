@@ -14,10 +14,14 @@ import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
+import android.util.TypedValue;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.AbsListView;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.GridView;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -84,6 +88,12 @@ public final class SearchPage {
     private final TextView status;
     private final TextView hint;
     private final ListView resultList;
+    /** 结果页的列表 / 四宫格切换：与文件页、分类详情页同一套图标语义，列数＝模式＋2，默认 4 列 */
+    private final GridView resultGrid;
+    private final FileAdapter gridAdapter;
+    private final ImageButton resultViewToggle;
+    private int viewMode = 0;
+    private int lastGridMode = 2;
     private final ScrollView historyScroll;
     private final LinearLayout historyBox;
     private final FileAdapter adapter;
@@ -195,11 +205,35 @@ public final class SearchPage {
         addChip(sortRow, chipSort, 0, 0);
         column.addView(labeledRow("排序", sortRow, false));
 
+        // 状态行：左边「共 N 项 · 用时 X ms」，最右边是列表 / 四宫格切换
+        LinearLayout statusRow = new LinearLayout(activity);
+        statusRow.setOrientation(LinearLayout.HORIZONTAL);
+        statusRow.setGravity(Gravity.CENTER_VERTICAL);
         status = new TextView(activity);
         status.setTextSize(11);
         status.setTextColor(color(R.color.ink3));
-        status.setPadding(dp(18), dp(4), dp(18), dp(2));
-        column.addView(status, new LinearLayout.LayoutParams(
+        status.setPadding(dp(18), dp(4), dp(4), dp(2));
+        statusRow.addView(status, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        resultViewToggle = new ImageButton(activity);
+        resultViewToggle.setImageResource(R.drawable.ic_grid);
+        resultViewToggle.setPadding(dp(9), dp(9), dp(9), dp(9));
+        resultViewToggle.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        resultViewToggle.setContentDescription("切换列表或宫格");
+        resultViewToggle.setColorFilter(color(R.color.ink2));
+        TypedValue ripple = new TypedValue();
+        if (activity.getTheme().resolveAttribute(
+                android.R.attr.selectableItemBackgroundBorderless, ripple, true)) {
+            resultViewToggle.setBackgroundResource(ripple.resourceId);
+        }
+        resultViewToggle.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                toggleResultView();
+            }
+        });
+        statusRow.addView(resultViewToggle, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        column.addView(statusRow, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         // 结果 / 历史 / 提示
@@ -239,6 +273,42 @@ public final class SearchPage {
         resultList.setClipToPadding(false);
         resultList.setAdapter(adapter);
         body.addView(resultList, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        gridAdapter = new FileAdapter(activity, true, new FileAdapter.Listener() {
+            @Override
+            public void onOpen(FileEntry entry) {
+                if (selecting) {
+                    toggleSelection(entry);
+                    return;
+                }
+                if (entry.directory) {
+                    openFolder(entry);
+                } else {
+                    showEntryMenu(entry);
+                }
+            }
+        });
+        gridAdapter.setLongPressListener(new FileAdapter.LongPressListener() {
+            @Override
+            public void onLongPress(FileEntry entry) {
+                if (entry.directory) {
+                    showEntryMenu(entry);              // 文件夹：长按出操作菜单
+                } else {
+                    enterSelection(entry);             // 文件：长按触发多选
+                }
+            }
+        });
+        resultGrid = new GridView(activity);
+        resultGrid.setNumColumns(lastGridMode + 2);
+        resultGrid.setHorizontalSpacing(dp(6));
+        resultGrid.setVerticalSpacing(dp(2));
+        resultGrid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
+        resultGrid.setPadding(dp(14), dp(4), dp(14), dp(8));
+        resultGrid.setClipToPadding(false);
+        resultGrid.setAdapter(gridAdapter);
+        resultGrid.setVisibility(View.GONE);
+        body.addView(resultGrid, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         historyScroll = new ScrollView(activity);
@@ -471,22 +541,63 @@ public final class SearchPage {
         }
         historyScroll.setVisibility(View.GONE);
         adapter.setHits(hits);
+        gridAdapter.setHits(hits);
         if (hits.isEmpty()) {
             resultList.setVisibility(View.GONE);
+            resultGrid.setVisibility(View.GONE);
             showHint("未检出匹配的卷册\n试试更短的关键词，或切换匹配模式");
             status.setText("未检出结果 · 用时 " + cost + " ms");
         } else {
             hint.setVisibility(View.GONE);
-            boolean wasHidden = resultList.getVisibility() != View.VISIBLE;
-            resultList.setVisibility(View.VISIBLE);
+            AbsListView active = activeResultView();
+            boolean wasHidden = active.getVisibility() != View.VISIBLE;
+            resultList.setVisibility(viewMode == 0 ? View.VISIBLE : View.GONE);
+            resultGrid.setVisibility(viewMode > 0 ? View.VISIBLE : View.GONE);
             if (wasHidden) {
                 // 只在从「无结果 / 历史」转到结果时入场，连续输入不至于反复闪
-                Ui.riseIn(resultList, 6);
+                Ui.riseIn(active, 6);
             }
-            resultList.setSelection(0);
+            active.setSelection(0);
             String suffix = hits.size() >= SEARCH_LIMIT ? " · 仅显示前 " + SEARCH_LIMIT + " 项" : "";
             status.setText("共 " + hits.size() + " 项 · 用时 " + cost + " ms" + suffix);
         }
+    }
+
+    /** 当前生效的结果视图：0 列表，其他为宫格 */
+    private AbsListView activeResultView() {
+        return viewMode > 0 ? resultGrid : resultList;
+    }
+
+    /** 列表 / 四宫格来回切 */
+    private void toggleResultView() {
+        if (viewMode == 0) {
+            viewMode = lastGridMode;
+        } else {
+            lastGridMode = viewMode;
+            viewMode = 0;
+        }
+        applyResultMode(true);
+    }
+
+    /** 按当前模式摆好两套视图；animate 为 true 时由交叉淡出接手 */
+    private void applyResultMode(boolean animate) {
+        boolean gridOn = viewMode > 0;
+        if (gridOn) {
+            resultGrid.setNumColumns(Math.max(2, viewMode + 2));
+        }
+        resultViewToggle.setImageResource(gridOn ? R.drawable.ic_list : R.drawable.ic_grid);
+        View show = gridOn ? resultGrid : resultList;
+        View hide = gridOn ? resultList : resultGrid;
+        int index = hide.getVisibility() == View.VISIBLE
+                ? ((AbsListView) hide).getFirstVisiblePosition() : 0;
+        if (animate && show.getVisibility() != View.VISIBLE) {
+            Ui.crossFade(hide, show);
+        } else {
+            show.setAlpha(1f);
+            show.setVisibility(View.VISIBLE);
+            hide.setVisibility(View.GONE);
+        }
+        ((AbsListView) show).setSelection(index);
     }
 
     private FileFilterSpec buildFilter() {
@@ -653,9 +764,11 @@ public final class SearchPage {
             selectionBar.hide();
         }
         adapter.setSelection(selecting, selection);
+        gridAdapter.setSelection(selecting, selection);
         // 底部操作条会盖住最后几条，按状态给列表留白
         int bottom = dp(selecting ? 96 : 8);
         resultList.setPadding(0, dp(2), 0, bottom);
+        resultGrid.setPadding(dp(14), dp(4), dp(14), bottom);
     }
 
     private List<FileEntry> selectedEntries() {
@@ -789,7 +902,9 @@ public final class SearchPage {
             exitSelection();
         }
         adapter.setHits(null);
+        gridAdapter.setHits(null);
         resultList.setVisibility(View.GONE);
+        resultGrid.setVisibility(View.GONE);
         hint.setVisibility(View.GONE);
         if (!store.isReady()) {
             historyScroll.setVisibility(View.GONE);
@@ -1159,6 +1274,7 @@ public final class SearchPage {
 
     private void showHint(String text) {
         resultList.setVisibility(View.GONE);
+        resultGrid.setVisibility(View.GONE);
         historyScroll.setVisibility(View.GONE);
         hint.setText(text);
         hint.setVisibility(View.VISIBLE);
