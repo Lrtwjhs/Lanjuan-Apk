@@ -70,7 +70,11 @@ public final class TypesPage {
     private final FrameLayout detailStack;
     private final TextView detailTitle;
     private final TextView detailHint;
-    /** 每排日期芯片一组（总览页、详情页各一排），随 dateMode 同步高亮 */
+    /**
+     * 日期芯片组，随 dateMode 同步高亮。
+     * 定案：本页只造一排，加在 column 顶层，概览与详情共用；进入详情后这排仍留在页面顶部，
+     * 点芯片改的就是同一个 dateMode（详情清单见 loadDetail 的 buildFilter）。
+     */
     private final List<TextView[]> dateChipSets = new ArrayList<>();
     private final FileAdapter detailAdapter;
     private final FileAdapter detailGridAdapter;
@@ -195,7 +199,8 @@ public final class TypesPage {
         detailBox.addView(header, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        // 详情页不再单放一排日期芯片：总览那排已经够，进去再重复一行显得多余
+        // 定案：详情页顶部沿用 column 顶层那一排日期芯片，不在 detailBox 里再造第二排。
+        // 概览与详情共用同一个 dateMode，所以进去后芯片位置不变、高亮不变，点一下就地重筛。
 
         LinearLayout detailBody = new LinearLayout(activity);
         detailBody.setOrientation(LinearLayout.VERTICAL);
