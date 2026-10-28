@@ -148,7 +148,7 @@ public final class Dialogs {
             return;
         }
         // 菜单是纯动作清单，标题居中更像一枚签条，与下方居左图标行也不打架
-        final Card card = card(activity, title, true);
+        final Card card = card(activity, title);
         LinearLayout column = card.column;
         addDivider(activity, column);
 
@@ -223,13 +223,14 @@ public final class Dialogs {
         if (items == null || items.length == 0) {
             return;
         }
-        final Card card = card(activity, title, false);
+        final Card card = card(activity, title);
         LinearLayout column = card.column;
         if (subtitle != null && subtitle.length() > 0) {
             TextView sub = new TextView(activity);
             sub.setText(subtitle);
             sub.setTextSize(11.5f);
             sub.setTextColor(color(activity, R.color.ink3));
+            sub.setGravity(Gravity.CENTER);          // 副标题随主标题居中
             sub.setSingleLine(true);
             sub.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
             sub.setPadding(Ui.dp(activity, 22), 0, Ui.dp(activity, 22), Ui.dp(activity, 10));
@@ -300,7 +301,7 @@ public final class Dialogs {
      * 只能靠留白分清，那时给到 12dp 才不会读串。
      */
     public static void message(Activity activity, String title, String text, int lineSpacingDp) {
-        final Card card = card(activity, title, true);
+        final Card card = card(activity, title);
         card.column.addView(body(activity, text, lineSpacingDp), new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         addDivider(activity, card.column);
@@ -322,7 +323,7 @@ public final class Dialogs {
      * 返回正文 TextView，调用方可在后台算完额外信息后追加进去。
      */
     public static TextView info(Activity activity, String title, String text) {
-        final Card card = card(activity, title, false);
+        final Card card = card(activity, title);
 
         final TextView body = new TextView(activity);
         body.setText(text);
@@ -358,7 +359,7 @@ public final class Dialogs {
 
     public static void confirm(Activity activity, String title, String text, String positive,
                                final Runnable action) {
-        final Card card = card(activity, title, true);
+        final Card card = card(activity, title);
         card.column.addView(body(activity, text), new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         addDivider(activity, card.column);
@@ -457,7 +458,7 @@ public final class Dialogs {
      */
     private static void inputCard(Activity activity, String title, String initial, String hint,
                                   int maxLength, Tail tail, final Confirm confirm) {
-        final Card card = card(activity, title, true);
+        final Card card = card(activity, title);
 
         LinearLayout row = new LinearLayout(activity);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -854,12 +855,8 @@ public final class Dialogs {
         LinearLayout column;
     }
 
+    /** 卡片骨架：主标题一律居中，与副标题、正文、按钮的重心对齐 */
     private static Card card(Activity activity, String title) {
-        return card(activity, title, false);
-    }
-
-    /** centerTitle 为 true 时标题居中，用于重命名、复制、移动、删除等确认场景 */
-    private static Card card(Activity activity, String title, boolean centerTitle) {
         Card card = new Card();
 
         Dialog dialog = new Dialog(activity);
@@ -891,7 +888,7 @@ public final class Dialogs {
             heading.setTextSize(15);
             heading.setTextColor(color(activity, R.color.ink));
             heading.setTypeface(Typeface.create("serif", Typeface.NORMAL));
-            heading.setGravity(centerTitle ? Gravity.CENTER : Gravity.START);
+            heading.setGravity(Gravity.CENTER);
             heading.setSingleLine(true);
             heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
             heading.setPadding(Ui.dp(activity, 22), Ui.dp(activity, 18),

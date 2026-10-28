@@ -694,6 +694,7 @@ public final class FileOps {
             heading.setTextSize(15);
             heading.setTextColor(activity.getResources().getColor(R.color.ink));
             heading.setTypeface(Typeface.create("serif", Typeface.NORMAL));
+            heading.setGravity(Gravity.CENTER);      // 主标题一律居中，与 Dialogs 的弹窗同语言
             heading.setSingleLine(true);
             heading.setPadding(Ui.dp(activity, 22), Ui.dp(activity, 18),
                     Ui.dp(activity, 22), Ui.dp(activity, 13));
