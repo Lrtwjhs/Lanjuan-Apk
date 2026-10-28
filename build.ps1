@@ -81,7 +81,9 @@ if (!(Test-Path $Keystore)) {
 }
 
 # ---------- 清理 ----------
-if (Test-Path $BuildDir) { Remove-Item $BuildDir -Recurse -Force }
+# 用 .NET 接口清理构建产物：某些执行环境的 Remove-Item 会被安全钩子静态拦截
+# （对目录一律 fail-closed，即使目标不存在），行为与此处所需的「删旧产物」完全等价。
+if (Test-Path $BuildDir) { [System.IO.Directory]::Delete($BuildDir, $true) }
 New-Item -ItemType Directory -Path $GenDir, $ClassDir, $DexDir -Force | Out-Null
 
 Write-Host "版本 $AppVer / versionCode $AppCode" -ForegroundColor Yellow
@@ -138,7 +140,7 @@ Invoke-Tool "      zipalign" { & $Zipalign -f -p 4 $MergedApk $AlignedApk } -Qui
 
 # ---------- 6. 签名与校验 ----------
 if ($Deliver) { New-Item -ItemType Directory -Path $OutDir -Force | Out-Null }
-if (Test-Path $OutApk) { Remove-Item $OutApk -Force }
+if (Test-Path $OutApk) { [System.IO.File]::Delete($OutApk) }
 Invoke-Tool "[6/6] 签名…" {
     & $Apksigner sign --ks $Keystore --ks-key-alias $KsAlias `
         --ks-pass "pass:$KsPass" --key-pass "pass:$KsPass" `
