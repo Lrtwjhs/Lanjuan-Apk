@@ -432,7 +432,7 @@ public final class TrashPage {
 
         String path = item.originalPath == null ? "" : item.originalPath;
         addBadge(row, extensionOf(path), false);
-        addTexts(row, fileName(path), null,
+        addTexts(row, fileName(path),
                 "原位置 " + parentPath(path) + " · 剩 " + item.daysLeft() + " 天");
         row.setTag(TAG_CHECK, addCheckMark(row));
 
@@ -456,14 +456,15 @@ public final class TrashPage {
         return row;
     }
 
-    /** 无原位置项的行：名称右端朱红「无原位置」小签，副行写明恢复落点 */
+    /** 无原位置项的行：朱红「无原位置」小签贴行最右、垂直居中，副行写明恢复落点 */
     private View orphanRow(final Trash.Orphan orphan) {
         final LinearLayout row = baseRow();
         row.setTag(orphan.trashName);
 
         addBadge(row, extensionOf(orphan.originalName), orphan.isDirectory());
-        addTexts(row, orphan.originalName, "无原位置",
+        addTexts(row, orphan.originalName,
                 "恢复将放到 " + orphan.rootLabel + " 根目录");
+        addOrphanTag(row);
         row.setTag(TAG_CHECK, addCheckMark(row));
 
         row.setOnClickListener(new View.OnClickListener() {
@@ -530,44 +531,18 @@ public final class TrashPage {
         row.addView(host, new LinearLayout.LayoutParams(dp(36), dp(36)));
     }
 
-    private void addTexts(LinearLayout row, String name, String tag, String meta) {
+    /** 行的名称 + 副行；小签不再挤在名称右侧，交由 addOrphanTag 摆到行末 */
+    private void addTexts(LinearLayout row, String name, String meta) {
         LinearLayout text = new LinearLayout(activity);
         text.setOrientation(LinearLayout.VERTICAL);
 
-        if (tag == null) {
-            TextView nameView = new TextView(activity);
-            nameView.setText(name);
-            nameView.setTextSize(14);
-            nameView.setTextColor(color(R.color.ink));
-            nameView.setSingleLine(true);
-            nameView.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-            text.addView(nameView);
-        } else {
-            // 名称 + 朱红小签：标签必须可让位，名称截断不受影响
-            LinearLayout nameRow = new LinearLayout(activity);
-            nameRow.setOrientation(LinearLayout.HORIZONTAL);
-            nameRow.setGravity(Gravity.CENTER_VERTICAL);
-            TextView nameView = new TextView(activity);
-            nameView.setText(name);
-            nameView.setTextSize(14);
-            nameView.setTextColor(color(R.color.ink));
-            nameView.setSingleLine(true);
-            nameView.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-            nameRow.addView(nameView, new LinearLayout.LayoutParams(0,
-                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-            TextView tagView = new TextView(activity);
-            tagView.setText(tag);
-            tagView.setTextSize(9.5f);
-            tagView.setTextColor(color(R.color.vermilion));
-            tagView.setBackgroundResource(R.drawable.bg_tag_orphan);
-            tagView.setPadding(dp(5), dp(1), dp(5), dp(1));
-            LinearLayout.LayoutParams tagParams = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT);
-            tagParams.setMarginStart(dp(6));
-            nameRow.addView(tagView, tagParams);
-            text.addView(nameRow);
-        }
+        TextView nameView = new TextView(activity);
+        nameView.setText(name);
+        nameView.setTextSize(14);
+        nameView.setTextColor(color(R.color.ink));
+        nameView.setSingleLine(true);
+        nameView.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        text.addView(nameView);
 
         TextView metaView = new TextView(activity);
         metaView.setText(meta);
@@ -582,6 +557,23 @@ public final class TrashPage {
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         params.setMarginStart(dp(11));
         row.addView(text, params);
+    }
+
+    /** 行末「无原位置」小签：贴行最右、垂直居中；进多选时让位于对勾，彼此留 8dp */
+    private void addOrphanTag(LinearLayout row) {
+        TextView tag = new TextView(activity);
+        tag.setText("无原位置");
+        tag.setTextSize(9.5f);
+        tag.setTextColor(color(R.color.vermilion));
+        tag.setBackgroundResource(R.drawable.bg_tag_orphan);
+        tag.setPadding(dp(5), dp(1), dp(5), dp(1));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        params.gravity = Gravity.CENTER_VERTICAL;
+        params.setMarginStart(dp(8));
+        params.setMarginEnd(dp(8));
+        row.addView(tag, params);
     }
 
     // ---------------- 宫格 ----------------
