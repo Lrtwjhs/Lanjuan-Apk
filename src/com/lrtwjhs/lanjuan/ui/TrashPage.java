@@ -31,7 +31,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 与分类页详情同一交互模型——不是全屏弹窗，是主界面里的第二空间。
  *
  * <p>结构：标题栏（返回 / 标题 / 列表宫格切换）→ 统计行 → 列表或宫格（无原位置置顶）→ 空态插画。
- * 点行即选中、长按进多选，选中后由底部操作条三枚居中芯片统一操作：
+ * 单击行弹「放回原处 / 彻底删除」菜单，长按进多选，底部操作条三枚居中芯片：
  * 放回原处（玉青） / 彻底删除（朱砂） / 全选（藕荷）；放回与彻底删除都要过二次确认。
  *
  * <p>确认文案遵循两条铁律：彻底删除必说「无法恢复」；
@@ -57,7 +57,7 @@ public final class TrashPage {
     private final ScrollView scroll;
     private final LinearLayout list;
     private final GridView grid;
-    private final LinearLayout emptyView;
+    private final FrameLayout emptyView;
     private final LinearLayout selBar;
     private LinearLayout chipRow;
     private BaseAdapter gridAdapter;
@@ -204,15 +204,16 @@ public final class TrashPage {
         return header;
     }
 
-    private LinearLayout buildEmptyView() {
+    private FrameLayout buildEmptyView() {
+        FrameLayout host = new FrameLayout(activity);
+
         LinearLayout box = new LinearLayout(activity);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setGravity(Gravity.CENTER);
-        box.setPadding(0, dp(40), 0, dp(40));
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
 
         ImageView icon = new ImageView(activity);
         icon.setImageResource(R.drawable.ic_trash);
-        icon.setPadding(dp(18), dp(18), dp(18), dp(6));
+        icon.setPadding(dp(18), dp(18), dp(18), dp(18));
         Ui.tint(icon, color(R.color.ink3));
         box.addView(icon, new LinearLayout.LayoutParams(dp(76), dp(76)));
 
@@ -232,7 +233,11 @@ public final class TrashPage {
         sub.setLineSpacing(dp(5), 1f);
         sub.setPadding(0, dp(10), 0, 0);
         box.addView(sub);
-        return box;
+
+        host.addView(box, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER));
+        return host;
     }
 
     // ---------------- 底部多选操作条 ----------------
@@ -300,6 +305,7 @@ public final class TrashPage {
                         applySelectionLooks();
                     }
                 }), marginParams());
+        bar.addView(chipRow);
         return bar;
     }
 
@@ -437,7 +443,7 @@ public final class TrashPage {
                     toggle(item.trashName);
                     return;
                 }
-                enterSelection(item.trashName);
+                showItemMenu(item);
             }
         });
         row.setOnLongClickListener(new View.OnLongClickListener() {
@@ -467,7 +473,7 @@ public final class TrashPage {
                     toggle(orphan.trashName);
                     return;
                 }
-                enterSelection(orphan.trashName);
+                showOrphanMenu(orphan);
             }
         });
         row.setOnLongClickListener(new View.OnLongClickListener() {
@@ -695,7 +701,11 @@ public final class TrashPage {
                     toggle(key);
                     return;
                 }
-                enterSelection(key);
+                if (isOrphan) {
+                    showOrphanMenu(orphan);
+                } else {
+                    showItemMenu(item);
+                }
             }
         });
         cell.setOnLongClickListener(new View.OnLongClickListener() {
@@ -706,6 +716,90 @@ public final class TrashPage {
             }
         });
         return cell;
+    }
+
+    // ---------------- 单条操作 ----------------
+
+    private void showItemMenu(final Trash.Item item) {
+        String name = fileName(item.originalPath);
+        Dialogs.menuItem(activity, name,
+                "原位置 " + parentPath(item.originalPath) + " · 剩 " + item.daysLeft() + " 天",
+                new String[]{"放回原处", "彻底删除"},
+                new int[]{R.drawable.ic_restore, R.drawable.ic_trash},
+                1, new Dialogs.Chooser() {
+                    @Override
+                    public void onChosen(int index) {
+                        if (index == 0) {
+                            confirmRestoreOne(item, null);
+                        } else {
+                            confirmDeleteOne(item, null);
+                        }
+                    }
+                });
+    }
+
+    private void showOrphanMenu(final Trash.Orphan orphan) {
+        Dialogs.menuItem(activity, orphan.originalName,
+                "无原位置 · 将放到 " + orphan.rootLabel + " 根目录",
+                new String[]{"放回原处", "彻底删除"},
+                new int[]{R.drawable.ic_restore, R.drawable.ic_trash},
+                1, new Dialogs.Chooser() {
+                    @Override
+                    public void onChosen(int index) {
+                        if (index == 0) {
+                            confirmRestoreOne(null, orphan);
+                        } else {
+                            confirmDeleteOne(null, orphan);
+                        }
+                    }
+                });
+    }
+
+    /** 单条放回的二次确认；无原位置项没有原位置，必须把真实落点说清 */
+    private void confirmRestoreOne(final Trash.Item item, final Trash.Orphan orphan) {
+        String name = item != null ? fileName(item.originalPath) : orphan.originalName;
+        String text;
+        if (item != null) {
+            text = "将恢复到原位置：\n" + parentPath(item.originalPath);
+        } else {
+            text = "该文件无原位置可回，\n将放到「" + orphan.rootLabel + "」根目录。";
+        }
+        Dialogs.confirm(activity, "放回原处「" + name + "」？", text, "放回", new Runnable() {
+            @Override
+            public void run() {
+                if (item != null) {
+                    Trash.restore(activity, item, reloadDone());
+                } else {
+                    Trash.restoreOrphan(activity, orphan, reloadDone());
+                }
+            }
+        });
+    }
+
+    private void confirmDeleteOne(final Trash.Item item, final Trash.Orphan orphan) {
+        String name = item != null ? fileName(item.originalPath) : orphan.originalName;
+        String text = item != null
+                ? "将永久删除该文件，无法恢复。"
+                : "该文件无原位置，将永久删除，无法恢复。";
+        Dialogs.confirm(activity, "彻底删除「" + name + "」？", text, "删除", new Runnable() {
+            @Override
+            public void run() {
+                if (item != null) {
+                    Trash.deleteForever(activity, item, reloadDone());
+                } else {
+                    Trash.deleteOrphan(activity, orphan, reloadDone());
+                }
+            }
+        });
+    }
+
+    private Trash.Done reloadDone() {
+        return new Trash.Done() {
+            @Override
+            public void onDone() {
+                reload();
+            }
+        };
     }
 
     // ---------------- 多选 ----------------
@@ -738,33 +832,15 @@ public final class TrashPage {
     }
 
     private void updateSelectionBar() {
-        boolean empty = items.isEmpty() && orphans.isEmpty();
         if (selecting) {
             selCount.setText("已选 " + selection.size() + " 项");
             selBar.setVisibility(View.VISIBLE);
-            setChipsEnabled(true);
-        } else if (empty) {
-            // 空态保留操作条框架，三色块置灰禁用，整页不塌缩
-            selCount.setText("已选 0 项");
-            selBar.setVisibility(View.VISIBLE);
-            setChipsEnabled(false);
         } else {
             selBar.setVisibility(View.GONE);
         }
         // 操作条浮在列表/宫格上，多选时给末尾留出不被遮住的空间
         list.setPadding(0, 0, 0, dp(selecting ? 108 : 0));
         grid.setPadding(dp(14), dp(4), dp(14), dp(selecting ? 108 : 8));
-    }
-
-    /** 三色块整行启用/禁用：空态置灰禁用，多选态恢复正常 */
-    private void setChipsEnabled(boolean enabled) {
-        if (chipRow == null) {
-            return;
-        }
-        chipRow.setAlpha(enabled ? 1f : 0.45f);
-        for (int i = 0; i < chipRow.getChildCount(); i++) {
-            chipRow.getChildAt(i).setEnabled(enabled);
-        }
     }
 
     /** 选中行垫一层浅玉底；未选中行恢复涟漪底。逐行比对 tag（回收站内实际文件名） */
