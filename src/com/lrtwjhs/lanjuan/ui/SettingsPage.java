@@ -212,7 +212,7 @@ public final class SettingsPage {
         LinearLayout trash = card();
         final int trashCount = Trash.count(activity);
         addInfo(trash, "回收站",
-                trashCount == 0 ? "空 · 删除的文件在这里保留 30 天" : trashCount + " 项 · 保留 30 天", false);
+                trashCount == 0 ? "空 · 删除的文件在这里保留 60 天" : trashCount + " 项 · 保留 60 天", false);
         addAction(trash, "查看回收站", new View.OnClickListener() {
             @Override
             public void onClick(View v) {

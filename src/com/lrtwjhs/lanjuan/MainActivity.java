@@ -214,9 +214,6 @@ public class MainActivity extends Activity {
         setContentView(R.layout.activity_main);
         Ui.lightBars(this, getResources().getColor(R.color.paper));
 
-        // 回收站过期清理（30 天），后台执行不阻塞启动
-        Trash.purgeExpired(this);
-
         chipScroll = findViewById(R.id.chipScroll);
         pathRow = findViewById(R.id.pathRow);
         contentHost = findViewById(R.id.contentHost);
@@ -271,6 +268,11 @@ public class MainActivity extends Activity {
         }
         refreshStorage();
         updateStorageSummary();
+        if (granted) {
+            // 回收站过期清理（60 天）：每回到前台扫一次，不只在冷启动时扫——
+            // 长期不退出 App 的用户，否则永远等不到清理。
+            Trash.purgeExpired(this);
+        }
         if (currentTab == TAB_SETTINGS) {
             settingsPage.show();
         }

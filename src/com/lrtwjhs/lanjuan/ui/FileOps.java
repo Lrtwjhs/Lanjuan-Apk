@@ -337,7 +337,7 @@ public final class FileOps {
 
     // ---------------- 删除（先入回收站） ----------------
 
-    /** 删除 = 移入回收站，30 天后自动清除；彻底删除走 Trash */
+    /** 删除 = 移入回收站，60 天后自动清除；彻底删除走 Trash */
     public static void delete(final Activity activity, final List<File> files, final Done done) {
         if (files == null || files.isEmpty()) {
             return;
@@ -346,9 +346,9 @@ public final class FileOps {
         if (files.size() == 1) {
             File file = files.get(0);
             text = "将把「" + file.getName() + "」"
-                    + (file.isDirectory() ? "及其全部内容" : "") + "移入回收站，30 天后自动清除。";
+                    + (file.isDirectory() ? "及其全部内容" : "") + "移入回收站，60 天后自动清除。";
         } else {
-            text = "将把选中的 " + files.size() + " 项移入回收站，30 天后自动清除。";
+            text = "将把选中的 " + files.size() + " 项移入回收站，60 天后自动清除。";
         }
         Dialogs.confirm(activity, "删除", text, "删除", new Runnable() {
             @Override

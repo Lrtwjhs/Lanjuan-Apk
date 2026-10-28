@@ -74,8 +74,10 @@ public final class TrashPanel {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         final List<Trash.Item> items = Trash.items(activity);
+        // 未登记的遗留项单独一类：查不到记录、原位置不可知，只在面板里亮出来等用户处置
+        final List<Trash.Orphan> orphans = Trash.orphans(activity);
         TextView summary = new TextView(activity);
-        summary.setText(items.isEmpty() ? "回收站是空的" : items.size() + " 项 · 保留 30 天");
+        summary.setText(summaryText(items.size(), orphans.size()));
         summary.setTextSize(11.5f);
         summary.setTextColor(color(activity, R.color.ink3));
         summary.setGravity(Gravity.CENTER);
@@ -85,7 +87,7 @@ public final class TrashPanel {
 
         addDivider(activity, column);
 
-        if (items.isEmpty()) {
+        if (items.isEmpty() && orphans.isEmpty()) {
             TextView empty = new TextView(activity);
             empty.setText("此间尚无卷册");
             empty.setTextSize(13);
@@ -100,6 +102,16 @@ public final class TrashPanel {
             View firstRow = null;
             for (int i = 0; i < items.size(); i++) {
                 View v = row(activity, dialog, items.get(i), host);
+                if (firstRow == null) {
+                    firstRow = v;
+                }
+                list.addView(v, new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT));
+            }
+            // 未登记项排在已登记之后：有原位置的优先，需要用户判断的放最后
+            for (int i = 0; i < orphans.size(); i++) {
+                View v = orphanRow(activity, dialog, orphans.get(i), host);
                 if (firstRow == null) {
                     firstRow = v;
                 }
@@ -131,12 +143,12 @@ public final class TrashPanel {
         clear.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (items.isEmpty()) {
+                if (items.isEmpty() && orphans.isEmpty()) {
                     Ui.toast(v.getContext(), "回收站是空的");
                     return;
                 }
                 dialog.dismiss();
-                confirmEmpty(activity, items.size(), host);
+                confirmEmpty(activity, items.size() + orphans.size(), orphans.size(), host);
             }
         });
         Dialogs.pressable(clear, activity);
@@ -255,10 +267,111 @@ public final class TrashPanel {
         return row;
     }
 
+    /**
+     * 未登记项：文件在回收站里，却查不到原位置。
+     * 右端标「未登记」而非剩余天数——它不参与自动清除，写天数就是骗人。
+     */
+    private static View orphanRow(final Activity activity, final Dialog dialog,
+                                  final Trash.Orphan orphan, final Host host) {
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(activity, 22), dp(activity, 11), dp(activity, 22), dp(activity, 11));
+
+        FileKind kind = TypeRegistry.kindOfExtension(extensionOf(orphan.originalName));
+        ImageView icon = new ImageView(activity);
+        icon.setImageResource(kindIconOf(kind));
+        Ui.tint(icon, TypeRegistry.colorOf(kind));
+        LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(
+                dp(activity, 22), dp(activity, 22));
+        iconParams.setMarginEnd(dp(activity, 13));
+        row.addView(icon, iconParams);
+
+        LinearLayout text = new LinearLayout(activity);
+        text.setOrientation(LinearLayout.VERTICAL);
+
+        TextView name = new TextView(activity);
+        name.setText(orphan.originalName);
+        name.setTextSize(14);
+        name.setSingleLine(true);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        name.setTextColor(color(activity, R.color.ink));
+        text.addView(name);
+
+        TextView from = new TextView(activity);
+        from.setText("无原位置 · 恢复到 " + orphan.rootLabel);
+        from.setTextSize(11);
+        from.setSingleLine(true);
+        from.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        from.setTextColor(color(activity, R.color.ink3));
+        from.setPadding(0, dp(activity, 2), 0, 0);
+        text.addView(from);
+
+        row.addView(text, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView tag = new TextView(activity);
+        tag.setText("未登记");
+        tag.setTextSize(11);
+        tag.setTextColor(color(activity, R.color.ink3));
+        LinearLayout.LayoutParams tagParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        tagParams.setMarginStart(dp(activity, 12));
+        row.addView(tag, tagParams);
+
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+                Dialogs.menuItem(activity, orphan.originalName,
+                        "未登记 · 恢复到 " + orphan.rootLabel,
+                        new String[]{"恢复到此目录", "彻底删除"},
+                        new int[]{R.drawable.ic_restore, R.drawable.ic_trash},
+                        1, new Dialogs.Chooser() {
+                            @Override
+                            public void onChosen(int action) {
+                                if (action == 0) {
+                                    Trash.restoreOrphan(activity, orphan, new Trash.Done() {
+                                        @Override
+                                        public void onDone() {
+                                            host.onChanged();
+                                        }
+                                    });
+                                } else {
+                                    Trash.deleteOrphan(activity, orphan, new Trash.Done() {
+                                        @Override
+                                        public void onDone() {
+                                            host.onChanged();
+                                        }
+                                    });
+                                }
+                            }
+                        });
+            }
+        });
+        return row;
+    }
+
+    /** 摘要：「N 项 · 保留 60 天」；有未登记项时补一句，免得用户以为数字不对 */
+    private static String summaryText(int recorded, int orphan) {
+        int total = recorded + orphan;
+        if (total == 0) {
+            return "回收站是空的";
+        }
+        if (orphan == 0) {
+            return total + " 项 · 保留 60 天";
+        }
+        return total + " 项 · 保留 60 天 · " + orphan + " 项未登记";
+    }
+
     /** 清空回收站的二次确认：标题带数量，正文说清不可逆，朱红留给取消 */
-    private static void confirmEmpty(final Activity activity, final int count, final Host host) {
+    private static void confirmEmpty(final Activity activity, final int count, final int orphanCount,
+                                     final Host host) {
+        String text = orphanCount > 0
+                ? "将彻底删除回收站里的全部文件（含 " + orphanCount + " 项未登记），且无法恢复。"
+                : "将彻底删除回收站里的全部文件，且无法恢复。";
         Dialogs.confirm(activity, "清空回收站 " + count + " 项？",
-                "将彻底删除回收站里的全部文件，且无法恢复。",
+                text,
                 "清空", new Runnable() {
                     @Override
                     public void run() {
