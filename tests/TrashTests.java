@@ -1,0 +1,860 @@
+package com.lrtwjhs.lanjuan.ui;
+
+import android.content.SharedPreferences;
+import android.os.Build;
+import android.os.Environment;
+import android.os.storage.StorageManager;
+import android.os.storage.StorageVolume;
+
+import com.lrtwjhs.lanjuan.data.IndexStore;
+import com.lrtwjhs.lanjuan.data.StorageRoots;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.FileWriter;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * 回收站数据层 360° 桌面测试：真 Trash + 真 StorageRoots 跑在 JVM 上，
+ * Android 层用 tests/shim 的桩（假 Context/SharedPreferences/StorageManager，
+ * 桩 FileOps.deleteTree 与真实现逐行一致，Ui/IndexStore 只记录调用）。
+ * 文件操作全部落在真实临时目录，跑完删除。
+ *
+ * <p>与 Trash 同包：Item 的构造器是包私有，测试直接构造，无需在生产代码开测试口。
+ *
+ * <p>覆盖：移入 / 记录解析 / 孤儿识别与反推 / 恢复避让 / 彻底删除 /
+ * 清空（含未登记、失败不双计）/ 60 天清理 / 天数边界 / 卷拔出 / 索引联动。
+ */
+public final class TrashTests {
+
+    private static int passed = 0;
+    private static final List<String> FAILURES = new ArrayList<>();
+    private static int group = 0;
+
+    /** 内存版 SharedPreferences：Trash 的 prefs() 每次拿到的都是同一份 store */
+    private static final class MemPrefs implements SharedPreferences {
+        final Map<String, String> store;
+
+        MemPrefs(Map<String, String> store) {
+            this.store = store;
+        }
+
+        @Override
+        public Map<String, ?> getAll() {
+            return new HashMap<String, Object>(store);
+        }
+
+        @Override
+        public Editor edit() {
+            return new MemEditor();
+        }
+
+        private final class MemEditor implements Editor {
+            @Override
+            public Editor putString(String key, String value) {
+                store.put(key, value);
+                return this;
+            }
+
+            @Override
+            public Editor remove(String key) {
+                store.remove(key);
+                return this;
+            }
+
+            @Override
+            public boolean commit() {
+                return true;
+            }
+
+            @Override
+            public void apply() {
+            }
+        }
+    }
+
+    private static final class TestContext extends android.app.Activity {
+        final Map<String, String> trashStore = new HashMap<>();
+        StorageManager storage;
+
+        @Override
+        public SharedPreferences getSharedPreferences(String name, int mode) {
+            return new MemPrefs(trashStore);
+        }
+
+        @Override
+        public Object getSystemService(String name) {
+            return storage;
+        }
+    }
+
+    private File tmp;
+    private File internal;
+    private File sd;
+    private TestContext ctx;
+
+    public static void main(String[] args) throws Exception {
+        TrashTests t = new TrashTests();
+        t.group1_moveIn();
+        t.group2_duplicateNames();
+        t.group3_directory();
+        t.group4_noopAndOutside();
+        t.group5_twoVolumes();
+        t.group6_itemsParsing();
+        t.group7_orphans();
+        t.group8_restore();
+        t.group9_restoreOrphan();
+        t.group10_deleteForever();
+        t.group11_empty();
+        t.group12_purgeExpired();
+        t.group13_daysLeftAndCount();
+
+        System.out.println("======== 揽卷回收站数据层测试 ========");
+        System.out.println("通过 " + passed + " 项，失败 " + FAILURES.size() + " 项");
+        for (String f : FAILURES) {
+            System.out.println("  FAIL: " + f);
+        }
+        System.out.println("====================================");
+        if (!FAILURES.isEmpty()) {
+            System.exit(1);
+        }
+    }
+
+    // ---------------- 基建 ----------------
+
+    private void setUp() throws IOException {
+        tmp = makeTempDir();
+        internal = new File(tmp, "internal");
+        sd = new File(tmp, "sdcard");
+        check(internal.mkdirs() && sd.mkdirs(), "setUp 建存储根目录");
+        ctx = new TestContext();
+        setRoots(true, true);
+        IndexStore.reset();
+        Ui.resetToasts();
+    }
+
+    private void tearDown() {
+        if (tmp != null) {
+            deleteRecurse(tmp);
+        }
+    }
+
+    /** 注入卷清单：shim 的 SDK_INT 默认 30（>=R），走 StorageManager 分支 */
+    private void setRoots(boolean internalMounted, boolean sdMounted) {
+        Build.VERSION.SDK_INT = Build.VERSION_CODES.R;
+        Environment.setDirectory(internalMounted ? internal : new File("/nonexistent/volume"));
+        List<StorageVolume> vols = new ArrayList<>();
+        if (sdMounted) {
+            vols.add(new StorageVolume(sd, "SD 卡", true));
+        }
+        ctx.storage = vols.isEmpty() ? null : new StorageManager(vols);
+    }
+
+    private File fileIn(File root, String rel) throws IOException {
+        File f = new File(root, rel);
+        File parent = f.getParentFile();
+        if (parent != null && !parent.exists() && !parent.mkdirs()) {
+            throw new IOException("mkdirs 失败: " + parent);
+        }
+        if (!f.createNewFile() && !f.exists()) {
+            throw new IOException("createNewFile 失败: " + f);
+        }
+        FileWriter w = new FileWriter(f);
+        w.write("content-of-" + f.getName());
+        w.close();
+        return f;
+    }
+
+    private File dirIn(File root, String rel) {
+        File d = new File(root, rel);
+        if (!d.mkdirs() && !d.isDirectory()) {
+            throw new IllegalStateException("mkdirs 失败: " + d);
+        }
+        return d;
+    }
+
+    private File trashDir(File root) {
+        return new File(root, ".lanjuan_trash");
+    }
+
+    private void moveToAsync(List<File> files, CountDownLatch done, String label) {
+        Trash.moveTo(ctx, files, new Trash.Done() {
+            @Override
+            public void onDone() {
+                done.countDown();
+            }
+        });
+        await(done, label);
+    }
+
+    private void restoreAsync(Trash.Item item, CountDownLatch done, String label) {
+        Trash.restore(ctx, item, new Trash.Done() {
+            @Override
+            public void onDone() {
+                done.countDown();
+            }
+        });
+        await(done, label);
+    }
+
+    private void restoreOrphanAsync(Trash.Orphan orphan, CountDownLatch done, String label) {
+        Trash.restoreOrphan(ctx, orphan, new Trash.Done() {
+            @Override
+            public void onDone() {
+                done.countDown();
+            }
+        });
+        await(done, label);
+    }
+
+    private void deleteForeverAsync(Trash.Item item, CountDownLatch done, String label) {
+        Trash.deleteForever(ctx, item, new Trash.Done() {
+            @Override
+            public void onDone() {
+                done.countDown();
+            }
+        });
+        await(done, label);
+    }
+
+    private void deleteOrphanAsync(Trash.Orphan orphan, CountDownLatch done, String label) {
+        Trash.deleteOrphan(ctx, orphan, new Trash.Done() {
+            @Override
+            public void onDone() {
+                done.countDown();
+            }
+        });
+        await(done, label);
+    }
+
+    private void emptyAsync(CountDownLatch done, String label) {
+        Trash.empty(ctx, new Trash.Done() {
+            @Override
+            public void onDone() {
+                done.countDown();
+            }
+        });
+        await(done, label);
+    }
+
+    private void await(CountDownLatch latch, String label) {
+        try {
+            if (!latch.await(5, TimeUnit.SECONDS)) {
+                FAILURES.add(label + "：回调 5 秒未达");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            FAILURES.add(label + "：等待被打断");
+        }
+    }
+
+    /** purgeExpired 没有回调，轮询等后台线程落盘 */
+    private void until(String label, Callable<Boolean> cond) {
+        long end = System.currentTimeMillis() + 5000;
+        try {
+            while (System.currentTimeMillis() < end) {
+                if (cond.call()) {
+                    return;
+                }
+                Thread.sleep(20);
+            }
+        } catch (Exception e) {
+            FAILURES.add(label + "：等待异常 " + e);
+            return;
+        }
+        FAILURES.add(label + "：条件 5 秒未达成");
+    }
+
+    private static void check(boolean cond, String label) {
+        if (cond) {
+            passed++;
+        } else {
+            FAILURES.add(label);
+        }
+    }
+
+    private static void eq(Object actual, Object expected, String label) {
+        check(expected.equals(actual), label + "（期望 " + expected + "，实际 " + actual + "）");
+    }
+
+    private static void nextGroup(String title) {
+        group++;
+        System.out.println(group + ". " + title);
+    }
+
+    private static File makeTempDir() throws IOException {
+        File dir = File.createTempFile("lanjuan-trash-test", "");
+        if (!dir.delete() || !dir.mkdirs()) {
+            throw new IOException("临时目录创建失败");
+        }
+        return dir;
+    }
+
+    private static void deleteRecurse(File f) {
+        File[] children = f.listFiles();
+        if (children != null) {
+            for (File c : children) {
+                deleteRecurse(c);
+            }
+        }
+        //noinspection ResultOfMethodCallIgnored
+        f.delete();
+    }
+
+    private static void fileWrite(File f) throws IOException {
+        FileWriter w = new FileWriter(f);
+        w.write("x");
+        w.close();
+    }
+
+    private static boolean isDigits(String s) {
+        if (s == null || s.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c < '0' || c > '9') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** 找记录值指向该原路径的 key */
+    private String trashKeyOf(File f) {
+        for (Map.Entry<String, String> e : ctx.trashStore.entrySet()) {
+            if (e.getValue().startsWith(f.getAbsolutePath() + "\t")) {
+                return e.getKey();
+            }
+        }
+        return "";
+    }
+
+    // ---------------- 测试组 ----------------
+
+    private void group1_moveIn() throws Exception {
+        nextGroup("移入：单文件移入、登记、索引联动");
+        setUp();
+        try {
+            File src = fileIn(internal, "Documents/报告.docx");
+            moveToAsync(java.util.Collections.singletonList(src), new CountDownLatch(1), "moveTo 单文件");
+
+            check(!src.exists(), "原文件已离开原位");
+            File[] trashed = trashDir(internal).listFiles();
+            eq(trashed == null ? 0 : trashed.length, 1, "回收站目录有 1 个文件");
+            if (trashed != null && trashed.length == 1) {
+                check(trashed[0].getName().endsWith("_报告.docx"), "回收站名带时间戳前缀");
+            }
+            eq(ctx.trashStore.size(), 1, "prefs 里 1 条记录");
+            String value = ctx.trashStore.values().iterator().next();
+            check(value.startsWith(src.getAbsolutePath() + "\t"), "记录值=原路径+Tab+时间戳");
+            String ts = value.substring(value.lastIndexOf('\t') + 1);
+            check(ts.length() == 13 && isDigits(ts), "时间戳是 13 位毫秒");
+
+            eq(IndexStore.get(ctx).removedPaths.size(), 1, "索引移除 1 条");
+            eq(IndexStore.get(ctx).removedPaths.get(0), src.getAbsolutePath(), "索引移除的是原路径");
+            check(IndexStore.get(ctx).persistCount > 0, "索引已 persist");
+            check(Ui.toasted("已移入回收站 1 项"), "toast 报告成功 1 项");
+            check(!Ui.toasted("失败"), "无失败提示");
+        } finally {
+            tearDown();
+        }
+    }
+
+    private void group2_duplicateNames() throws Exception {
+        nextGroup("移入：同名文件两次不互相覆盖");
+        setUp();
+        try {
+            File a = fileIn(internal, "Docs/a.txt");
+            moveToAsync(java.util.Collections.singletonList(a), new CountDownLatch(1), "moveTo 第一次");
+
+            File b = fileIn(internal, "Docs/a.txt"); // 同名新文件
+            moveToAsync(java.util.Collections.singletonList(b), new CountDownLatch(1), "moveTo 第二次");
+
+            File[] trashed = trashDir(internal).listFiles();
+            eq(trashed == null ? 0 : trashed.length, 2, "回收站里两个文件");
+            eq(ctx.trashStore.size(), 2, "两条记录");
+            if (trashed != null) {
+                boolean bothRecorded = true;
+                for (File f : trashed) {
+                    if (!ctx.trashStore.containsKey(f.getName())) {
+                        bothRecorded = false;
+                    }
+                }
+                check(bothRecorded, "每个回收站文件都有对应记录（uniqueTarget 防覆盖）");
+            }
+        } finally {
+            tearDown();
+        }
+    }
+
+    private void group3_directory() throws Exception {
+        nextGroup("移入：整个目录连子文件一起进回收站");
+        setUp();
+        try {
+            File dir = dirIn(internal, "Projects/老项目");
+            fileIn(new File(dir, "子目录"), "readme.txt");
+            fileIn(dir, "b.txt");
+            moveToAsync(java.util.Collections.singletonList(dir), new CountDownLatch(1), "moveTo 目录");
+
+            check(!dir.exists(), "原目录已离开");
+            File trashed = trashDir(internal).listFiles()[0];
+            check(trashed.isDirectory(), "回收站里是目录");
+            eq(new File(trashed, "b.txt").exists(), true, "子文件跟着进来了");
+            eq(Trash.items(ctx).size(), 1, "一条记录");
+        } finally {
+            tearDown();
+        }
+    }
+
+    private void group4_noopAndOutside() throws Exception {
+        nextGroup("移入：空列表/null/不存在文件/存储根外");
+        setUp();
+        try {
+            Trash.moveTo(ctx, new ArrayList<File>(), null);
+            eq(ctx.trashStore.size(), 0, "空列表：无记录");
+            eq(Ui.TOASTS.size(), 0, "空列表：无 toast");
+            check(Trash.items(ctx).isEmpty(), "空列表：items 为空");
+
+            Trash.moveTo(ctx, null, null);
+            eq(Ui.TOASTS.size(), 0, "null 列表：无 toast");
+
+            List<File> ghost = new ArrayList<>();
+            ghost.add(new File(internal, "没有这个文件.txt"));
+            moveToAsync(ghost, new CountDownLatch(1), "moveTo 幽灵文件");
+            eq(ctx.trashStore.size(), 0, "幽灵文件：无记录");
+
+            // 存储根外（tmp 根本身不在任何卷下）：dirFor 返回 null → failed
+            File outside = fileIn(tmp, "outside.txt");
+            List<File> out = new ArrayList<>();
+            out.add(outside);
+            moveToAsync(out, new CountDownLatch(1), "moveTo 根外文件");
+            check(outside.exists(), "根外文件保留原位");
+            eq(ctx.trashStore.size(), 0, "根外文件：无记录");
+            check(Ui.toasted("1 项失败"), "toast 报告失败 1 项");
+        } finally {
+            tearDown();
+        }
+    }
+
+    private void group5_twoVolumes() throws Exception {
+        nextGroup("双卷：各卷文件进各卷回收站");
+        setUp();
+        try {
+            File inA = fileIn(internal, "a.txt");
+            File inB = fileIn(sd, "DCIM/b.jpg");
+            List<File> files = new ArrayList<>();
+            files.add(inA);
+            files.add(inB);
+            moveToAsync(files, new CountDownLatch(1), "moveTo 双卷");
+
+            eq(trashDir(internal).listFiles().length, 1, "内部存储回收站 1 个");
+            eq(trashDir(sd).listFiles().length, 1, "存储卡回收站 1 个");
+            eq(ctx.trashStore.size(), 2, "两条记录");
+            File sdTrashed = trashDir(sd).listFiles()[0];
+            check(ctx.trashStore.get(sdTrashed.getName())
+                    .startsWith(inB.getAbsolutePath() + "\t"), "SD 文件的记录指向 SD 原路径");
+        } finally {
+            tearDown();
+        }
+    }
+
+    private void group6_itemsParsing() throws Exception {
+        nextGroup("记录解析：倒序、损坏记录也要列出来");
+        setUp();
+        try {
+            File a = fileIn(internal, "a.txt");
+            File b = fileIn(internal, "b.txt");
+            moveToAsync(java.util.Collections.singletonList(a), new CountDownLatch(1), "moveTo a");
+            Thread.sleep(5); // 保证删除时间可区分
+            moveToAsync(java.util.Collections.singletonList(b), new CountDownLatch(1), "moveTo b");
+
+            List<Trash.Item> items = Trash.items(ctx);
+            eq(items.size(), 2, "两条记录");
+            check(items.get(0).deletedAt >= items.get(1).deletedAt, "按删除时间倒序");
+            eq(items.get(0).originalPath, b.getAbsolutePath(), "新删的在前，路径解析正确");
+
+            // 损坏记录：缺时间戳 → 仍列出（deletedAt=0），不能变成看不见的僵尸
+            ctx.trashStore.put("broken_name", "只有路径没有时间戳");
+            List<Trash.Item> after = Trash.items(ctx);
+            eq(after.size(), 3, "损坏记录也列出");
+            boolean foundBroken = false;
+            for (Trash.Item it : after) {
+                if (it.trashName.equals("broken_name")) {
+                    foundBroken = true;
+                    eq(it.originalPath, "只有路径没有时间戳", "损坏记录 path 段解析");
+                    eq(it.deletedAt, 0L, "损坏记录时间戳为 0");
+                }
+            }
+            check(foundBroken, "损坏记录在列表中");
+        } finally {
+            tearDown();
+        }
+    }
+
+    private void group7_orphans() throws Exception {
+        nextGroup("孤儿：识别、原名反推、排序、已登记剔除");
+        setUp();
+        try {
+            File t = trashDir(internal);
+            check(t.mkdirs(), "回收站目录");
+            fileWrite(new File(t, "1700000000000_报告.docx"));
+            fileWrite(new File(t, "1700000000000_1_报告.docx"));   // 冲突序号段：保留不剥
+            fileWrite(new File(t, "2023年报.pdf"));                 // 无时间戳前缀
+            fileWrite(new File(t, "1234_短前缀.txt"));              // 前缀不足 13 位
+            fileWrite(new File(t, "17000abc0000_非数字.txt"));      // 前缀非纯数字
+            check(trashDir(sd).mkdirs(), "SD 回收站目录");
+            fileWrite(new File(trashDir(sd), "1700000000001_卡上照片.jpg"));
+
+            // 已登记项不算孤儿
+            fileWrite(new File(t, "1690000000000_已登记.txt"));
+            ctx.trashStore.put("1690000000000_已登记.txt", "/x/y/已登记.txt\t1690000000000");
+
+            List<Trash.Orphan> orphans = Trash.orphans(ctx);
+            eq(orphans.size(), 6, "6 个孤儿（5 内部 + 1 SD）");
+
+            boolean stripped = false, keptSerial = false, noPrefix = false, shortPrefix = false,
+                    nonDigits = false, sdFound = false, recordedExcluded = true;
+            for (Trash.Orphan o : orphans) {
+                if (o.trashName.equals("1700000000000_报告.docx")) {
+                    stripped = o.originalName.equals("报告.docx");
+                    eq(o.rootLabel, "内部存储", "卷标来自 StorageRoots");
+                    eq(o.rootDir, internal, "恢复落点是所在存储根");
+                } else if (o.trashName.equals("1700000000000_1_报告.docx")) {
+                    keptSerial = o.originalName.equals("1_报告.docx");
+                } else if (o.trashName.equals("2023年报.pdf")) {
+                    noPrefix = o.originalName.equals("2023年报.pdf");
+                } else if (o.trashName.equals("1234_短前缀.txt")) {
+                    shortPrefix = o.originalName.equals("1234_短前缀.txt");
+                } else if (o.trashName.equals("17000abc0000_非数字.txt")) {
+                    nonDigits = o.originalName.equals("17000abc0000_非数字.txt");
+                } else if (o.trashName.equals("1700000000001_卡上照片.jpg")) {
+                    sdFound = o.rootLabel.equals("SD 卡") && o.rootDir.equals(sd);
+                } else if (o.trashName.equals("1690000000000_已登记.txt")) {
+                    recordedExcluded = false;
+                }
+            }
+            check(stripped, "13 位时间戳前缀剥掉");
+            check(keptSerial, "冲突序号段保留（不猜着剥）");
+            check(noPrefix, "无前缀名字原样保留");
+            check(shortPrefix, "不足 13 位的数字前缀不剥");
+            check(nonDigits, "非纯数字前缀不剥");
+            check(sdFound, "SD 卷孤儿正确归属");
+            check(recordedExcluded, "已登记名字不算孤儿");
+
+            // 排序：名字倒序（等长时间戳即时间倒序）
+            check(orphans.get(0).trashName.compareTo(
+                    orphans.get(orphans.size() - 1).trashName) > 0, "孤儿按名字倒序");
+
+            // 孤儿只读不写：扫描前后回收站目录内容一致
+            // （目录里 6 个文件：5 个孤儿 + 1 个已登记）
+            eq(trashDir(internal).listFiles().length, 6, "扫描不动文件");
+        } finally {
+            tearDown();
+        }
+    }
+
+    private void group8_restore() throws Exception {
+        nextGroup("恢复：原位、避让、源丢失、卷拔出、坏路径");
+        setUp();
+        try {
+            // 1) 正常恢复
+            File src = fileIn(internal, "Docs/报告.docx");
+            moveToAsync(java.util.Collections.singletonList(src), new CountDownLatch(1), "moveTo 恢复用");
+            Trash.Item item = Trash.items(ctx).get(0);
+            restoreAsync(item, new CountDownLatch(1), "restore 正常");
+            check(src.exists(), "文件回到原位");
+            eq(ctx.trashStore.size(), 0, "记录已删");
+            check(!new File(trashDir(internal), item.trashName).exists(), "回收站里没了");
+            eq(IndexStore.get(ctx).addedSubtrees.get(0), src.getAbsolutePath(), "索引补登恢复后路径");
+            check(Ui.toasted("已恢复 报告.docx"), "toast 报告恢复");
+
+            // 2) 原位被占用 → 「(恢复)」插在扩展名之前
+            File src2 = fileIn(internal, "Docs/合同.pdf");
+            moveToAsync(java.util.Collections.singletonList(src2), new CountDownLatch(1), "moveTo 避让用");
+            fileIn(internal, "Docs/合同.pdf"); // 占住原位
+            Trash.Item item2 = Trash.items(ctx).get(0);
+            restoreAsync(item2, new CountDownLatch(1), "restore 避让");
+            check(new File(internal, "Docs/合同 (恢复).pdf").exists(), "避让名=(恢复) 在扩展名前");
+            check(new File(internal, "Docs/合同.pdf").exists(), "占位文件没被动");
+            eq(ctx.trashStore.size(), 0, "避让成功也删记录");
+
+            // 3) 目录恢复避让：后缀在尾部
+            File dir = dirIn(internal, "备份");
+            moveToAsync(java.util.Collections.singletonList(dir), new CountDownLatch(1), "moveTo 目录避让用");
+            dirIn(internal, "备份");
+            Trash.Item item3 = Trash.items(ctx).get(0);
+            restoreAsync(item3, new CountDownLatch(1), "restore 目录避让");
+            check(new File(internal, "备份 (恢复)").isDirectory(), "目录避让=(恢复) 在尾部");
+
+            // 4) 源丢失 → 删记录（幽灵清理），toast 说清
+            File ghost = fileIn(internal, "ghost.txt");
+            moveToAsync(java.util.Collections.singletonList(ghost), new CountDownLatch(1), "moveTo 幽灵恢复用");
+            Trash.Item item4 = Trash.items(ctx).get(0);
+            check(new File(trashDir(internal), item4.trashName).delete(), "手工删回收站实体");
+            restoreAsync(item4, new CountDownLatch(1), "restore 源丢失");
+            eq(ctx.trashStore.size(), 0, "源丢失：记录一并删掉");
+            check(Ui.toasted("文件可能已被清除"), "toast 说明源丢失");
+
+            // 5) 卷拔出 → 保留记录，绝不变成孤儿（先插卡移入，再拔卡恢复）
+            setRoots(true, true);
+            File sdFile = fileIn(sd, "卡/照片.jpg");
+            moveToAsync(java.util.Collections.singletonList(sdFile), new CountDownLatch(1), "moveTo SD");
+            eq(trashDir(sd).listFiles().length, 1, "SD 文件已移入");
+            setRoots(true, false); // 拔卡
+            Trash.Item item5 = null;
+            for (Trash.Item it : Trash.items(ctx)) {
+                if (it.originalPath.equals(sdFile.getAbsolutePath())) {
+                    item5 = it;
+                }
+            }
+            check(item5 != null, "SD 记录可取到");
+            final int before = ctx.trashStore.size();
+            restoreAsync(item5, new CountDownLatch(1), "restore 卷拔出");
+            eq(ctx.trashStore.size(), before, "卷拔出：记录保留");
+            check(Ui.toasted("原存储卷未就绪"), "toast 提示卷未就绪");
+            eq(Trash.orphans(ctx).size(), 0, "卷拔出不会把文件变成孤儿（记录还在）");
+
+            // 6) 损坏记录（空原路径）恢复：不崩、记录保留
+            ctx.trashStore.put("1700000000000_坏记录.txt", "\t1700000000000");
+            fileWrite(new File(trashDir(internal), "1700000000000_坏记录.txt"));
+            Trash.Item brokenItem = null;
+            for (Trash.Item it : Trash.items(ctx)) {
+                if (it.trashName.equals("1700000000000_坏记录.txt")) {
+                    brokenItem = it;
+                }
+            }
+            check(brokenItem != null, "坏记录可取到");
+            restoreAsync(brokenItem, new CountDownLatch(1), "restore 坏记录");
+            check(Ui.toasted("恢复失败"), "坏记录恢复失败有提示");
+            check(ctx.trashStore.containsKey("1700000000000_坏记录.txt"), "坏记录保留（文件不失联）");
+        } finally {
+            tearDown();
+        }
+    }
+
+    private void group9_restoreOrphan() throws Exception {
+        nextGroup("孤儿恢复：落存储根根目录、重名避让、源丢失");
+        setUp();
+        try {
+            File t = trashDir(internal);
+            check(t.mkdirs(), "回收站目录");
+            File o = new File(t, "1700000000000_报告.docx");
+            fileWrite(o);
+            List<Trash.Orphan> orphans = Trash.orphans(ctx);
+            eq(orphans.size(), 1, "1 个孤儿");
+            restoreOrphanAsync(orphans.get(0), new CountDownLatch(1), "restoreOrphan 正常");
+            check(new File(internal, "报告.docx").exists(), "落到存储根根目录、原名还原");
+            check(!o.exists(), "回收站里没了");
+            check(Ui.toasted("已恢复到 内部存储"), "toast 说明落点");
+
+            // 重名避让
+            fileWrite(new File(t, "1700000000001_报告.docx"));
+            List<Trash.Orphan> again = Trash.orphans(ctx);
+            eq(again.size(), 1, "重名场景仍有 1 个孤儿");
+            restoreOrphanAsync(again.get(0), new CountDownLatch(1), "restoreOrphan 重名");
+            check(new File(internal, "报告 (恢复).docx").exists(), "重名避让、后缀在扩展名前");
+
+            // 源丢失
+            File o3 = new File(t, "1700000000002_没了.txt");
+            fileWrite(o3);
+            List<Trash.Orphan> third = Trash.orphans(ctx);
+            eq(third.size(), 1, "源丢失场景 1 个孤儿");
+            check(o3.delete(), "手工删孤儿实体");
+            restoreOrphanAsync(third.get(0), new CountDownLatch(1), "restoreOrphan 源丢失");
+            check(Ui.toasted("文件可能已被移除"), "源丢失有提示");
+        } finally {
+            tearDown();
+        }
+    }
+
+    private void group10_deleteForever() throws Exception {
+        nextGroup("彻底删除：正常、幽灵记录、卷拔出；孤儿删除");
+        setUp();
+        try {
+            File src = fileIn(internal, "机密.txt");
+            moveToAsync(java.util.Collections.singletonList(src), new CountDownLatch(1), "moveTo 删除用");
+            Trash.Item item = Trash.items(ctx).get(0);
+            deleteForeverAsync(item, new CountDownLatch(1), "deleteForever 正常");
+            eq(ctx.trashStore.size(), 0, "文件与记录都没了");
+            check(!Ui.toasted("删除失败"), "成功无失败提示");
+
+            // 幽灵记录：文件早没了 → 记录顺手清掉
+            // （原路径必须在已挂载卷下，trashFile 才可解析；卷外的路径按「卷不可用」保守保留）
+            ctx.trashStore.put("1699999999999_幽灵.txt",
+                    new File(internal, "幽灵.txt").getAbsolutePath() + "\t1699999999999");
+            Trash.Item ghost = null;
+            for (Trash.Item it : Trash.items(ctx)) {
+                if (it.trashName.equals("1699999999999_幽灵.txt")) {
+                    ghost = it;
+                }
+            }
+            deleteForeverAsync(ghost, new CountDownLatch(1), "deleteForever 幽灵");
+            eq(ctx.trashStore.size(), 0, "幽灵记录被清掉");
+
+            // 卷拔出 → 删不掉、记录保留
+            setRoots(true, true);
+            File sdFile = fileIn(sd, "x.jpg");
+            moveToAsync(java.util.Collections.singletonList(sdFile), new CountDownLatch(1), "moveTo SD 删除用");
+            setRoots(true, false);
+            Trash.Item sdItem = null;
+            for (Trash.Item it : Trash.items(ctx)) {
+                if (it.originalPath.equals(sdFile.getAbsolutePath())) {
+                    sdItem = it;
+                }
+            }
+            deleteForeverAsync(sdItem, new CountDownLatch(1), "deleteForever 卷拔出");
+            eq(ctx.trashStore.size(), 1, "卷拔出：记录保留");
+            check(Ui.toasted("删除失败"), "toast 报失败");
+
+            // 孤儿删除
+            File t = trashDir(internal);
+            File o = new File(t, "1700000000000_孤儿.bin");
+            fileWrite(o);
+            List<Trash.Orphan> orphans = Trash.orphans(ctx);
+            eq(orphans.size(), 1, "1 个孤儿");
+            deleteOrphanAsync(orphans.get(0), new CountDownLatch(1), "deleteOrphan");
+            check(!o.exists(), "孤儿实体删除");
+        } finally {
+            tearDown();
+        }
+    }
+
+    private void group11_empty() throws Exception {
+        nextGroup("清空：全清含孤儿、失败计数不大于实际残留、空站无提示");
+        setUp();
+        try {
+            File src = fileIn(internal, "记.txt");
+            moveToAsync(java.util.Collections.singletonList(src), new CountDownLatch(1), "moveTo 清空用");
+            File t = trashDir(internal);
+            fileWrite(new File(t, "1700000000000_孤儿.txt"));
+            File orphanDir = new File(t, "1700000000001_孤儿目录");
+            check(orphanDir.mkdirs(), "目录孤儿建好");
+            fileIn(orphanDir, "child.txt");
+
+            emptyAsync(new CountDownLatch(1), "empty 全清");
+            eq(t.listFiles().length, 0, "回收站目录空（含孤儿）");
+            eq(ctx.trashStore.size(), 0, "记录全删");
+            check(!Ui.toasted("未能清除"), "全成功无失败提示");
+            eq(Trash.count(ctx), 0, "count 归零");
+
+            // 失败场景：Windows 上被进程打开的文件删不掉（平台可靠的负例）
+            File stubborn = new File(t, "1699999999998_顽固目录");
+            check(stubborn.mkdirs(), "顽固目录建好");
+            File child = new File(stubborn, "child.txt");
+            FileOutputStream lock = new FileOutputStream(child);
+            lock.write('x');
+            lock.flush(); // 故意不关流
+
+            emptyAsync(new CountDownLatch(1), "empty 失败");
+            int left = t.listFiles() == null ? 0 : t.listFiles().length;
+            boolean stubbornAlive = stubborn.exists();
+            if (stubbornAlive) {
+                // 失败场景成立：断言 toast 计数 ≤ 实际残留（防双计）
+                check(Ui.toasted("未能清除"), "有残留必有失败提示");
+                String toast = "";
+                for (String s : Ui.TOASTS) {
+                    if (s.contains("未能清除")) {
+                        toast = s;
+                    }
+                }
+                int claimed = Integer.parseInt(toast.substring(0, toast.indexOf(' ')));
+                check(claimed <= left, "失败计数 ≤ 实际残留（不双计）");
+            } else {
+                // 平台允许删打开中的文件（如 Linux）：删光也算对
+                check(left == 0, "平台差异下删光，不算错");
+            }
+            //noinspection ResultOfMethodCallIgnored
+            lock.close();
+
+            // 空站清空：无 toast
+            Ui.resetToasts();
+            emptyAsync(new CountDownLatch(1), "empty 空站");
+            eq(Ui.TOASTS.size(), 0, "空站清空无提示");
+        } finally {
+            tearDown();
+        }
+    }
+
+    private void group12_purgeExpired() throws Exception {
+        nextGroup("60 天清理：过期删、未过期留、损坏与孤儿不动、卷拔出留");
+        setUp();
+        try {
+            long now = System.currentTimeMillis();
+            File old = fileIn(internal, "旧文件.txt");
+            moveToAsync(java.util.Collections.singletonList(old), new CountDownLatch(1), "moveTo 过期用");
+            String oldName = trashDir(internal).listFiles()[0].getName();
+            // 改成 61 天前
+            ctx.trashStore.put(oldName, old.getAbsolutePath() + "\t" + (now - 61L * 86400000L));
+
+            File fresh = fileIn(internal, "新文件.txt");
+            moveToAsync(java.util.Collections.singletonList(fresh), new CountDownLatch(1), "moveTo 新鲜用");
+
+            // 损坏记录 + 孤儿：都不许被动
+            ctx.trashStore.put("broken", "路径\t不是数字");
+            File orphan = new File(trashDir(internal), "1700000000000_孤儿.txt");
+            fileWrite(orphan);
+
+            Trash.purgeExpired(ctx);
+            until("purge 完成", new Callable<Boolean>() {
+                @Override
+                public Boolean call() {
+                    return !ctx.trashStore.containsKey(oldName);
+                }
+            });
+            check(!old.exists(), "过期文件已删");
+            check(!ctx.trashStore.containsKey(oldName), "过期记录已删");
+            // fresh 移入后原位本来就没有了：要查的是回收站里的实体与记录都还在
+            String freshKey = trashKeyOf(fresh);
+            check(!freshKey.isEmpty(), "未过期记录保留");
+            check(new File(trashDir(internal), freshKey).exists(), "未过期文件保留在回收站");
+            check(ctx.trashStore.containsKey("broken"), "损坏记录保留");
+            check(orphan.exists(), "孤儿不动（无记录不参与清理）");
+
+            // 卷拔出的过期记录保留
+            setRoots(true, true);
+            File sdFile = fileIn(sd, "卡上.txt");
+            moveToAsync(java.util.Collections.singletonList(sdFile), new CountDownLatch(1), "moveTo SD 过期用");
+            String sdTrashName = trashDir(sd).listFiles()[0].getName();
+            ctx.trashStore.put(sdTrashName, sdFile.getAbsolutePath() + "\t"
+                    + (now - 61L * 86400000L));
+            setRoots(true, false); // 拔卡
+            Trash.purgeExpired(ctx);
+            Thread.sleep(500); // 无回调，给足后台时间（操作量极小）
+            check(ctx.trashStore.containsKey(sdTrashName), "卷拔出：过期记录保留，等卡回来再清");
+        } finally {
+            tearDown();
+        }
+    }
+
+    private void group13_daysLeftAndCount() throws Exception {
+        nextGroup("天数边界与总数：60/1/0、count 含孤儿");
+        // daysLeft 纯时间运算，无需文件环境
+        long now = System.currentTimeMillis();
+        long day = 86400000L;
+        eq(new Trash.Item("a", "/p/a", now).daysLeft(), 60L, "刚删=剩 60 天");
+        eq(new Trash.Item("b", "/p/b", now - 59L * day - 3600000L).daysLeft(), 1L,
+                "59 天+1 小时前=剩 1 天（不足一天进一）");
+        eq(new Trash.Item("c", "/p/c", now - 60L * day).daysLeft(), 0L, "满 60 天=0（已过期）");
+        eq(new Trash.Item("d", "/p/d", now - 61L * day).daysLeft(), 0L, "超期=0");
+        eq(new Trash.Item("e", "/p/e", 0L).daysLeft(), 0L, "损坏时间戳=0");
+
+        // count：记录 + 孤儿
+        setUp();
+        try {
+            File src = fileIn(internal, "x.txt");
+            moveToAsync(java.util.Collections.singletonList(src), new CountDownLatch(1), "moveTo count 用");
+            fileWrite(new File(trashDir(internal), "1700000000000_孤儿.txt"));
+            eq(Trash.count(ctx), 2, "count=记录1+孤儿1");
+        } finally {
+            tearDown();
+        }
+    }
+}
