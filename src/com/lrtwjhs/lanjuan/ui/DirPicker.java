@@ -160,7 +160,7 @@ public final class DirPicker {
         final LinearLayout upButton = new LinearLayout(activity);
         upButton.setOrientation(LinearLayout.HORIZONTAL);
         upButton.setGravity(Gravity.CENTER_VERTICAL);
-        upButton.setMinimumHeight(dp(activity, 47));
+        upButton.setMinimumHeight(dp(activity, 41));
         upButton.setPadding(dp(activity, 8), 0, dp(activity, 8), 0);
         upButton.setClickable(true);
         upButton.setFocusable(true);
@@ -183,7 +183,7 @@ public final class DirPicker {
         LinearLayout newFolder = new LinearLayout(activity);
         newFolder.setOrientation(LinearLayout.HORIZONTAL);
         newFolder.setGravity(Gravity.CENTER_VERTICAL);
-        newFolder.setMinimumHeight(dp(activity, 47));
+        newFolder.setMinimumHeight(dp(activity, 41));
         newFolder.setPadding(dp(activity, 8), 0, dp(activity, 8), 0);
         newFolder.setClickable(true);
         newFolder.setFocusable(true);
@@ -213,9 +213,10 @@ public final class DirPicker {
         nav.addView(new View(activity), new LinearLayout.LayoutParams(0, 1, 1f));
         nav.addView(newFolder, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        // 导航行 47→41dp：行内文字上下各 15dp 的居中留白是两个间距的主要来源，压薄行高才能同时收紧上下两处
         LinearLayout.LayoutParams navParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 47));
-        navParams.topMargin = dp(activity, 2);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 41));
+        navParams.topMargin = 0;
         card.addView(nav, navParams);
 
         int screenHeightDp = Math.round(activity.getResources().getDisplayMetrics().heightPixels
@@ -259,6 +260,8 @@ public final class DirPicker {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 20), Gravity.BOTTOM);
         fadeParams.leftMargin = dp(activity, 5);
         fadeParams.rightMargin = dp(activity, 12);
+        // 让出底部 2dp：渐隐末端是不透明的卡片白，贴到最底会把容器 1dp 下边框整条盖掉
+        fadeParams.bottomMargin = dp(activity, 2);
         listWrap.addView(fade, fadeParams);
 
         final ScrollRail rail = new ScrollRail(activity, list);
@@ -272,8 +275,8 @@ public final class DirPicker {
         LinearLayout.LayoutParams listParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 maxRows * dp(activity, ROW_DP) + dp(activity, LIST_GAP_DP));
-        // 导航行到列表的间距：10dp 在真机上显得空（含 47dp 行内居中留白后视觉约 25dp），收到 4dp
-        listParams.topMargin = dp(activity, 4);
+        // 导航行到列表的间距：10dp 在真机上显得空（含行内居中留白后视觉约 25dp），收到 2dp
+        listParams.topMargin = dp(activity, 2);
         card.addView(listWrap, listParams);
 
         final BaseAdapter adapter = new BaseAdapter() {
