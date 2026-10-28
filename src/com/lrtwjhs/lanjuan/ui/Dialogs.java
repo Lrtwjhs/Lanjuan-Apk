@@ -3,9 +3,11 @@ package com.lrtwjhs.lanjuan.ui;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.text.InputFilter;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -20,10 +22,13 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.PopupWindow;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.lrtwjhs.lanjuan.R;
+
+import java.util.Locale;
 
 /**
  * 统一的对话框封装：选项列表、文字输入、确认与信息提示。
@@ -423,6 +428,215 @@ public final class Dialogs {
                 }
             }
         });
+    }
+
+    /** 带类型下拉的输入回调：拿到名称与后缀，由调用方决定怎么拼 */
+    public interface TypedInputHandler {
+        boolean onInput(String name, String ext);
+    }
+
+    /**
+     * 单行输入 + 右侧类型下拉，名称与后缀在一张卡片里一次填完。
+     * 早先是「先弹类型清单、再弹输入框」两级，选完类型才发现名字要改，得退回去重来。
+     * typeLabels 是下拉里的完整条目（如「TXT　纯文本」），typeExts 与之一一对应；
+     * 按钮上只放后缀本身，横向空间留给输入框。
+     */
+    public static void inputWithType(Activity activity, String title, String initial, String hint,
+                                     final String[] typeLabels, final String[] typeExts,
+                                     int initialIndex, int maxLength,
+                                     final TypedInputHandler handler) {
+        if (typeLabels == null || typeExts == null || typeExts.length == 0
+                || typeLabels.length != typeExts.length) {
+            return;
+        }
+        final Card card = card(activity, title, true);
+        // 当前项放在单元素数组里：匿名内部类要改它，而索引本身不必是成员
+        final int[] picked = {Math.max(0, Math.min(initialIndex, typeExts.length - 1))};
+
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rowParams.setMarginStart(Ui.dp(activity, 22));
+        rowParams.setMarginEnd(Ui.dp(activity, 22));
+        rowParams.bottomMargin = Ui.dp(activity, 18);
+        card.column.addView(row, rowParams);
+
+        final EditText edit = new EditText(activity);
+        edit.setSingleLine(true);
+        edit.setText(initial);
+        edit.setHint(hint);
+        edit.setSelection(edit.getText().length());
+        edit.setTextSize(15);
+        edit.setTextColor(color(activity, R.color.ink));
+        edit.setHintTextColor(color(activity, R.color.ink3));
+        edit.setBackground(Ui.roundRect(activity, color(activity, R.color.card), 10,
+                color(activity, R.color.line), 1f));
+        edit.setMinHeight(Ui.dp(activity, 46));
+        edit.setPadding(Ui.dp(activity, 12), Ui.dp(activity, 12),
+                Ui.dp(activity, 12), Ui.dp(activity, 12));
+        if (maxLength > 0) {
+            edit.setFilters(new InputFilter[]{new InputFilter.LengthFilter(maxLength)});
+        }
+        row.addView(edit, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        final TextView picker = new TextView(activity);
+        picker.setText(suffixLabel(typeExts[picked[0]]));
+        picker.setTextSize(14);
+        picker.setTextColor(color(activity, R.color.ink));
+        picker.setGravity(Gravity.CENTER);
+        picker.setSingleLine(true);
+        // 与输入框同款描边圆角；点击反馈用圆角 ripple，selectableItemBackground 会盖掉描边
+        picker.setBackground(new RippleDrawable(ColorStateList.valueOf(0x1F1F2421),
+                Ui.roundRect(activity, color(activity, R.color.card), 10,
+                        color(activity, R.color.line), 1f),
+                Ui.roundRect(activity, color(activity, R.color.card), 10,
+                        color(activity, R.color.line), 1f)));
+        LinearLayout.LayoutParams pickerParams = new LinearLayout.LayoutParams(
+                Ui.dp(activity, 84), Ui.dp(activity, 46));
+        pickerParams.setMarginStart(Ui.dp(activity, 8));
+        row.addView(picker, pickerParams);
+
+        picker.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showTypePopup(activity, picker, typeLabels, typeExts, picked[0],
+                        new Chooser() {
+                            @Override
+                            public void onChosen(int index) {
+                                picked[0] = index;
+                                picker.setText(suffixLabel(typeExts[index]));
+                                // 选完把焦点交回输入框，接着打字，不用再点一次
+                                edit.requestFocus();
+                                edit.post(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        InputMethodManager imm = (InputMethodManager) edit
+                                                .getContext()
+                                                .getSystemService(Context.INPUT_METHOD_SERVICE);
+                                        if (imm != null) {
+                                            imm.showSoftInput(edit,
+                                                    InputMethodManager.SHOW_IMPLICIT);
+                                        }
+                                    }
+                                });
+                            }
+                        });
+            }
+        });
+
+        addDivider(activity, card.column);
+
+        LinearLayout btnRow = new LinearLayout(activity);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        TextView cancel = action(activity, "取消", color(activity, R.color.vermilion));
+        cancel.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                card.dialog.dismiss();
+            }
+        });
+        btnRow.addView(cancel, new LinearLayout.LayoutParams(0, Ui.dp(activity, ROW_HEIGHT), 1f));
+
+        View btnSplit = new View(activity);
+        btnSplit.setBackgroundColor(color(activity, R.color.lineSoft));
+        btnRow.addView(btnSplit, new LinearLayout.LayoutParams(
+                Ui.dp(activity, 1), Ui.dp(activity, ROW_HEIGHT)));
+
+        TextView ok = action(activity, "确定", color(activity, R.color.ink));
+        ok.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                // 校验不过就留着，输入内容不清空
+                if (handler.onInput(edit.getText().toString(), typeExts[picked[0]])) {
+                    card.dialog.dismiss();
+                }
+            }
+        });
+        btnRow.addView(ok, new LinearLayout.LayoutParams(0, Ui.dp(activity, ROW_HEIGHT), 1f));
+
+        card.column.addView(btnRow, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        show(activity, card);
+
+        edit.requestFocus();
+        edit.post(new Runnable() {
+            @Override
+            public void run() {
+                InputMethodManager imm = (InputMethodManager) edit.getContext()
+                        .getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (imm != null) {
+                    imm.showSoftInput(edit, InputMethodManager.SHOW_IMPLICIT);
+                }
+            }
+        });
+    }
+
+    /** 类型按钮上的文字：后缀大写 + 展开箭头 */
+    private static String suffixLabel(String ext) {
+        return ext.toUpperCase(Locale.US) + "  ▾";
+    }
+
+    /**
+     * 锚在类型按钮下方的下拉清单。用 PopupWindow 而不是再开一个 Dialog：
+     * 两个 Dialog 叠加时底下那层会再压一次蒙版，画面发脏，也不像「下拉」。
+     */
+    private static void showTypePopup(final Activity activity, View anchor, String[] labels,
+                                      String[] exts, int checked, final Chooser chooser) {
+        final int rowHeight = Ui.dp(activity, 44);
+        final PopupWindow popup = new PopupWindow(activity);
+
+        LinearLayout list = new LinearLayout(activity);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(0, Ui.dp(activity, 5), 0, Ui.dp(activity, 5));
+
+        for (int i = 0; i < labels.length; i++) {
+            final int index = i;
+            boolean on = i == checked;
+
+            TextView item = new TextView(activity);
+            item.setText(labels[i]);
+            item.setTextSize(14);
+            item.setSingleLine(true);
+            item.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            item.setGravity(Gravity.CENTER_VERTICAL);
+            item.setTextColor(color(activity, on ? R.color.jade : R.color.ink));
+            item.setPadding(Ui.dp(activity, 16), 0, Ui.dp(activity, 14), 0);
+            pressable(item, activity);
+            item.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    popup.dismiss();
+                    chooser.onChosen(index);
+                }
+            });
+            list.addView(item, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, rowHeight));
+        }
+
+        ScrollView scroll = new ScrollView(activity);
+        scroll.setBackgroundResource(R.drawable.bg_dialog);
+        scroll.setClipToOutline(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.addView(list, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+
+        int width = Ui.dp(activity, 238);
+        int height = Math.min(labels.length * rowHeight + Ui.dp(activity, 10),
+                Ui.dp(activity, 330));
+        popup.setContentView(scroll);
+        popup.setWidth(width);
+        popup.setHeight(height);
+        popup.setFocusable(true);
+        popup.setOutsideTouchable(true);
+        // 背景不设成透明 drawable，点外部就不会收起（PopupWindow 的老毛病）
+        popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        popup.setElevation(Ui.dp(activity, 10));
+        // 右对齐到锚点，向左展开，避免超出屏幕右边
+        popup.showAsDropDown(anchor, anchor.getWidth() - width, Ui.dp(activity, 6));
     }
 
     /** 顶部搜索浮层的回调：拿到关键词后交给搜索页 */

@@ -58,18 +58,6 @@ public final class FileOps {
             "java", "kt", "js", "ts", "py", "c", "cpp", "go", "sh", "sql", "css",
             "svg", "zip"};
 
-    private static final int[] NEW_FILE_ICONS = {
-            R.drawable.ic_kind_doc, R.drawable.ic_kind_doc, R.drawable.ic_kind_doc,
-            R.drawable.ic_kind_doc, R.drawable.ic_kind_doc, R.drawable.ic_kind_doc,
-            R.drawable.ic_kind_doc, R.drawable.ic_kind_doc, R.drawable.ic_kind_doc,
-            R.drawable.ic_kind_doc, R.drawable.ic_kind_doc, R.drawable.ic_kind_doc,
-            R.drawable.ic_kind_doc,
-            R.drawable.ic_kind_code, R.drawable.ic_kind_code, R.drawable.ic_kind_code,
-            R.drawable.ic_kind_code, R.drawable.ic_kind_code, R.drawable.ic_kind_code,
-            R.drawable.ic_kind_code, R.drawable.ic_kind_code, R.drawable.ic_kind_code,
-            R.drawable.ic_kind_code, R.drawable.ic_kind_code,
-            R.drawable.ic_kind_image, R.drawable.ic_kind_archive};
-
     private FileOps() {
     }
 
@@ -276,30 +264,16 @@ public final class FileOps {
     }
 
     /**
-     * 在 parent 下新建空文件：先选类型定后缀，再输名称。
-     * 早先是让用户自己打「名称（含扩展名）」，实际输入时后缀漏写、写成大写、写成中文标点的
-     * 都很常见，建出来的文件既不被本 App 归类、也调不起能打开它的 App，所以改由类型定后缀。
+     * 在 parent 下新建空文件：名称与类型在同一张卡片里填，后缀由右侧下拉的类型决定。
+     * 早先是让用户自己打「名称（含扩展名）」，后缀漏写、写成大写、写成中文标点的都很常见，
+     * 建出来的文件既不被本 App 归类、也调不起能打开它的 App，所以改由类型定后缀。
      */
     public static void newFile(final Activity activity, final File parent, final Done done) {
-        Dialogs.menu(activity, "新建文件", NEW_FILE_LABELS, NEW_FILE_ICONS,
-                new Dialogs.Chooser() {
+        Dialogs.inputWithType(activity, "新建文件", "", "文件名称",
+                NEW_FILE_LABELS, NEW_FILE_EXTS, 0, NAME_MAX,
+                new Dialogs.TypedInputHandler() {
                     @Override
-                    public void onChosen(int index) {
-                        if (index < 0 || index >= NEW_FILE_EXTS.length) {
-                            return;
-                        }
-                        promptFileName(activity, parent, NEW_FILE_EXTS[index], done);
-                    }
-                });
-    }
-
-    /** 第二步：只要名字，后缀由上一步选定的类型决定 */
-    private static void promptFileName(final Activity activity, final File parent,
-                                       final String ext, final Done done) {
-        Dialogs.input(activity, "新建 " + ext.toUpperCase(Locale.US) + " 文件",
-                "", "文件名称", NAME_MAX, new Dialogs.InputHandler() {
-                    @Override
-                    public boolean onInput(String text) {
+                    public boolean onInput(String text, String ext) {
                         String base = text.trim();
                         if (base.isEmpty()) {
                             Ui.toast(activity, "名称不能为空");
@@ -313,7 +287,7 @@ public final class FileOps {
                         String suffix = "." + ext;
                         String name = base.toLowerCase(Locale.US).endsWith(suffix)
                                 ? base : base + suffix;
-                        final File target = new File(parent, name);
+                        File target = new File(parent, name);
                         if (target.exists()) {
                             Ui.toast(activity, "同名文件或文件夹已存在");
                             return false;
