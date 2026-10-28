@@ -217,7 +217,7 @@ public final class SearchPage {
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         resultViewToggle = new ImageButton(activity);
         resultViewToggle.setImageResource(R.drawable.ic_grid);
-        resultViewToggle.setPadding(dp(9), dp(9), dp(9), dp(9));
+        resultViewToggle.setPadding(dp(7), dp(7), dp(7), dp(7));
         resultViewToggle.setScaleType(ImageView.ScaleType.FIT_CENTER);
         resultViewToggle.setContentDescription("切换列表或宫格");
         resultViewToggle.setColorFilter(color(R.color.ink2));
@@ -232,7 +232,13 @@ public final class SearchPage {
                 toggleResultView();
             }
         });
-        statusRow.addView(resultViewToggle, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        // 定案（2026-10-29）：状态行左右对称 —— 左侧「共 N 项」左 padding 18dp，
+        // 右侧外边距 11dp + 按钮内 padding 7dp = 18dp，图形右边缘与左侧文字的左边缘等距。
+        // 与本页概览「最近文件」那行同一套数值口径（那边容器自带 18dp padding，故取 −7dp）。
+        LinearLayout.LayoutParams statusToggleParams =
+                new LinearLayout.LayoutParams(dp(30), dp(30));
+        statusToggleParams.setMarginEnd(dp(11));
+        statusRow.addView(resultViewToggle, statusToggleParams);
         column.addView(statusRow, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 

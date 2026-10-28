@@ -464,7 +464,7 @@ public final class TypesPage {
         // 列表 / 四宫格切换：与详情页同一个图标语义，摆在计数右侧
         recentViewToggle = new ImageButton(activity);
         recentViewToggle.setImageResource(R.drawable.ic_grid);
-        recentViewToggle.setPadding(dp(9), dp(9), dp(9), dp(9));
+        recentViewToggle.setPadding(dp(7), dp(7), dp(7), dp(7));
         recentViewToggle.setScaleType(ImageView.ScaleType.FIT_CENTER);
         recentViewToggle.setContentDescription("切换列表或宫格");
         recentViewToggle.setColorFilter(color(R.color.ink2));
@@ -479,8 +479,14 @@ public final class TypesPage {
                 toggleRecentView();
             }
         });
-        recentHeader.addView(recentViewToggle, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        // 定案（2026-10-29）：概览这行的左右两侧严格对称 ——
+        // 左侧「最近文件」的左 padding 18dp 由 overviewBox 给出，右侧让图形右边缘也落在 18dp 上，
+        // 故取负外边距抵掉按钮内 padding 7dp；触控热区仍是 30dp，不受负边距影响。
+        // 图形视觉 16dp（30 − 7×2），比原先的 24dp 收敛，配 11sp 的分组标题才不压行。
+        LinearLayout.LayoutParams recentToggleParams =
+                new LinearLayout.LayoutParams(dp(30), dp(30));
+        recentToggleParams.setMarginEnd(dp(-7));
+        recentHeader.addView(recentViewToggle, recentToggleParams);
         overviewBox.addView(recentHeader);
 
         if (recent.isEmpty()) {
