@@ -216,7 +216,7 @@ public final class DirPicker {
         // 导航行 47→41dp：行内文字上下各 15dp 的居中留白是两个间距的主要来源，压薄行高才能同时收紧上下两处
         LinearLayout.LayoutParams navParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 41));
-        navParams.topMargin = 0;
+        navParams.topMargin = dp(activity, 1);
         card.addView(nav, navParams);
 
         int screenHeightDp = Math.round(activity.getResources().getDisplayMetrics().heightPixels
@@ -275,8 +275,8 @@ public final class DirPicker {
         LinearLayout.LayoutParams listParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 maxRows * dp(activity, ROW_DP) + dp(activity, LIST_GAP_DP));
-        // 导航行到列表的间距：10dp 在真机上显得空（含行内居中留白后视觉约 25dp），收到 2dp
-        listParams.topMargin = dp(activity, 2);
+        // 导航行到列表的间距：10dp→4dp→2dp 都偏紧，当前 3dp；上下两处各留 1dp 气口
+        listParams.topMargin = dp(activity, 3);
         card.addView(listWrap, listParams);
 
         final BaseAdapter adapter = new BaseAdapter() {
