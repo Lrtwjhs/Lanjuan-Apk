@@ -1123,29 +1123,25 @@ public final class SearchPage {
             Ui.styleChip(modeChips[i], i == mode.ordinal());
         }
         // 芯片上回显当前值，而不是只写「类型」「日期」——系统状态要看得见
-        // 「全部类型」是筛选的主入口，未筛时也垫一层淡底（grounded），免它看着像裸文字；
+        // 「全部类型」是筛选的主入口，未筛时也走生效态的藕荷深底：它该看着像枚控件，
+        // 而"筛没筛"由芯片上的字（全部类型 / 文件夹）直接说明，不靠底色深浅去区分；
         // 日期与大小两个未筛时保持白底，一排芯片才不会糊成一片
-        setFilterChip(chipType, typeKind == null ? "全部类型" : typeKind.label,
-                typeKind != null, true);
-        setFilterChip(chipDate, DATE_LABELS[dateMode], dateMode > 0, false);
-        setFilterChip(chipSize, SIZE_LABELS[sizeMode], sizeMode > 0, false);
+        setFilterChip(chipType, typeKind == null ? "全部类型" : typeKind.label, true);
+        setFilterChip(chipDate, DATE_LABELS[dateMode], dateMode > 0);
+        setFilterChip(chipSize, SIZE_LABELS[sizeMode], sizeMode > 0);
         setSortChip(SORT_LABELS[sortMode]);
     }
 
     /**
      * 筛选芯片一律走藕荷色，和「匹配」的玉青、「排序」的暖金分成三层语言。
-     * grounded：未筛时是否也垫一层淡底，目前只有「全部类型」为真。
+     * 已生效用藕荷深底深藕字；未生效退回白底描边，让"筛过"与"没筛"分开。
      */
-    private void setFilterChip(TextView chip, String value, boolean active, boolean grounded) {
+    private void setFilterChip(TextView chip, String value, boolean active) {
         chip.setText(value);
         if (active) {
             chip.setBackgroundResource(R.drawable.bg_chip_filter_on);
             chip.setTextColor(color(R.color.lilacDeep));
             tintDropdown(chip, color(R.color.lilac));
-        } else if (grounded) {
-            chip.setBackgroundResource(R.drawable.bg_chip_filter);
-            chip.setTextColor(color(R.color.ink2));
-            tintDropdown(chip, color(R.color.ink3));
         } else {
             Ui.styleChip(chip, false);
             tintDropdown(chip, color(R.color.ink3));
