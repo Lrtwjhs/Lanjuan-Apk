@@ -417,7 +417,7 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** 右上角三点：关于揽卷（标题、版本、体积、作者、用途），不带字段名，四行同字号同行距 */
+    /** 右上角三点：关于揽卷（用途、版本、体积、作者），不带字段名，四行同字号同行距 */
     private void showAbout() {
         String apkSize = "—";
         try {
@@ -425,10 +425,11 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             apkSize = "—";
         }
-        String text = "Version " + BuildInfo.APP_VER + " (" + BuildInfo.APP_CODE + ")\n"
+        // 用途打头：先说清这册是做什么的，再落版本、体积与作者
+        String text = "全盘检索、分类浏览与文件管理\n"
+                + "Version " + BuildInfo.APP_VER + " (" + BuildInfo.APP_CODE + ")\n"
                 + apkSize + "\n"
-                + BuildInfo.AUTHOR + "\n"
-                + "全盘检索、分类浏览与文件管理";
+                + BuildInfo.AUTHOR;
         Dialogs.message(this, getString(R.string.about_title), text);
     }
 
