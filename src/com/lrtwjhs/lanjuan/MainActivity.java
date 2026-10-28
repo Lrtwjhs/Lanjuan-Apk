@@ -430,8 +430,9 @@ public class MainActivity extends Activity {
                 + apkSize + "\n"
                 + BuildInfo.AUTHOR + "\n"
                 + "全盘检索、分类浏览与文件管理";
-        // 四行都是独立信息、没有字段名，行距按默认再放宽一档才不会读串
-        Dialogs.message(this, getString(R.string.about_title), text, 12);
+        // 四行都是独立信息、没有字段名，行距按默认放宽一档才不会读串；
+        // 12dp 又拉得太开，10dp 是四行纯文本的舒适值
+        Dialogs.message(this, getString(R.string.about_title), text, 10);
     }
 
     private void bindStorageCard() {
