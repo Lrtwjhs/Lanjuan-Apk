@@ -139,7 +139,15 @@ public final class SettingsPage {
         addAction(index, "重建索引", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                shell.rescan();
+                // 不动用户文件，但会清空现有索引重扫全盘，期间搜不了；误触要付一次等待，故加一道确认
+                Dialogs.confirm(activity, "重建索引？",
+                        "将清空现有索引并重新扫描全盘文件，期间无法搜索，耗时视文件数量而定。",
+                        "重建", new Runnable() {
+                            @Override
+                            public void run() {
+                                shell.rescan();
+                            }
+                        });
             }
         });
         addAction(index, "查看索引详情", new View.OnClickListener() {
