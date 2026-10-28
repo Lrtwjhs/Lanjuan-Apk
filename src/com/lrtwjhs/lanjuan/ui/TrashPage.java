@@ -371,6 +371,10 @@ public final class TrashPage {
 
     // ---------------- 视图切换 ----------------
 
+    /**
+     * 列表 ↔ 宫格：只换图标与内容。
+     * 切换结果当场就看得见，不再弹提示条——重复报一遍反而打断视线。
+     */
     private void toggleView() {
         gridMode = !gridMode;
         if (btnViewToggle != null) {
