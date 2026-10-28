@@ -9,7 +9,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 文件 / 文件夹的操作菜单，供文件页、分类页、搜索页共用，保证长按弹出同一套动作。
+ * 文件 / 文件夹的操作菜单，文件页、分类详情页、搜索页共用同一套动作。
+ *
+ * 手势分流由调用方负责，三页统一为：
+ * 文件夹 —— 单击进入下一级，长按弹此菜单；
+ * 文件   —— 单击弹此菜单，长按进多选（底部 SelectionBar）。
  *
  * Author: 一苇杭之 · Copyright @Lrtwjhs
  */
@@ -26,25 +30,18 @@ public final class FileMenu {
         void onChanged();
     }
 
+    private static final String[] ACTIONS = {
+            "打开", "重命名", "复制", "移动", "删除", "所在目录", "详细信息", "分享"};
+
     private FileMenu() {
     }
 
     public static void show(final Activity activity, final FileEntry entry, final Host host) {
-        show(activity, entry, host, null, null);
-    }
-
-    /** extraLabel 非空时在末尾追加一项动作（文件页用于保留「选择」入口） */
-    public static void show(final Activity activity, final FileEntry entry, final Host host,
-                            final String extraLabel, final Runnable extraAction) {
-        final String[] actions = extraLabel == null
-                ? new String[]{"打开", "重命名", "复制", "移动", "删除", "所在目录", "详细信息", "分享"}
-                : new String[]{"打开", "重命名", "复制", "移动", "删除", "所在目录", "详细信息", "分享", extraLabel};
-
-        Dialogs.choose(activity, entry.name, actions, -1, new Dialogs.Chooser() {
+        Dialogs.choose(activity, entry.name, ACTIONS, -1, new Dialogs.Chooser() {
             @Override
             public void onChosen(int index) {
                 final File file = new File(entry.path);
-                if (index != 0 && index != 5 && !file.exists()) {
+                if (index != 5 && !file.exists()) {
                     Ui.toast(activity, "文件已不存在，请刷新索引");
                     return;
                 }
@@ -72,9 +69,6 @@ public final class FileMenu {
                     host.onOpenFolder(entry.parentPath());
                 } else if (index == 6) {
                     FileInfo.show(activity, file);
-                } else if (extraLabel != null && index == actions.length - 1) {
-                    // 末尾追加项：「分享」恒为倒数第二项，不能写死下标 7
-                    extraAction.run();
                 } else {
                     if (entry.directory) {
                         Ui.toast(activity, "文件夹无法分享");

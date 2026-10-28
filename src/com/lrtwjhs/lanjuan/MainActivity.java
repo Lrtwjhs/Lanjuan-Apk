@@ -285,6 +285,10 @@ public class MainActivity extends Activity {
         if (currentTab == TAB_FILES && filesPage.cancelSelection()) {
             return;
         }
+        // 搜索页多选：返回先退多选，不退页
+        if (currentTab == TAB_SEARCH && searchPage.cancelSelection()) {
+            return;
+        }
         if (currentTab == TAB_FILES && filesPage.visible() && filesPage.canGoUp()) {
             filesPage.goUpOneLevel();
             return;

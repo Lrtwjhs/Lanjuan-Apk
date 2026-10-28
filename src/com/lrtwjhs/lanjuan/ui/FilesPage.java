@@ -74,8 +74,7 @@ public final class FilesPage {
     private final FileAdapter gridAdapter;
     private final List<FileEntry> current = new ArrayList<>();
     private final Set<String> selection = new LinkedHashSet<>();
-    private LinearLayout selectionBar;
-    private TextView selectionCount;
+    private SelectionBar selectionBar;
     private boolean selecting = false;
 
     private List<StorageRoots.Root> roots = new ArrayList<>();
@@ -159,7 +158,23 @@ public final class FilesPage {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         page.addView(gridView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        buildSelectionBar();
+        selectionBar = new SelectionBar(activity, new SelectionBar.Host() {
+            @Override
+            public void onAction(int action) {
+                runSelectionAction(action);
+            }
+
+            @Override
+            public void onCancel() {
+                exitSelection();
+            }
+
+            @Override
+            public void onSelectAll() {
+                selectAllEntries();
+            }
+        });
+        selectionBar.attach(page);
         page.setVisibility(View.GONE);
         contentHost.addView(page, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
@@ -446,121 +461,6 @@ public final class FilesPage {
 
     // ---------------- 多选 ----------------
 
-    private static final int ACTION_OPEN = 0;
-    private static final int ACTION_SHARE = 1;
-    private static final int ACTION_RENAME = 2;
-    private static final int ACTION_COPY = 3;
-    private static final int ACTION_MOVE = 4;
-    private static final int ACTION_DELETE = 5;
-    private static final int ACTION_INFO = 6;
-    private static final String[] ACTION_LABELS = {
-            "打开", "分享", "重命名", "复制", "移动", "删除", "信息"};
-
-    private void buildSelectionBar() {
-        selectionBar = new LinearLayout(activity);
-        selectionBar.setOrientation(LinearLayout.VERTICAL);
-        selectionBar.setBackgroundColor(activity.getResources().getColor(
-                com.lrtwjhs.lanjuan.R.color.card));
-        selectionBar.setVisibility(View.GONE);
-
-        View line = new View(activity);
-        line.setBackgroundColor(activity.getResources().getColor(
-                com.lrtwjhs.lanjuan.R.color.line));
-        selectionBar.addView(line, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(activity, 1)));
-
-        LinearLayout head = new LinearLayout(activity);
-        head.setOrientation(LinearLayout.HORIZONTAL);
-        head.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        head.setPadding(Ui.dp(activity, 16), Ui.dp(activity, 8), Ui.dp(activity, 10), 0);
-
-        selectionCount = new TextView(activity);
-        selectionCount.setTextSize(13);
-        selectionCount.setTextColor(activity.getResources().getColor(
-                com.lrtwjhs.lanjuan.R.color.ink));
-        head.addView(selectionCount, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView cancel = new TextView(activity);
-        cancel.setText("取消");
-        cancel.setTextSize(12);
-        cancel.setTextColor(activity.getResources().getColor(
-                com.lrtwjhs.lanjuan.R.color.jade));
-        cancel.setPadding(Ui.dp(activity, 10), Ui.dp(activity, 5),
-                Ui.dp(activity, 10), Ui.dp(activity, 5));
-        cancel.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                exitSelection();
-            }
-        });
-        head.addView(cancel);
-        selectionBar.addView(head);
-
-        LinearLayout row = new LinearLayout(activity);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(Ui.dp(activity, 12), Ui.dp(activity, 2), Ui.dp(activity, 12),
-                Ui.dp(activity, 8));
-        for (int i = 0; i < ACTION_LABELS.length; i++) {
-            final int action = i;
-            TextView chip = new TextView(activity);
-            chip.setText(ACTION_LABELS[i]);
-            chip.setTextSize(12);
-            chip.setSingleLine(true);
-            chip.setGravity(android.view.Gravity.CENTER);
-            chip.setPadding(Ui.dp(activity, 12), Ui.dp(activity, 6),
-                    Ui.dp(activity, 12), Ui.dp(activity, 6));
-            Ui.styleChip(chip, false);
-            if (action == ACTION_DELETE) {
-                chip.setTextColor(activity.getResources().getColor(
-                        com.lrtwjhs.lanjuan.R.color.vermilion));
-            }
-            chip.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    runSelectionAction(action);
-                }
-            });
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT);
-            if (i > 0) {
-                params.setMarginStart(Ui.dp(activity, 6));
-            }
-            row.addView(chip, params);
-        }
-
-        TextView selectAll = new TextView(activity);
-        selectAll.setText("全选");
-        selectAll.setTextSize(12);
-        selectAll.setGravity(android.view.Gravity.CENTER);
-        selectAll.setPadding(Ui.dp(activity, 12), Ui.dp(activity, 6),
-                Ui.dp(activity, 12), Ui.dp(activity, 6));
-        Ui.styleChip(selectAll, true);
-        selectAll.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                selectAllEntries();
-            }
-        });
-        LinearLayout.LayoutParams allParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        allParams.setMarginStart(Ui.dp(activity, 6));
-        row.addView(selectAll, allParams);
-
-        HorizontalScrollView scroll = new HorizontalScrollView(activity);
-        scroll.setHorizontalScrollBarEnabled(false);
-        scroll.addView(row, new HorizontalScrollView.LayoutParams(
-                HorizontalScrollView.LayoutParams.WRAP_CONTENT,
-                HorizontalScrollView.LayoutParams.WRAP_CONTENT));
-        selectionBar.addView(scroll);
-
-        FrameLayout.LayoutParams barParams = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
-        barParams.gravity = android.view.Gravity.BOTTOM;
-        page.addView(selectionBar, barParams);
-    }
-
     private void enterSelection(FileEntry entry) {
         selecting = true;
         selection.clear();
@@ -568,7 +468,7 @@ public final class FilesPage {
         updateSelectionBar();
     }
 
-    /** 文件/文件夹的操作菜单（与分类页、搜索页共用）；末尾「选择」可进入多选 */
+    /** 文件/文件夹的操作菜单（三页共用）；长按文件即可进入多选，菜单内不再单设「选择」入口 */
     private void showFileMenu(final FileEntry entry) {
         FileMenu.show(activity, entry, new FileMenu.Host() {
             @Override
@@ -584,11 +484,6 @@ public final class FilesPage {
             @Override
             public void onChanged() {
                 refresh();
-            }
-        }, "选择", new Runnable() {
-            @Override
-            public void run() {
-                enterSelection(entry);
             }
         });
     }
@@ -631,13 +526,10 @@ public final class FilesPage {
             return;
         }
         if (selecting) {
-            if (selectionBar.getVisibility() != View.VISIBLE) {
-                Ui.slideUpIn(selectionBar);
-            }
+            selectionBar.show(selection.size());
         } else {
-            Ui.slideDownOut(selectionBar);
+            selectionBar.hide();
         }
-        selectionCount.setText("已选 " + selection.size() + " 项");
         listAdapter.setSelection(selecting, selection);
         gridAdapter.setSelection(selecting, selection);
         int bottom = Ui.dp(activity, selecting ? 96 : 8);
@@ -670,7 +562,7 @@ public final class FilesPage {
             exitSelection();
             return;
         }
-        if (action == ACTION_OPEN) {
+        if (action == SelectionBar.ACTION_OPEN) {
             if (entries.size() != 1) {
                 shell.toast("打开仅支持单选");
                 return;
@@ -678,7 +570,7 @@ public final class FilesPage {
             FileEntry entry = entries.get(0);
             exitSelection();
             openEntry(entry);
-        } else if (action == ACTION_SHARE) {
+        } else if (action == SelectionBar.ACTION_SHARE) {
             List<File> files = new ArrayList<>();
             int dirCount = 0;
             for (FileEntry entry : entries) {
@@ -697,7 +589,7 @@ public final class FilesPage {
             }
             exitSelection();
             FileOps.shareMany(activity, files);
-        } else if (action == ACTION_RENAME) {
+        } else if (action == SelectionBar.ACTION_RENAME) {
             if (entries.size() != 1) {
                 shell.toast("重命名仅支持单选");
                 return;
@@ -710,9 +602,9 @@ public final class FilesPage {
                     refresh();
                 }
             });
-        } else if (action == ACTION_COPY || action == ACTION_MOVE) {
+        } else if (action == SelectionBar.ACTION_COPY || action == SelectionBar.ACTION_MOVE) {
             final List<File> files = selectedFiles();
-            final boolean move = action == ACTION_MOVE;
+            final boolean move = action == SelectionBar.ACTION_MOVE;
             File start = currentDir;
             if (start == null) {
                 start = roots.isEmpty() ? null : roots.get(0).dir;
@@ -737,7 +629,7 @@ public final class FilesPage {
                             });
                         }
                     });
-        } else if (action == ACTION_DELETE) {
+        } else if (action == SelectionBar.ACTION_DELETE) {
             final List<File> files = selectedFiles();
             exitSelection();
             FileOps.delete(activity, files, new FileOps.Done() {
@@ -746,7 +638,7 @@ public final class FilesPage {
                     refresh();
                 }
             });
-        } else if (action == ACTION_INFO) {
+        } else if (action == SelectionBar.ACTION_INFO) {
             if (entries.size() != 1) {
                 shell.toast("详细信息仅支持单选");
                 return;

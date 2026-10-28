@@ -35,8 +35,10 @@ import com.lrtwjhs.lanjuan.data.IndexStore;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * 搜索页：实时检索、五种匹配模式、组合筛选、搜索历史与命中高亮。
@@ -106,6 +108,11 @@ public final class SearchPage {
     private boolean visible = false;
     private boolean searching = false;
     private boolean dirty = false;
+    /** 当前结果集，多选「全选」与按路径反查条目都用它 */
+    private final List<SearchHit> results = new ArrayList<>();
+    private final Set<String> selection = new LinkedHashSet<>();
+    private SelectionBar selectionBar;
+    private boolean selecting = false;
 
     public SearchPage(Activity activity, Shell shell, FrameLayout contentHost, IndexStore store) {
         this.activity = activity;
@@ -198,13 +205,25 @@ public final class SearchPage {
         adapter = new FileAdapter(activity, false, new FileAdapter.Listener() {
             @Override
             public void onOpen(FileEntry entry) {
-                openResult(entry);
+                if (selecting) {
+                    toggleSelection(entry);            // 多选模式：点按即切换选中
+                    return;
+                }
+                if (entry.directory) {
+                    openFolder(entry);                 // 文件夹：单击即进入
+                } else {
+                    showEntryMenu(entry);              // 文件：单击出操作菜单
+                }
             }
         }, true);
         adapter.setLongPressListener(new FileAdapter.LongPressListener() {
             @Override
             public void onLongPress(FileEntry entry) {
-                showResultMenu(entry);
+                if (entry.directory) {
+                    showEntryMenu(entry);              // 文件夹：长按出操作菜单
+                } else {
+                    enterSelection(entry);             // 文件：长按触发多选
+                }
             }
         });
 
@@ -237,6 +256,24 @@ public final class SearchPage {
         body.addView(hint, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
+        selectionBar = new SelectionBar(activity, new SelectionBar.Host() {
+            @Override
+            public void onAction(int action) {
+                runSelectionAction(action);
+            }
+
+            @Override
+            public void onCancel() {
+                exitSelection();
+            }
+
+            @Override
+            public void onSelectAll() {
+                selectAllEntries();
+            }
+        });
+        selectionBar.attach(page);
+
         contentHost.addView(page, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
@@ -263,6 +300,7 @@ public final class SearchPage {
     public void hide() {
         visible = false;
         page.setVisibility(View.GONE);
+        exitSelection();
         hideKeyboard();
     }
 
@@ -420,6 +458,12 @@ public final class SearchPage {
         if (gen != generation || !visible) {
             return;
         }
+        results.clear();
+        results.addAll(hits);
+        if (selecting) {
+            // 结果集已换，原选中项可能不复存在，统一退出多选
+            exitSelection();
+        }
         historyScroll.setVisibility(View.GONE);
         adapter.setHits(hits);
         if (hits.isEmpty()) {
@@ -512,98 +556,233 @@ public final class SearchPage {
         }
     }
 
-    private void openResult(FileEntry entry) {
+    /** 文件夹单击：记住关键词、收起键盘后跳到文件页该目录 */
+    private void openFolder(FileEntry entry) {
         remember(input.getText().toString());
         hideKeyboard();
-        if (entry.directory) {
-            shell.openFolder(entry.path);
-        } else {
-            FileOps.open(activity, new File(entry.path));
-        }
+        shell.openFolder(entry.path);
     }
 
-    /** 长按结果：打开、重命名、复制、移动、删除、所在目录、详细信息、分享 */
-    private void showResultMenu(final FileEntry entry) {
-        String[] actions = {"打开", "重命名", "复制", "移动", "删除",
-                "所在目录", "详细信息", "分享"};
-        Dialogs.choose(activity, entry.name, actions, -1, new Dialogs.Chooser() {
+    private void openFile(FileEntry entry) {
+        remember(input.getText().toString());
+        hideKeyboard();
+        FileOps.open(activity, new File(entry.path));
+    }
+
+    /** 单条目操作菜单：单击文件、长按文件夹共用，与文件页同一套动作 */
+    private void showEntryMenu(final FileEntry entry) {
+        FileMenu.show(activity, entry, new FileMenu.Host() {
             @Override
-            public void onChosen(int index) {
-                File file = new File(entry.path);
-                if (index != 5 && !file.exists()) {
-                    shell.toast("文件已不存在，请刷新索引");
-                    return;
-                }
-                if (index == 0) {
-                    if (entry.directory) {
-                        shell.openFolder(entry.path);
-                    } else {
-                        FileOps.open(activity, file);
-                    }
-                } else if (index == 1) {
-                    FileOps.rename(activity, entry, new FileOps.Done() {
-                        @Override
-                        public void onDone() {
-                            runSearch();
-                        }
-                    });
-                } else if (index == 2 || index == 3) {
-                    transferOne(file, index == 3);
-                } else if (index == 4) {
-                    List<File> files = new ArrayList<>();
-                    files.add(file);
-                    FileOps.delete(activity, files, new FileOps.Done() {
-                        @Override
-                        public void onDone() {
-                            runSearch();
-                        }
-                    });
-                } else if (index == 5) {
-                    shell.openFolder(entry.parentPath());
-                } else if (index == 6) {
-                    FileInfo.show(activity, file);
+            public void onOpen(FileEntry e) {
+                if (e.directory) {
+                    openFolder(e);
                 } else {
-                    if (entry.directory) {
-                        shell.toast("文件夹无法分享");
-                    } else {
-                        FileOps.share(activity, file);
-                    }
+                    openFile(e);
                 }
+            }
+
+            @Override
+            public void onOpenFolder(String path) {
+                shell.openFolder(path);
+            }
+
+            @Override
+            public void onChanged() {
+                if (selecting) {
+                    exitSelection();
+                }
+                runSearch();
             }
         });
     }
 
-    /** 选择目标目录后复制或移动单个条目 */
-    private void transferOne(final File file, final boolean move) {
-        File start = file.getParentFile();
-        if (start == null || !start.isDirectory()) {
-            shell.toast("无法定位所在目录");
+    // ---------------- 多选 ----------------
+
+    private void enterSelection(FileEntry entry) {
+        selecting = true;
+        selection.clear();
+        selection.add(entry.path);
+        updateSelectionBar();
+    }
+
+    private void toggleSelection(FileEntry entry) {
+        if (!selection.remove(entry.path)) {
+            selection.add(entry.path);
+        }
+        if (selection.isEmpty()) {
+            exitSelection();
             return;
         }
-        DirPicker.show(activity, move ? "移动到" : "复制到", start,
-                new DirPicker.Listener() {
-                    @Override
-                    public void onPicked(File dir) {
-                        if (file.isDirectory() && FileOps.isInside(dir, file)) {
-                            shell.toast("不能复制或移动到自身目录内");
-                            return;
-                        }
-                        List<File> files = new ArrayList<>();
-                        files.add(file);
-                        FileOps.transfer(activity, files, dir, move, new FileOps.Done() {
-                            @Override
-                            public void onDone() {
-                                runSearch();
+        updateSelectionBar();
+    }
+
+    private void selectAllEntries() {
+        for (SearchHit hit : results) {
+            selection.add(hit.entry.path);
+        }
+        updateSelectionBar();
+    }
+
+    private void exitSelection() {
+        selecting = false;
+        selection.clear();
+        updateSelectionBar();
+    }
+
+    /** 返回键调用：多选时退选并吃掉事件 */
+    public boolean cancelSelection() {
+        if (!selecting) {
+            return false;
+        }
+        exitSelection();
+        return true;
+    }
+
+    private void updateSelectionBar() {
+        if (selectionBar == null) {
+            return;
+        }
+        if (selecting) {
+            selectionBar.show(selection.size());
+        } else {
+            selectionBar.hide();
+        }
+        adapter.setSelection(selecting, selection);
+        // 底部操作条会盖住最后几条，按状态给列表留白
+        int bottom = dp(selecting ? 96 : 8);
+        resultList.setPadding(0, dp(2), 0, bottom);
+    }
+
+    private List<FileEntry> selectedEntries() {
+        List<FileEntry> out = new ArrayList<>();
+        for (SearchHit hit : results) {
+            if (selection.contains(hit.entry.path)) {
+                out.add(hit.entry);
+            }
+        }
+        return out;
+    }
+
+    private void runSelectionAction(int action) {
+        List<FileEntry> entries = selectedEntries();
+        if (entries.isEmpty()) {
+            exitSelection();
+            return;
+        }
+        if (action == SelectionBar.ACTION_OPEN) {
+            if (entries.size() != 1) {
+                shell.toast("打开仅支持单选");
+                return;
+            }
+            FileEntry entry = entries.get(0);
+            exitSelection();
+            if (entry.directory) {
+                openFolder(entry);
+            } else {
+                openFile(entry);
+            }
+        } else if (action == SelectionBar.ACTION_SHARE) {
+            List<File> files = new ArrayList<>();
+            int dirCount = 0;
+            for (FileEntry entry : entries) {
+                if (entry.directory) {
+                    dirCount++;
+                } else {
+                    files.add(new File(entry.path));
+                }
+            }
+            if (files.isEmpty()) {
+                shell.toast("文件夹无法分享");
+                return;
+            }
+            if (dirCount > 0) {
+                shell.toast("已跳过 " + dirCount + " 个文件夹");
+            }
+            exitSelection();
+            FileOps.shareMany(activity, files);
+        } else if (action == SelectionBar.ACTION_RENAME) {
+            if (entries.size() != 1) {
+                shell.toast("重命名仅支持单选");
+                return;
+            }
+            final FileEntry entry = entries.get(0);
+            exitSelection();
+            FileOps.rename(activity, entry, new FileOps.Done() {
+                @Override
+                public void onDone() {
+                    runSearch();
+                }
+            });
+        } else if (action == SelectionBar.ACTION_COPY || action == SelectionBar.ACTION_MOVE) {
+            final List<File> files = new ArrayList<>();
+            for (FileEntry entry : entries) {
+                files.add(new File(entry.path));
+            }
+            final boolean move = action == SelectionBar.ACTION_MOVE;
+            // 搜索结果没有「当前目录」，以首个选中项的父目录作为选择器起点
+            File start = files.get(0).getParentFile();
+            if (start == null || !start.isDirectory()) {
+                shell.toast("无法定位所在目录");
+                return;
+            }
+            exitSelection();
+            DirPicker.show(activity, move ? "移动到" : "复制到", start,
+                    new DirPicker.Listener() {
+                        @Override
+                        public void onPicked(File dir) {
+                            if (!validateTargets(files, dir)) {
+                                return;
                             }
-                        });
-                    }
-                });
+                            FileOps.transfer(activity, files, dir, move, new FileOps.Done() {
+                                @Override
+                                public void onDone() {
+                                    runSearch();
+                                }
+                            });
+                        }
+                    });
+        } else if (action == SelectionBar.ACTION_DELETE) {
+            final List<File> files = new ArrayList<>();
+            for (FileEntry entry : entries) {
+                files.add(new File(entry.path));
+            }
+            exitSelection();
+            FileOps.delete(activity, files, new FileOps.Done() {
+                @Override
+                public void onDone() {
+                    runSearch();
+                }
+            });
+        } else if (action == SelectionBar.ACTION_INFO) {
+            if (entries.size() != 1) {
+                shell.toast("详细信息仅支持单选");
+                return;
+            }
+            FileEntry entry = entries.get(0);
+            exitSelection();
+            FileInfo.show(activity, new File(entry.path));
+        }
+    }
+
+    /** 目标目录不能落在被移动的文件夹自身内部 */
+    private boolean validateTargets(List<File> files, File targetDir) {
+        for (File file : files) {
+            if (file.isDirectory() && FileOps.isInside(targetDir, file)) {
+                shell.toast("不能复制或移动到自身目录内");
+                return false;
+            }
+        }
+        return true;
     }
 
     // ---------------- 历史 ----------------
 
     private void showHistory() {
         generation++;
+        results.clear();
+        if (selecting) {
+            exitSelection();
+        }
         adapter.setHits(null);
         resultList.setVisibility(View.GONE);
         hint.setVisibility(View.GONE);
