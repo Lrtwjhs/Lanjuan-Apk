@@ -753,8 +753,9 @@ public final class Dialogs {
         FrameLayout.LayoutParams boxParams = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
         boxParams.gravity = Gravity.TOP;
-        // 窗口本身已在状态栏之下，8dp 就是「最上面」
-        boxParams.topMargin = Ui.dp(activity, 8);
+        // 窗口本身已在状态栏之下；8dp 会贴着状态栏下沿，手指够不着也不好瞄输入框。
+        // 26dp 让浮层落下来一层，同时仍在首屏上三分之内，不挡历史列表
+        boxParams.topMargin = Ui.dp(activity, 26);
         boxParams.setMarginStart(Ui.dp(activity, 18));
         boxParams.setMarginEnd(Ui.dp(activity, 18));
         root.addView(box, boxParams);

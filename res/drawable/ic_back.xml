@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 返回：左向箭头（青玉色，与导航/取消同色系；不用文字字符 ‹，笔画太细太小） -->
+<!-- 返回：左向箭头（青玉色，与导航/取消同色系；不用文字字符 ‹，笔画太细太小）。
+     固有尺寸 20dp，与缩到 32dp 的圆底成比例；viewport 仍是 24，笔画等比变细 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp"
+    android:width="20dp" android:height="20dp"
     android:viewportWidth="24" android:viewportHeight="24">
     <path android:fillColor="@android:color/transparent"
         android:strokeColor="#3F6C5B" android:strokeWidth="2.4"

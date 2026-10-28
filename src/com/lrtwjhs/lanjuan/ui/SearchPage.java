@@ -71,7 +71,7 @@ public final class SearchPage {
             "压缩包", "安装包", "代码", "其他"};
     private static final String[] DATE_LABELS = {"全部日期", "今天", "近 7 天", "近 30 天", "今年"};
     private static final String[] SIZE_LABELS = {
-            "不限大小", "小于 1 MB", "1–10 MB", "10–100 MB", "100 MB–1 GB", "大于 1 GB"};
+            "全部大小", "小于 1 MB", "1–10 MB", "10–100 MB", "100 MB–1 GB", "大于 1 GB"};
     private static final String[] SORT_LABELS = {
             "按相关度", "最新优先", "最早优先", "大小降序", "大小升序", "名称升序"};
 
@@ -861,14 +861,14 @@ public final class SearchPage {
             lineParams.topMargin = dp(2);
             historyBox.addView(line, lineParams);
 
-            TextView row = new TextView(activity);
-            row.setText(item);
-            row.setTextSize(14);
-            row.setTextColor(color(R.color.ink2));
-            row.setSingleLine(true);
-            row.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            row.setPadding(dp(2), dp(11), dp(2), dp(11));
-            row.setOnClickListener(new View.OnClickListener() {
+            TextView text = new TextView(activity);
+            text.setText(item);
+            text.setTextSize(14);
+            text.setTextColor(color(R.color.ink2));
+            text.setSingleLine(true);
+            text.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            text.setPadding(dp(2), dp(11), dp(2), dp(11));
+            text.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
                     input.setText(item);
@@ -877,6 +877,31 @@ public final class SearchPage {
                     runSearch();
                 }
             });
+
+            // 逐条删除：文字占满剩余宽度，右侧一枚 × 只删这一条。
+            // 不弹二次确认——删错重搜一次即可，为它弹窗反而是负担
+            LinearLayout row = new LinearLayout(activity);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.addView(text, new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            ImageView remove = new ImageView(activity);
+            remove.setImageResource(R.drawable.ic_close);
+            remove.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            remove.setPadding(dp(4), dp(4), dp(4), dp(4));
+            remove.setContentDescription("移除这条检索记录");
+            remove.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    List<String> left = readHistory();
+                    left.remove(item);
+                    saveHistory(left);
+                    buildHistory();
+                }
+            });
+            row.addView(remove, new LinearLayout.LayoutParams(dp(28), dp(28)));
+
             historyBox.addView(row, new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         }
@@ -1098,16 +1123,33 @@ public final class SearchPage {
             Ui.styleChip(modeChips[i], i == mode.ordinal());
         }
         // 芯片上回显当前值，而不是只写「类型」「日期」——系统状态要看得见
-        setFilterChip(chipType, typeKind == null ? "全部类型" : typeKind.label, typeKind != null);
-        setFilterChip(chipDate, DATE_LABELS[dateMode], dateMode > 0);
-        setFilterChip(chipSize, SIZE_LABELS[sizeMode], sizeMode > 0);
+        // 「全部类型」是筛选的主入口，未筛时也垫一层淡底（grounded），免它看着像裸文字；
+        // 日期与大小两个未筛时保持白底，一排芯片才不会糊成一片
+        setFilterChip(chipType, typeKind == null ? "全部类型" : typeKind.label,
+                typeKind != null, true);
+        setFilterChip(chipDate, DATE_LABELS[dateMode], dateMode > 0, false);
+        setFilterChip(chipSize, SIZE_LABELS[sizeMode], sizeMode > 0, false);
         setSortChip(SORT_LABELS[sortMode]);
     }
 
-    private void setFilterChip(TextView chip, String value, boolean active) {
+    /**
+     * 筛选芯片一律走藕荷色，和「匹配」的玉青、「排序」的暖金分成三层语言。
+     * grounded：未筛时是否也垫一层淡底，目前只有「全部类型」为真。
+     */
+    private void setFilterChip(TextView chip, String value, boolean active, boolean grounded) {
         chip.setText(value);
-        Ui.styleChip(chip, active);
-        tintDropdown(chip, color(active ? R.color.jade : R.color.ink3));
+        if (active) {
+            chip.setBackgroundResource(R.drawable.bg_chip_filter_on);
+            chip.setTextColor(color(R.color.lilacDeep));
+            tintDropdown(chip, color(R.color.lilac));
+        } else if (grounded) {
+            chip.setBackgroundResource(R.drawable.bg_chip_filter);
+            chip.setTextColor(color(R.color.ink2));
+            tintDropdown(chip, color(R.color.ink3));
+        } else {
+            Ui.styleChip(chip, false);
+            tintDropdown(chip, color(R.color.ink3));
+        }
     }
 
     /** 排序恒有当前值，所以常带金底；描边与底色用金，字取深墨保证对比度 */

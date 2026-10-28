@@ -132,11 +132,13 @@ public final class TypesPage {
         LinearLayout header = new LinearLayout(activity);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(12), dp(4), dp(14), dp(4));
-        // 返回：圆形浅玉底图标按钮，不再用「‹ 分类」文字（尖引号笔画太细太小）
+        header.setPadding(dp(12), dp(2), dp(14), dp(2));
+        // 返回：圆形浅玉底图标按钮，不再用「‹ 分类」文字（尖引号笔画太细太小）。
+        // 视觉 32dp 圆底（bg_back_btn 里的 6dp inset 收出来的），触控热区 44dp，
+        // 所以这里按 44dp 摆放、图标用 12dp padding 居中
         ImageButton back = new ImageButton(activity);
         back.setImageResource(R.drawable.ic_back);
-        back.setPadding(dp(7), dp(7), dp(7), dp(7));
+        back.setPadding(dp(12), dp(12), dp(12), dp(12));
         back.setScaleType(ImageView.ScaleType.FIT_CENTER);
         back.setContentDescription("返回");
         back.setColorFilter(color(R.color.jade));
@@ -147,7 +149,7 @@ public final class TypesPage {
                 goBack();
             }
         });
-        header.addView(back, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        header.addView(back, new LinearLayout.LayoutParams(dp(44), dp(44)));
         detailTitle = new TextView(activity);
         detailTitle.setTextSize(15);
         detailTitle.setTextColor(color(R.color.ink));

@@ -21,6 +21,15 @@
     <color name="gold">#B08A3E</color>
     <color name="goldSoft">#F3E9D5</color>
 
+    <!-- 藕荷：第三层语义色，专给「筛选」用。
+         玉青归了「匹配」、暖金归了「排序」、朱砂是破坏动作，三族都占满了，
+         所以筛选取色相 280° 的低饱和藕荷——与绿、金、红都不撞，在暖宣纸上也不跳 -->
+    <color name="lilacSoft">#EFEAF2</color>
+    <color name="lilacMid">#E3D9EC</color>
+    <color name="lilacLine">#DDD3E3</color>
+    <color name="lilac">#87789B</color>
+    <color name="lilacDeep">#594D6B</color>
+
     <color name="white">#FFFFFF</color>
     <color name="transparent">#00000000</color>
 

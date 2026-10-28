@@ -1,15 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 返回按钮：圆形浅玉底 + 青玉按下涟漪，让图标读起来像可点的按钮 -->
-<ripple xmlns:android="http://schemas.android.com/apk/res/android"
-    android:color="#1F3F6C5B">
-    <item android:id="@android:id/mask">
-        <shape android:shape="oval">
-            <solid android:color="@android:color/white" />
-        </shape>
-    </item>
-    <item>
-        <shape android:shape="oval">
-            <solid android:color="@color/jadeSoft" />
-        </shape>
-    </item>
-</ripple>
+<!-- 返回按钮：视觉是 32dp 的浅玉圆底 + 20dp 箭头，触控热区放大到 44dp。
+     inset 把圆底与涟漪一起收小，外面留一圈透明的可点区——看着小、点着不小 -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:insetLeft="6dp"
+    android:insetTop="6dp"
+    android:insetRight="6dp"
+    android:insetBottom="6dp">
+    <ripple android:color="#1F3F6C5B">
+        <item android:id="@android:id/mask">
+            <shape android:shape="oval">
+                <solid android:color="@android:color/white" />
+            </shape>
+        </item>
+        <item>
+            <shape android:shape="oval">
+                <solid android:color="@color/jadeSoft" />
+            </shape>
+        </item>
+    </ripple>
+</inset>
