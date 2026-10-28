@@ -272,7 +272,8 @@ public final class DirPicker {
         LinearLayout.LayoutParams listParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 maxRows * dp(activity, ROW_DP) + dp(activity, LIST_GAP_DP));
-        listParams.topMargin = dp(activity, 10);
+        // 导航行到列表的间距：10dp 在真机上显得空（含 47dp 行内居中留白后视觉约 25dp），收到 4dp
+        listParams.topMargin = dp(activity, 4);
         card.addView(listWrap, listParams);
 
         final BaseAdapter adapter = new BaseAdapter() {
