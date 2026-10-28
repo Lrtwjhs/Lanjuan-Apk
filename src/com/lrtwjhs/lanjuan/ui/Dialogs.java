@@ -291,8 +291,17 @@ public final class Dialogs {
     }
 
     public static void message(Activity activity, String title, String text) {
+        message(activity, title, text, 8);
+    }
+
+    /**
+     * 多行信息卡，行距可另给。默认 8dp 适合一段话；若是四行各自独立、
+     * 又都没有字段名（如关于弹窗的版本 / 体积 / 作者 / 用途），行与行之间
+     * 只能靠留白分清，那时给到 12dp 才不会读串。
+     */
+    public static void message(Activity activity, String title, String text, int lineSpacingDp) {
         final Card card = card(activity, title, true);
-        card.column.addView(body(activity, text), new LinearLayout.LayoutParams(
+        card.column.addView(body(activity, text, lineSpacingDp), new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         addDivider(activity, card.column);
         TextView ok = action(activity, "收起", color(activity, R.color.jade));
@@ -925,6 +934,10 @@ public final class Dialogs {
     }
 
     private static TextView body(Activity activity, String text) {
+        return body(activity, text, 8);
+    }
+
+    private static TextView body(Activity activity, String text, int lineSpacingDp) {
         TextView view = new TextView(activity);
         view.setText(text);
         view.setTextSize(13);
@@ -932,7 +945,7 @@ public final class Dialogs {
         // 一段话居中：标题、正文、按钮三段对称，重心才稳（真机此前漏设 gravity，导致左对齐）
         view.setGravity(Gravity.CENTER);
         // 行距给足：多行信息挤在一起会读串，8dp 是四行以内的舒适值
-        view.setLineSpacing(Ui.dp(activity, 8), 1f);
+        view.setLineSpacing(Ui.dp(activity, lineSpacingDp), 1f);
         view.setPadding(Ui.dp(activity, 22), 0, Ui.dp(activity, 22), Ui.dp(activity, 18));
         return view;
     }
