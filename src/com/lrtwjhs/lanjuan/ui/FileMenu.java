@@ -72,7 +72,8 @@ public final class FileMenu {
                     host.onOpenFolder(entry.parentPath());
                 } else if (index == 6) {
                     FileInfo.show(activity, file);
-                } else if (extraLabel != null && index == 7) {
+                } else if (extraLabel != null && index == actions.length - 1) {
+                    // 末尾追加项：「分享」恒为倒数第二项，不能写死下标 7
                     extraAction.run();
                 } else {
                     if (entry.directory) {
