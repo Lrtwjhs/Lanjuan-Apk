@@ -696,8 +696,9 @@ public final class FileOps {
             heading.setTypeface(Typeface.create("serif", Typeface.NORMAL));
             heading.setGravity(Gravity.CENTER);      // 主标题一律居中，与 Dialogs 的弹窗同语言
             heading.setSingleLine(true);
-            heading.setPadding(Ui.dp(activity, 22), Ui.dp(activity, 18),
-                    Ui.dp(activity, 22), Ui.dp(activity, 13));
+            // 上下留白相等（原 18/13 不等会让文字偏上），与 Dialogs 的弹窗标题同尺度
+            heading.setPadding(Ui.dp(activity, 22), Ui.dp(activity, 16),
+                    Ui.dp(activity, 22), Ui.dp(activity, 16));
             column.addView(heading, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 

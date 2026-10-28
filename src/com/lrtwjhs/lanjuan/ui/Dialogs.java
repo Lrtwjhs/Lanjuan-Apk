@@ -891,8 +891,11 @@ public final class Dialogs {
             heading.setGravity(Gravity.CENTER);
             heading.setSingleLine(true);
             heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            heading.setPadding(Ui.dp(activity, 22), Ui.dp(activity, 18),
-                    Ui.dp(activity, 22), Ui.dp(activity, 13));
+            // 上下留白相等，标题才在标题区里真正四向居中：
+            // Gravity.CENTER 虽含垂直分量，但单行 + wrap_content 没有富余高度可分，
+            // 上下 padding 一旦不等（原 18/13），文字就会整体偏上
+            heading.setPadding(Ui.dp(activity, 22), Ui.dp(activity, 16),
+                    Ui.dp(activity, 22), Ui.dp(activity, 16));
             column.addView(heading, new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT));

@@ -75,8 +75,9 @@ public final class DirPicker {
         heading.setTypeface(Typeface.create("serif", Typeface.NORMAL));
         heading.setGravity(Gravity.CENTER);
         heading.setSingleLine(true);
-        heading.setPadding(Ui.dp(activity, 22), Ui.dp(activity, 18),
-                Ui.dp(activity, 22), Ui.dp(activity, 12));
+        // 上下留白相等（原 18/12 不等会让文字偏上），与 Dialogs 的弹窗标题同尺度
+        heading.setPadding(Ui.dp(activity, 22), Ui.dp(activity, 16),
+                Ui.dp(activity, 22), Ui.dp(activity, 16));
         column.addView(heading, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
