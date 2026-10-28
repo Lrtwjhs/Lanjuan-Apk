@@ -141,10 +141,13 @@ public final class DirPicker {
                 ImageView icon = (ImageView) row.findViewWithTag("icon");
                 TextView label = (TextView) row.findViewWithTag("label");
                 if (position == 0) {
+                    // 上一级给淡玉青底，避免与下方子目录行同形而被淹没
+                    row.setBackgroundColor(activity.getResources().getColor(R.color.jadeSoft));
                     icon.setColorFilter(activity.getResources().getColor(R.color.jade));
                     label.setText("↑ 上一级");
                     label.setTextColor(activity.getResources().getColor(R.color.jade));
                 } else {
+                    row.setBackgroundColor(Color.TRANSPARENT);
                     File dir = dirs.get(position - 1);
                     icon.setColorFilter(activity.getResources().getColor(R.color.ink3));
                     label.setText(dir.getName());
@@ -220,7 +223,9 @@ public final class DirPicker {
 
         column.addView(divider(activity));
 
-        // 底部双按钮：取消朱红（退路），执行退墨（与标题动词一致）
+        // 底部双按钮：取消朱红（退路），「选此目录」为执行确认
+        // 该按钮自初版即有，改弹窗风格时只换皮肤、不得删并；
+        // 此前一度用标题文字（"复制到"）充当按钮，与顶部标题重复，让人以为只是标题而点不下去
         LinearLayout buttons = new LinearLayout(activity);
         buttons.setOrientation(LinearLayout.HORIZONTAL);
         buttons.setGravity(Gravity.CENTER_VERTICAL);
@@ -246,7 +251,7 @@ public final class DirPicker {
                 ViewGroup.LayoutParams.MATCH_PARENT));
 
         TextView confirm = new TextView(activity);
-        confirm.setText(title);
+        confirm.setText("选此目录");
         confirm.setTextSize(15);
         confirm.setTextColor(activity.getResources().getColor(R.color.ink));
         confirm.setGravity(Gravity.CENTER);
