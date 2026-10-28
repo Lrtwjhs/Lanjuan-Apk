@@ -1144,8 +1144,8 @@ public final class SearchPage {
             tintDropdown(chip, color(R.color.lilac));
         } else if (grounded) {
             chip.setBackgroundResource(R.drawable.bg_chip_filter);
-            chip.setTextColor(color(R.color.lilacDeep));
-            tintDropdown(chip, color(R.color.lilac));
+            chip.setTextColor(color(R.color.ink2));
+            tintDropdown(chip, color(R.color.ink3));
         } else {
             Ui.styleChip(chip, false);
             tintDropdown(chip, color(R.color.ink3));
