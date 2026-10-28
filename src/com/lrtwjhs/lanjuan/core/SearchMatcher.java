@@ -38,9 +38,55 @@ public final class SearchMatcher {
         }
     }
 
+    /**
+     * 一条记录在一次检索里的复用上下文。
+     * 小写名、小写路径、首字母原本在「每个关键词各算一遍」时被重复计算，
+     * 40 万条 × 多个关键词就是上百万次重复；这里每条只算一次，用完即弃。
+     */
+    private static final class Scan {
+        final FileEntry entry;
+        final String lowerName;
+        private String lowerPath;
+        private boolean pathReady;
+        private String initials;
+        private boolean initialsReady;
+
+        Scan(FileEntry entry) {
+            this.entry = entry;
+            this.lowerName = lowerFast(entry.name);
+        }
+
+        /** 路径只在名字与首字母都没命中时才需要，别提前给每条都拷一遍长串 */
+        String path() {
+            if (!pathReady) {
+                lowerPath = lowerFast(entry.path);
+                pathReady = true;
+            }
+            return lowerPath;
+        }
+
+        String initials() {
+            if (!initialsReady) {
+                initials = PinyinInitials.of(entry.name);
+                initialsReady = true;
+            }
+            return initials;
+        }
+    }
+
+    /** 不含大写字母时原样返回，省掉一次整串拷贝 */
+    private static String lowerFast(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            if (Character.isUpperCase(text.charAt(i))) {
+                return text.toLowerCase(Locale.ROOT);
+            }
+        }
+        return text;
+    }
+
     private static SearchHit containsMatch(SearchQuery query, FileEntry entry) {
         String name = entry.name;
-        String lowerName = name.toLowerCase(Locale.ROOT);
+        String lowerName = lowerFast(name);
         int at = lowerName.indexOf(query.lower);
         if (at < 0) {
             return null;
@@ -104,8 +150,9 @@ public final class SearchMatcher {
     }
 
     private static SearchHit smartMatch(SearchQuery query, FileEntry entry) {
+        Scan scan = new Scan(entry);
         for (String blocked : query.excluded) {
-            if (tokenScore(entry, blocked) > 0) {
+            if (scoreToken(scan, blocked) > 0) {
                 return null;
             }
         }
@@ -116,11 +163,9 @@ public final class SearchMatcher {
         boolean viaPinyin = false;
         boolean viaPath = false;
         List<int[]> ranges = new ArrayList<>();
-        String lowerName = entry.name.toLowerCase(Locale.ROOT);
-        String lowerPath = entry.path.toLowerCase(Locale.ROOT);
-        String initials = null;
+        String lowerName = scan.lowerName;
         for (String token : query.tokens) {
-            int score = tokenScore(entry, token);
+            int score = scoreToken(scan, token);
             if (score == 0) {
                 return null;
             }
@@ -128,12 +173,10 @@ public final class SearchMatcher {
             if (lowerName.contains(token)) {
                 addOccurrences(ranges, lowerName, token);
             } else {
-                if (initials == null) {
-                    initials = PinyinInitials.of(entry.name);
-                }
+                String initials = scan.initials();
                 if (!initials.isEmpty() && initials.contains(token)) {
                     viaPinyin = true;
-                } else if (lowerPath.contains(token)) {
+                } else if (scan.path().contains(token)) {
                     viaPath = true;
                 }
             }
@@ -150,8 +193,9 @@ public final class SearchMatcher {
     }
 
     /** 单个关键词的得分：文件名 > 扩展名 > 首字母 > 路径 */
-    public static int tokenScore(FileEntry entry, String token) {
-        String lowerName = entry.name.toLowerCase(Locale.ROOT);
+    private static int scoreToken(Scan scan, String token) {
+        FileEntry entry = scan.entry;
+        String lowerName = scan.lowerName;
         if (lowerName.equals(token)) {
             return 100;
         }
@@ -164,7 +208,7 @@ public final class SearchMatcher {
         if (!entry.ext.isEmpty() && entry.ext.equals(token)) {
             return 55;
         }
-        String initials = PinyinInitials.of(entry.name);
+        String initials = scan.initials();
         if (!initials.isEmpty()) {
             if (initials.equals(token)) {
                 return 62;
@@ -176,10 +220,15 @@ public final class SearchMatcher {
                 return 40;
             }
         }
-        if (entry.path.toLowerCase(Locale.ROOT).contains(token)) {
+        if (scan.path().contains(token)) {
             return 25;
         }
         return 0;
+    }
+
+    /** 单个关键词的得分（对外保留的便捷入口，内部检索走带上下文的同名逻辑） */
+    public static int tokenScore(FileEntry entry, String token) {
+        return scoreToken(new Scan(entry), token);
     }
 
     private static void addOccurrences(List<int[]> ranges, String lowerName, String token) {
