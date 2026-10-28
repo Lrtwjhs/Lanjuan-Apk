@@ -307,6 +307,46 @@ public final class Dialogs {
         show(activity, card);
     }
 
+    /**
+     * 详情信息卡：标题是被查看的对象（文件名），下方是可滚动、可长按选中的多行正文，
+     * 底部固定一枚「知道了」。与工具菜单、确认弹窗同一套宣纸卡片语言。
+     * 返回正文 TextView，调用方可在后台算完额外信息后追加进去。
+     */
+    public static TextView info(Activity activity, String title, String text) {
+        final Card card = card(activity, title, false);
+
+        final TextView body = new TextView(activity);
+        body.setText(text);
+        body.setTextSize(13);
+        body.setTextColor(color(activity, R.color.ink2));
+        body.setGravity(Gravity.START);
+        body.setLineSpacing(Ui.dp(activity, 5), 1f);
+        body.setTextIsSelectable(true);
+        body.setPadding(Ui.dp(activity, 22), 0, Ui.dp(activity, 22), Ui.dp(activity, 14));
+
+        LimitedScrollView scroll = new LimitedScrollView(activity,
+                (int) (activity.getResources().getDisplayMetrics().heightPixels * 0.7f));
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setFillViewport(false);
+        scroll.addView(body, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        card.column.addView(scroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        addDivider(activity, card.column);
+        TextView ok = action(activity, "知道了", color(activity, R.color.jade));
+        ok.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                card.dialog.dismiss();
+            }
+        });
+        card.column.addView(ok, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(activity, ROW_HEIGHT)));
+        show(activity, card);
+        return body;
+    }
+
     public static void confirm(Activity activity, String title, String text, String positive,
                                final Runnable action) {
         final Card card = card(activity, title, true);
@@ -697,7 +737,9 @@ public final class Dialogs {
         LinearLayout box = new LinearLayout(activity);
         box.setOrientation(LinearLayout.HORIZONTAL);
         box.setGravity(Gravity.CENTER_VERTICAL);
-        box.setBackgroundResource(R.drawable.bg_dialog);
+        // 浮层背景做成半透明纸卡：比弹窗卡片更透一点，压着下面内容仍能透出纸本底色
+        box.setBackground(Ui.roundRect(activity, 0xE6FFFDF7, 16,
+                color(activity, R.color.line), 1));
         box.setClipToOutline(true);
 
         ImageView glass = new ImageView(activity);
@@ -753,9 +795,8 @@ public final class Dialogs {
         FrameLayout.LayoutParams boxParams = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
         boxParams.gravity = Gravity.TOP;
-        // 窗口本身已在状态栏之下；8dp 会贴着状态栏下沿，手指够不着也不好瞄输入框。
-        // 26dp 让浮层落下来一层，同时仍在首屏上三分之内，不挡历史列表
-        boxParams.topMargin = Ui.dp(activity, 26);
+        // 窗口本身已在状态栏之下；36dp 让浮层落下来一层，同时仍在首屏上三分之内，不挡历史列表
+        boxParams.topMargin = Ui.dp(activity, 36);
         boxParams.setMarginStart(Ui.dp(activity, 18));
         boxParams.setMarginEnd(Ui.dp(activity, 18));
         root.addView(box, boxParams);

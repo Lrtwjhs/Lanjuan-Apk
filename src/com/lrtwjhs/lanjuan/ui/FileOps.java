@@ -1,11 +1,18 @@
 package com.lrtwjhs.lanjuan.ui;
 
 import android.app.Activity;
-import android.app.AlertDialog;
-import android.content.DialogInterface;
+import android.app.Dialog;
 import android.content.Intent;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
+import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
 import android.webkit.MimeTypeMap;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -646,7 +653,7 @@ public final class FileOps {
 
     private static final class Progress {
         private final Activity activity;
-        private final AlertDialog dialog;
+        private final Dialog dialog;
         private final ProgressBar bar;
         private final TextView label;
         volatile boolean cancelled = false;
@@ -656,7 +663,7 @@ public final class FileOps {
             int pad = Ui.dp(activity, 20);
             LinearLayout box = new LinearLayout(activity);
             box.setOrientation(LinearLayout.VERTICAL);
-            box.setPadding(pad, Ui.dp(activity, 8), pad, 0);
+            box.setPadding(pad, Ui.dp(activity, 10), pad, Ui.dp(activity, 6));
 
             label = new TextView(activity);
             label.setTextSize(13);
@@ -669,22 +676,73 @@ public final class FileOps {
 
             bar = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
             bar.setMax(1000);
+            bar.setProgressTintList(ColorStateList.valueOf(
+                    activity.getResources().getColor(R.color.jade)));
             LinearLayout.LayoutParams barParams = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 6));
             barParams.topMargin = Ui.dp(activity, 14);
             box.addView(bar, barParams);
 
-            dialog = new AlertDialog.Builder(activity)
-                    .setTitle(title)
-                    .setView(box)
-                    .setNegativeButton("取消", new DialogInterface.OnClickListener() {
-                        @Override
-                        public void onClick(DialogInterface d, int which) {
-                            cancelled = true;
-                        }
-                    })
-                    .setCancelable(false)
-                    .create();
+            // 宣纸卡片：标题 + 分隔线 + 正文（进度）+ 分隔线 + 取消，与全站弹窗同一套语言
+            LinearLayout column = new LinearLayout(activity);
+            column.setOrientation(LinearLayout.VERTICAL);
+            column.setBackgroundResource(R.drawable.bg_dialog);
+            column.setClipToOutline(true);
+
+            TextView heading = new TextView(activity);
+            heading.setText(title);
+            heading.setTextSize(15);
+            heading.setTextColor(activity.getResources().getColor(R.color.ink));
+            heading.setTypeface(Typeface.create("serif", Typeface.NORMAL));
+            heading.setSingleLine(true);
+            heading.setPadding(Ui.dp(activity, 22), Ui.dp(activity, 18),
+                    Ui.dp(activity, 22), Ui.dp(activity, 13));
+            column.addView(heading, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            View lineTop = new View(activity);
+            lineTop.setBackgroundColor(activity.getResources().getColor(R.color.lineSoft));
+            column.addView(lineTop, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 1)));
+            column.addView(box, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            View lineBottom = new View(activity);
+            lineBottom.setBackgroundColor(activity.getResources().getColor(R.color.lineSoft));
+            column.addView(lineBottom, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 1)));
+
+            TextView cancel = new TextView(activity);
+            cancel.setText("取消");
+            cancel.setTextSize(14);
+            cancel.setTextColor(activity.getResources().getColor(R.color.vermilion));
+            cancel.setGravity(Gravity.CENTER);
+            cancel.setSingleLine(true);
+            Dialogs.pressable(cancel, activity);
+            cancel.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    cancelled = true;
+                    dialog.dismiss();
+                }
+            });
+            column.addView(cancel, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 47)));
+
+            dialog = new Dialog(activity);
+            dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+            dialog.setCancelable(false);
+            dialog.setCanceledOnTouchOutside(false);
+            Window window = dialog.getWindow();
+            if (window != null) {
+                window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+                window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+                WindowManager.LayoutParams attrs = window.getAttributes();
+                attrs.dimAmount = 0.45f;
+                window.setAttributes(attrs);
+            }
+            dialog.setContentView(column, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
 
         void show() {

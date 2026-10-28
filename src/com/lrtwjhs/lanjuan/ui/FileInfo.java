@@ -1,13 +1,10 @@
 package com.lrtwjhs.lanjuan.ui;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.BitmapFactory;
 import android.media.MediaMetadataRetriever;
-import android.view.ViewGroup;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.lrtwjhs.lanjuan.R;
@@ -40,26 +37,8 @@ public final class FileInfo {
     }
 
     public static void show(final Activity activity, final File file) {
-        final TextView body = new TextView(activity);
-        int pad = Ui.dp(activity, 20);
-        body.setPadding(pad, Ui.dp(activity, 6), pad, 0);
-        body.setTextSize(13);
-        body.setTextColor(activity.getResources().getColor(R.color.ink2));
-        body.setLineSpacing(Ui.dp(activity, 3), 1f);
-        body.setTextIsSelectable(true);
-
-        ScrollView scroll = new ScrollView(activity);
-        scroll.addView(body, new ScrollView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        new AlertDialog.Builder(activity)
-                .setTitle(file.getName())
-                .setView(scroll)
-                .setPositiveButton("知道了", null)
-                .show();
-
         final String base = baseText(file);
-        body.setText(base);
+        final TextView body = Dialogs.info(activity, file.getName(), base);
         new Thread(new Runnable() {
             @Override
             public void run() {
