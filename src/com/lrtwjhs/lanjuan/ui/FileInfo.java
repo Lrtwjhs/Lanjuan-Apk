@@ -5,7 +5,6 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.BitmapFactory;
 import android.media.MediaMetadataRetriever;
-import android.widget.TextView;
 
 import com.lrtwjhs.lanjuan.R;
 import com.lrtwjhs.lanjuan.core.FileEntry;
@@ -18,10 +17,17 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /**
- * 文件信息弹窗：类型、大小、时间、路径，另附 MD5、图片分辨率、音视频时长与安装包信息。
+ * 文件信息弹窗（结构化字段表版式 · 方案 B+）。
+ *
+ * 头部小签 = 类型摘要；字段分「基本 / 位置 / 扩展」三组：
+ *   基本：类型、大小（文件）、修改时间、读写权限
+ *   位置：所在目录、完整路径
+ *   扩展（后台异步，仅文件）：图片分辨率、音视频时长与分辨率、安装包信息、MD5
  *
  * Author: 一苇杭之 · Copyright @Lrtwjhs
  */
@@ -37,56 +43,82 @@ public final class FileInfo {
     }
 
     public static void show(final Activity activity, final File file) {
-        final String base = baseText(file);
-        final TextView body = Dialogs.info(activity, file.getName(), base);
+        final Dialogs.InfoCard card = Dialogs.infoCard(activity, file.getName(), subtitle(file));
+        // 基本组 + 位置组在 UI 线程同步填好
+        fillBase(card, file);
+        if (file.isDirectory()) {
+            // 文件夹没有扩展组，到此为止
+            return;
+        }
+        // 扩展组后台算、回 UI 线程追加
         new Thread(new Runnable() {
             @Override
             public void run() {
-                final String extra = extraText(activity, file);
+                final List<Row> extra = computeExtra(activity, file);
                 if (extra.isEmpty()) {
                     return;
                 }
                 activity.runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
-                        body.setText(base + "\n" + extra);
+                        card.startGroup();
+                        for (Row row : extra) {
+                            card.addRow(row.label, row.value, row.mono);
+                        }
                     }
                 });
             }
         }, "lanjuan-file-info").start();
     }
 
-    private static String baseText(File file) {
-        StringBuilder info = new StringBuilder();
+    /** 头部小签：文件夹 = 「文件夹 · N 项」；文件 = 「类型（EXT） · 大小」 */
+    private static String subtitle(File file) {
         if (file.isDirectory()) {
-            info.append("类型：文件夹");
             File[] children = file.listFiles();
-            if (children != null) {
-                info.append("（").append(children.length).append(" 项）");
-            }
+            int n = children == null ? 0 : children.length;
+            return "文件夹 · " + n + " 项";
+        }
+        String ext = TypeRegistry.extensionOf(file.getName());
+        FileKind kind = TypeRegistry.kindOfExtension(ext);
+        StringBuilder sb = new StringBuilder(kind.label);
+        if (!ext.isEmpty()) {
+            sb.append("（").append(ext.toUpperCase(Locale.US)).append("）");
+        }
+        sb.append(" · ").append(Format.size(file.length()));
+        return sb.toString();
+    }
+
+    /** 基本组 + 位置组 */
+    private static void fillBase(Dialogs.InfoCard card, File file) {
+        // 基本组
+        if (file.isDirectory()) {
+            File[] children = file.listFiles();
+            int n = children == null ? 0 : children.length;
+            card.addRow("类型", "文件夹（" + n + " 项）", false);
         } else {
             String ext = TypeRegistry.extensionOf(file.getName());
             FileKind kind = TypeRegistry.kindOfExtension(ext);
-            info.append("类型：").append(kind.label);
+            String type = kind.label;
             if (!ext.isEmpty()) {
-                info.append("（").append(ext.toUpperCase(Locale.US)).append("）");
+                type += "（" + ext.toUpperCase(Locale.US) + "）";
             }
-            info.append("\n大小：").append(Format.size(file.length()));
+            card.addRow("类型", type, false);
+            card.addRow("大小", Format.size(file.length()), false);
         }
-        info.append("\n修改时间：").append(Format.fullTime(file.lastModified()));
+        card.addRow("修改时间", Format.fullTime(file.lastModified()), false);
+        card.addRow("读写权限", (file.canRead() ? "可读" : "不可读") + " · "
+                + (file.canWrite() ? "可写" : "只读"), false);
+
+        // 位置组
+        card.startGroup();
         File parent = file.getParentFile();
-        info.append("\n所在目录：").append(parent == null ? "/" : parent.getAbsolutePath());
-        info.append("\n完整路径：").append(file.getAbsolutePath());
-        info.append("\n读写权限：").append(file.canRead() ? "可读" : "不可读")
-                .append(" · ").append(file.canWrite() ? "可写" : "只读");
-        return info.toString();
+        card.addRow("所在目录", parent == null ? "/" : parent.getAbsolutePath(), false);
+        card.addRow("完整路径", file.getAbsolutePath(), false);
     }
 
-    private static String extraText(Activity activity, File file) {
-        if (file.isDirectory()) {
-            return "";
-        }
-        StringBuilder extra = new StringBuilder();
+    /** 扩展组（后台线程）：按类型算分辨率 / 时长 / 安装包信息 / MD5 */
+    private static List<Row> computeExtra(Activity activity, File file) {
+        List<Row> rows = new ArrayList<>();
         FileKind kind = TypeRegistry.kindOfExtension(TypeRegistry.extensionOf(file.getName()));
 
         if (kind == FileKind.IMAGE) {
@@ -94,8 +126,7 @@ public final class FileInfo {
             options.inJustDecodeBounds = true;
             BitmapFactory.decodeFile(file.getAbsolutePath(), options);
             if (options.outWidth > 0) {
-                extra.append("分辨率：").append(options.outWidth).append(" × ")
-                        .append(options.outHeight).append('\n');
+                rows.add(new Row("分辨率", options.outWidth + " × " + options.outHeight, false));
             }
         }
 
@@ -106,7 +137,7 @@ public final class FileInfo {
                 String duration = retriever.extractMetadata(
                         MediaMetadataRetriever.METADATA_KEY_DURATION);
                 if (duration != null) {
-                    extra.append("时长：").append(durationText(Long.parseLong(duration))).append('\n');
+                    rows.add(new Row("时长", durationText(Long.parseLong(duration)), false));
                 }
                 if (kind == FileKind.VIDEO) {
                     String width = retriever.extractMetadata(
@@ -114,8 +145,7 @@ public final class FileInfo {
                     String height = retriever.extractMetadata(
                             MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
                     if (width != null && height != null) {
-                        extra.append("分辨率：").append(width).append(" × ")
-                                .append(height).append('\n');
+                        rows.add(new Row("分辨率", width + " × " + height, false));
                     }
                 }
             } catch (Exception ignored) {
@@ -132,25 +162,21 @@ public final class FileInfo {
             PackageManager manager = activity.getPackageManager();
             PackageInfo info = manager.getPackageArchiveInfo(file.getAbsolutePath(), 0);
             if (info != null) {
-                extra.append("包名：").append(info.packageName).append('\n');
-                extra.append("版本：").append(info.versionName)
-                        .append("（").append(info.versionCode).append("）\n");
+                rows.add(new Row("包名", info.packageName, false));
+                rows.add(new Row("版本", info.versionName + "（" + info.versionCode + "）", false));
             }
         }
 
         if (file.length() <= MD5_LIMIT) {
             String md5 = md5(file);
             if (md5 != null) {
-                extra.append("MD5：").append(md5).append('\n');
+                rows.add(new Row("MD5", md5, true));
             }
         } else {
-            extra.append("MD5：文件较大，未计算\n");
+            rows.add(new Row("MD5", "文件较大，未计算", false));
         }
 
-        if (extra.length() > 0) {
-            extra.setLength(extra.length() - 1);
-        }
-        return extra.toString();
+        return rows;
     }
 
     private static String durationText(long millis) {
@@ -193,6 +219,19 @@ public final class FileInfo {
                 closeable.close();
             } catch (IOException ignored) {
             }
+        }
+    }
+
+    /** 扩展组的一行字段 */
+    private static final class Row {
+        final String label;
+        final String value;
+        final boolean mono;
+
+        Row(String label, String value, boolean mono) {
+            this.label = label;
+            this.value = value;
+            this.mono = mono;
         }
     }
 }

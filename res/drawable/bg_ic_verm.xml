@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 操作菜单图标容器：朱砂浅底圆角方（删除专用） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/vermilionSoft" />
+    <corners android:radius="10dp" />
+</shape>

@@ -5,11 +5,15 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 
+import com.lrtwjhs.lanjuan.R;
 import com.lrtwjhs.lanjuan.core.FileEntry;
+import com.lrtwjhs.lanjuan.core.FileKind;
+import com.lrtwjhs.lanjuan.core.TypeRegistry;
 
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 文件 / 文件夹的操作菜单，文件页、分类详情页、搜索页共用同一套动作。
@@ -17,6 +21,9 @@ import java.util.List;
  * 手势分流由调用方负责，三页统一为：
  * 文件夹 —— 单击进入下一级，长按弹此菜单；
  * 文件   —— 单击弹此菜单，长按进多选（底部 SelectionBar）。
+ *
+ * 版式为图标操作菜单（Dialogs.chooseMenu）：标题下带对象小签，
+ * 每行浅底图标容器；「删除」整行（容器 + 图标 + 文案）着朱砂。
  *
  * Author: 一苇杭之 · Copyright @Lrtwjhs
  */
@@ -36,23 +43,36 @@ public final class FileMenu {
         void onSelectAll(FileEntry entry);
     }
 
-    /** 通用动作（文件与目录共用） */
+    /** 通用动作（文件与目录共用），顺序：打开、重命名、复制、移动、删除、详细信息、回到所在目录、复制路径、分享 */
     private static final String[] ACTIONS = {
             "打开", "重命名", "复制", "移动", "删除", "详细信息", "回到所在目录", "复制路径", "分享"};
+    private static final int[] FILE_ICONS = {
+            R.drawable.ic_menu_open, R.drawable.ic_menu_rename, R.drawable.ic_menu_copy,
+            R.drawable.ic_menu_move, R.drawable.ic_trash, R.drawable.ic_info,
+            R.drawable.ic_menu_updir, R.drawable.ic_menu_copypath, R.drawable.ic_menu_share};
+
+    /** 目录菜单在「重命名」之后插入「全选」；文件菜单不含此项 */
+    private static final String[] DIR_ACTIONS = {
+            "打开", "重命名", "全选", "复制", "移动", "删除", "详细信息", "回到所在目录", "复制路径", "分享"};
+    private static final int[] DIR_ICONS = {
+            R.drawable.ic_menu_open, R.drawable.ic_menu_rename, R.drawable.ic_menu_select_all,
+            R.drawable.ic_menu_copy, R.drawable.ic_menu_move, R.drawable.ic_trash,
+            R.drawable.ic_info, R.drawable.ic_menu_updir, R.drawable.ic_menu_copypath,
+            R.drawable.ic_menu_share};
 
     private FileMenu() {
     }
 
     public static void show(final Activity activity, final FileEntry entry, final Host host) {
-        // 目录菜单在「重命名」之后插入「全选」；文件菜单不含此项
-        final String[] items;
-        if (entry.directory) {
-            items = new String[]{
-                    "打开", "重命名", "全选", "复制", "移动", "删除", "详细信息", "回到所在目录", "复制路径", "分享"};
-        } else {
-            items = ACTIONS;
-        }
-        Dialogs.choose(activity, entry.name, items, -1, new Dialogs.Chooser() {
+        final boolean dir = entry.directory;
+        final String[] items = dir ? DIR_ACTIONS : ACTIONS;
+        final int[] icons = dir ? DIR_ICONS : FILE_ICONS;
+        // 「删除」位置：目录菜单 5，文件菜单 4
+        final int dangerIndex = dir ? 5 : 4;
+        // 对象小签：目录就是「文件夹」，文件带类型与扩展名
+        final String subtitle = dir ? "文件夹" : typeLabel(entry.name);
+        Dialogs.chooseMenu(activity, entry.name, subtitle, items, icons, dangerIndex,
+                new Dialogs.Chooser() {
             @Override
             public void onChosen(int index) {
                 final File file = new File(entry.path);
@@ -104,6 +124,16 @@ public final class FileMenu {
                 }
             }
         });
+    }
+
+    /** 对象小签的文件类型文案：如「图片（JPG）」；无扩展名时只给类型名 */
+    private static String typeLabel(String name) {
+        String ext = TypeRegistry.extensionOf(name);
+        FileKind kind = TypeRegistry.kindOfExtension(ext);
+        if (ext.isEmpty()) {
+            return kind.label;
+        }
+        return kind.label + "（" + ext.toUpperCase(Locale.US) + "）";
     }
 
     private static void transfer(final Activity activity, final File file, final boolean move,

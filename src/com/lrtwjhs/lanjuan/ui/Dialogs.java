@@ -129,6 +129,105 @@ public final class Dialogs {
     }
 
     /**
+     * 图标操作菜单（FileMenu 专用版式）：标题签条 + 对象小签 + 图标行清单。
+     * 每行左端 32dp 浅底圆角图标容器（jadeSoft，danger 行 vermilionSoft），
+     * dangerIndex 行的图标与文案同着朱砂——破坏动作整行成组提示。
+     */
+    public static void chooseMenu(Activity activity, String title, String subtitle, String[] items,
+                                  int[] icons, final int dangerIndex, final Chooser chooser) {
+        if (items == null || items.length == 0) {
+            return;
+        }
+        final Card card = card(activity, title);
+        LinearLayout column = card.column;
+        addSubLabel(activity, column, subtitle);
+        addDivider(activity, column);
+
+        LimitedScrollView scroll = new LimitedScrollView(activity,
+                (int) (activity.getResources().getDisplayMetrics().heightPixels * 0.62f));
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setFillViewport(false);
+
+        LinearLayout list = new LinearLayout(activity);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(0, Ui.dp(activity, 7), 0, Ui.dp(activity, 7));
+
+        for (int i = 0; i < items.length; i++) {
+            final int index = i;
+            final boolean danger = i == dangerIndex;
+
+            LinearLayout row = new LinearLayout(activity);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(Ui.dp(activity, MENU_ROW_HEIGHT));
+            row.setPadding(Ui.dp(activity, 12), Ui.dp(activity, 6), Ui.dp(activity, 12), Ui.dp(activity, 6));
+            pressable(row, activity);
+
+            if (icons != null && i < icons.length && icons[i] != 0) {
+                FrameLayout box = new FrameLayout(activity);
+                LinearLayout.LayoutParams boxParams = new LinearLayout.LayoutParams(
+                        Ui.dp(activity, 32), Ui.dp(activity, 32));
+                boxParams.setMarginEnd(Ui.dp(activity, 14));
+                box.setBackgroundResource(danger ? R.drawable.bg_ic_verm : R.drawable.bg_ic_jade);
+                ImageView icon = new ImageView(activity);
+                icon.setImageResource(icons[i]);
+                icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                icon.setColorFilter(color(activity, danger ? R.color.vermilion : R.color.jade));
+                box.addView(icon, new FrameLayout.LayoutParams(
+                        Ui.dp(activity, 17), Ui.dp(activity, 17), Gravity.CENTER));
+                row.addView(box, boxParams);
+            }
+
+            TextView label = new TextView(activity);
+            label.setText(items[i]);
+            label.setTextSize(14);
+            label.setSingleLine(true);
+            label.setLetterSpacing(0.02f);
+            label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            label.setTextColor(color(activity, danger ? R.color.vermilion : R.color.ink));
+            row.addView(label, new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    card.dialog.dismiss();
+                    chooser.onChosen(index);
+                }
+            });
+            list.addView(row, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
+
+        scroll.addView(list, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        column.addView(scroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        addDivider(activity, column);
+        addCancel(activity, card, "收起");
+        show(activity, card);
+    }
+
+    /** 弹窗头部的对象小签：居中、浅墨、拉开字距（菜单与详情卡共用） */
+    private static void addSubLabel(Activity activity, LinearLayout column, String subtitle) {
+        if (subtitle == null || subtitle.length() == 0) {
+            return;
+        }
+        TextView sub = new TextView(activity);
+        sub.setText(subtitle);
+        sub.setTextSize(11);
+        sub.setTextColor(color(activity, R.color.ink3));
+        sub.setGravity(Gravity.CENTER);
+        sub.setLetterSpacing(0.08f);
+        sub.setSingleLine(true);
+        sub.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        sub.setPadding(Ui.dp(activity, 22), Ui.dp(activity, 2), Ui.dp(activity, 22), Ui.dp(activity, 10));
+        column.addView(sub);
+    }
+
+    /**
      * 操作菜单：左图标 + 文字的清单，用于「更多」这类入口。
      * 与 choose 的差别是不做单选、不出勾，行更高，底部固定「收起」。
      */
@@ -355,6 +454,124 @@ public final class Dialogs {
                 LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(activity, ROW_HEIGHT)));
         show(activity, card);
         return body;
+    }
+
+    /** 结构化详情卡：字段可分组追加，供 FileInfo 分「基本 / 位置 / 扩展」逐组填充 */
+    public interface InfoCard {
+        /** 开新组：宣纸色带 + 上下细线（与图标菜单的分组同一语言） */
+        void startGroup();
+
+        /** 组内追加一行字段；mono=true 时值用等宽字体 + 宣纸浅底块（MD5） */
+        void addRow(String label, String value, boolean mono);
+    }
+
+    /**
+     * 结构化详情卡（FileInfo 专用版式）：标题签条 + 对象小签 + 分组字段区 + 「知道了」。
+     * 与 info() 的整段纯文本不同，字段逐行构建：标签 60dp 固定宽、值可折行，
+     * 行间细分隔线、组间宣纸色带；返回 InfoCard，调用方可先填基本组，
+     * 后台算完扩展字段再回到 UI 线程 startGroup 追加。
+     */
+    public static InfoCard infoCard(final Activity activity, String title, String subtitle) {
+        final Card card = card(activity, title);
+        LinearLayout column = card.column;
+        addSubLabel(activity, column, subtitle);
+        addDivider(activity, column);
+
+        final LimitedScrollView scroll = new LimitedScrollView(activity,
+                (int) (activity.getResources().getDisplayMetrics().heightPixels * 0.7f));
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setFillViewport(false);
+        column.addView(scroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        addDivider(activity, column);
+        TextView ok = action(activity, "知道了", color(activity, R.color.jade));
+        ok.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                card.dialog.dismiss();
+            }
+        });
+        column.addView(ok, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(activity, ROW_HEIGHT)));
+        show(activity, card);
+
+        return new InfoCard() {
+            private LinearLayout group = newGroup();
+
+            private LinearLayout newGroup() {
+                LinearLayout g = new LinearLayout(activity);
+                g.setOrientation(LinearLayout.VERTICAL);
+                g.setPadding(Ui.dp(activity, 22), Ui.dp(activity, 5), Ui.dp(activity, 22), Ui.dp(activity, 7));
+                scroll.addView(g, new ScrollView.LayoutParams(
+                        ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+                return g;
+            }
+
+            @Override
+            public void startGroup() {
+                // 宣纸色带夹上下细线，和图标菜单分组一致
+                scroll.addView(newLine(activity), new ScrollView.LayoutParams(
+                        ScrollView.LayoutParams.MATCH_PARENT, 1));
+                View band = new View(activity);
+                band.setBackgroundColor(color(activity, R.color.paper));
+                scroll.addView(band, new ScrollView.LayoutParams(
+                        ScrollView.LayoutParams.MATCH_PARENT, Ui.dp(activity, 7)));
+                scroll.addView(newLine(activity), new ScrollView.LayoutParams(
+                        ScrollView.LayoutParams.MATCH_PARENT, 1));
+                group = newGroup();
+            }
+
+            @Override
+            public void addRow(String label, String value, boolean mono) {
+                // 组内行间细线：加在上一行下方，避免组尾与分组带叠双线
+                int count = group.getChildCount();
+                if (count > 0) {
+                    group.addView(newLine(activity), new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT, 1));
+                }
+                LinearLayout row = new LinearLayout(activity);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+
+                TextView k = new TextView(activity);
+                k.setText(label);
+                k.setTextSize(12);
+                k.setTextColor(color(activity, R.color.ink3));
+                k.setLetterSpacing(0.06f);
+                LinearLayout.LayoutParams kParams = new LinearLayout.LayoutParams(
+                        Ui.dp(activity, 60), LinearLayout.LayoutParams.WRAP_CONTENT);
+                kParams.topMargin = Ui.dp(activity, 2);
+                kParams.setMarginEnd(Ui.dp(activity, 14));
+                row.addView(k, kParams);
+
+                TextView v = new TextView(activity);
+                v.setText(value);
+                v.setTextColor(color(activity, R.color.ink));
+                if (mono) {
+                    v.setTextSize(11);
+                    v.setTypeface(Typeface.MONOSPACE);
+                    v.setBackgroundResource(R.drawable.bg_md5);
+                    v.setPadding(Ui.dp(activity, 10), Ui.dp(activity, 7),
+                            Ui.dp(activity, 10), Ui.dp(activity, 7));
+                } else {
+                    v.setTextSize(13);
+                    v.setPadding(0, Ui.dp(activity, 2), 0, 0);
+                }
+                row.addView(v, new LinearLayout.LayoutParams(0,
+                        LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+                group.addView(row, rowParams);
+            }
+        };
+    }
+
+    /** 1dp 细分隔线（详情卡行间与分组带共用） */
+    private static View newLine(Activity activity) {
+        View line = new View(activity);
+        line.setBackgroundColor(color(activity, R.color.lineSoft));
+        return line;
     }
 
     public static void confirm(Activity activity, String title, String text, String positive,
