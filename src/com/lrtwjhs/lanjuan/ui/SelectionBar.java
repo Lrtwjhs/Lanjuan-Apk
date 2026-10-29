@@ -32,6 +32,9 @@ public final class SelectionBar {
     private static final String[] LABELS = {
             "打开", "分享", "重命名", "复制", "移动", "删除", "信息"};
 
+    /** 操作条里动作芯片的展示顺序（值 = LABELS 下标），「全选」芯片固定在「分享」之后插入 */
+    private static final int[] ORDER = {0, 2, 3, 4, 5, 6, 1};
+
     public interface Host {
         /** 点击某个动作芯片，action 取值见 ACTION_* 常量 */
         void onAction(int action);
@@ -50,7 +53,7 @@ public final class SelectionBar {
     private final Host host;
     private final LinearLayout bar;
     private final TextView count;
-    private final TextView selectAll;
+    private TextView selectAll;
     /** 当前是否全选，用于让芯片文案与配色跟选择状态一起变 */
     private boolean allSelected;
 
@@ -71,7 +74,7 @@ public final class SelectionBar {
         LinearLayout head = new LinearLayout(activity);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        head.setPadding(Ui.dp(activity, 16), Ui.dp(activity, 8), Ui.dp(activity, 10), 0);
+        head.setPadding(Ui.dp(activity, 16), Ui.dp(activity, 12), Ui.dp(activity, 10), Ui.dp(activity, 2));
 
         count = new TextView(activity);
         count.setTextSize(13);
@@ -96,12 +99,19 @@ public final class SelectionBar {
 
         LinearLayout row = new LinearLayout(activity);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(Ui.dp(activity, 12), Ui.dp(activity, 2), Ui.dp(activity, 12),
-                Ui.dp(activity, 8));
-        for (int i = 0; i < LABELS.length; i++) {
-            final int action = i;
+        row.setPadding(Ui.dp(activity, 12), Ui.dp(activity, 4), Ui.dp(activity, 12),
+                Ui.dp(activity, 12));
+
+        boolean selectAllInserted = false;
+        for (int k = 0; k < ORDER.length; k++) {
+            final int action = ORDER[k];
+            // 「全选」固定在「打开」之后、「重命名」之前插入（即第 2 个芯片位）
+            if (!selectAllInserted && action == 2) {
+                addSelectAllChip(row, true);
+                selectAllInserted = true;
+            }
             TextView chip = new TextView(activity);
-            chip.setText(LABELS[i]);
+            chip.setText(LABELS[action]);
             chip.setTextSize(12);
             chip.setSingleLine(true);
             chip.setGravity(Gravity.CENTER);
@@ -120,12 +130,23 @@ public final class SelectionBar {
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT);
-            if (i > 0) {
-                params.setMarginStart(Ui.dp(activity, 6));
-            }
+            params.setMarginStart(Ui.dp(activity, 6));
             row.addView(chip, params);
         }
+        if (!selectAllInserted) {
+            addSelectAllChip(row, false);
+        }
 
+        HorizontalScrollView scroll = new HorizontalScrollView(activity);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.addView(row, new HorizontalScrollView.LayoutParams(
+                HorizontalScrollView.LayoutParams.WRAP_CONTENT,
+                HorizontalScrollView.LayoutParams.WRAP_CONTENT));
+        bar.addView(scroll);
+    }
+
+    /** 创建「全选」芯片并加到 row（带前导间距与否由 leading 决定），只调用一次 */
+    private void addSelectAllChip(LinearLayout row, boolean leading) {
         selectAll = new TextView(activity);
         selectAll.setText("全选");
         selectAll.setTextSize(12);
@@ -142,15 +163,10 @@ public final class SelectionBar {
         });
         LinearLayout.LayoutParams allParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        allParams.setMarginStart(Ui.dp(activity, 6));
+        if (leading) {
+            allParams.setMarginStart(Ui.dp(activity, 6));
+        }
         row.addView(selectAll, allParams);
-
-        HorizontalScrollView scroll = new HorizontalScrollView(activity);
-        scroll.setHorizontalScrollBarEnabled(false);
-        scroll.addView(row, new HorizontalScrollView.LayoutParams(
-                HorizontalScrollView.LayoutParams.WRAP_CONTENT,
-                HorizontalScrollView.LayoutParams.WRAP_CONTENT));
-        bar.addView(scroll);
     }
 
     private int color(int resId) {

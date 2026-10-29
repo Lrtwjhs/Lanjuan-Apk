@@ -40,6 +40,17 @@
             android:scaleType="centerInside"
             android:src="@drawable/ic_folder"
             android:visibility="gone" />
+
+        <ImageView
+            android:id="@+id/check"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:layout_gravity="top|end"
+            android:contentDescription="选中"
+            android:padding="1dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_check"
+            android:visibility="gone" />
     </FrameLayout>
 
     <TextView

@@ -165,25 +165,25 @@
         </HorizontalScrollView>
 
         <ImageButton
-            android:id="@+id/btnViewToggle"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="切换列表与宫格"
-            android:padding="7dp"
-            android:scaleType="centerInside"
-            android:src="@drawable/ic_grid" />
-
-        <ImageButton
             android:id="@+id/btnNew"
             android:layout_width="36dp"
             android:layout_height="36dp"
-            android:layout_marginStart="2dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
             android:contentDescription="在当前目录新建"
             android:padding="7dp"
             android:scaleType="centerInside"
             android:src="@drawable/ic_add" />
+
+        <ImageButton
+            android:id="@+id/btnViewToggle"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginStart="2dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="切换列表与宫格"
+            android:padding="7dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_grid" />
     </LinearLayout>
 
     <!-- 筛选条 -->

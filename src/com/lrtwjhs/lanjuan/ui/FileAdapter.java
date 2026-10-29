@@ -152,6 +152,17 @@ public final class FileAdapter extends BaseAdapter {
         } else {
             convertView.setBackgroundColor(Color.TRANSPARENT);
         }
+        // 多选模式：行右侧（列表）/ 图标右上角（宫格）露出勾选框，选中打勾、未选中空心
+        if (holder.check != null) {
+            if (selectionMode) {
+                holder.check.setVisibility(View.VISIBLE);
+                boolean on = selectedPaths.contains(entry.path);
+                holder.check.setImageResource(on ? R.drawable.ic_check_white : R.drawable.ic_check);
+                holder.check.setBackgroundResource(on ? R.drawable.bg_check_on : R.drawable.bg_check_off);
+            } else {
+                holder.check.setVisibility(View.GONE);
+            }
+        }
         convertView.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -322,6 +333,7 @@ public final class FileAdapter extends BaseAdapter {
         final ImageView folderIcon;
         final TextView name;
         final TextView meta;
+        final ImageView check;
 
         Holder(View root) {
             badge = root.findViewById(R.id.badge);
@@ -329,6 +341,7 @@ public final class FileAdapter extends BaseAdapter {
             folderIcon = root.findViewById(R.id.folderIcon);
             name = root.findViewById(R.id.name);
             meta = root.findViewById(R.id.meta);
+            check = root.findViewById(R.id.check);
         }
     }
 }

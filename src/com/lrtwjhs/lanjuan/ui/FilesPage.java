@@ -492,6 +492,13 @@ public final class FilesPage {
             public void onChanged() {
                 refresh();
             }
+
+            @Override
+            public void onSelectAll(FileEntry e) {
+                // 目录菜单里的「全选」= 进入多选并选中该文件夹（算 1 项），
+                // 后续删除/移动/复制对目录整体递归，无需展开子项
+                enterSelection(e);
+            }
         });
     }
 
@@ -521,12 +528,13 @@ public final class FilesPage {
 
     /**
      * 「全选 / 取消全选」——同一枚芯片的两种状态。
-     * 已全选时再点即清空并退出多选：留一条「已选 0 项」的操作条没有意义，
-     * 与点「取消」等价，也是各家文件管理器的通行做法。
+     * 已全选时再点仅清空选中（保留多选态），多选栏与「取消」按钮仍在；
+     * 退出多选交由「取消」按钮或返回键，二者职责分开。
      */
     private void toggleSelectAll() {
         if (!current.isEmpty() && selection.size() >= current.size()) {
-            exitSelection();
+            selection.clear();
+            updateSelectionBar();
             return;
         }
         for (FileEntry entry : current) {

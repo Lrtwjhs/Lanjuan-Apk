@@ -91,6 +91,8 @@ public final class TypesPage {
 
     /** 详情页当前清单，多选「全选」与按路径反查都用它 */
     private final List<FileEntry> detailEntries = new ArrayList<>();
+    /** 概览「最近文件」当前清单，供概览态的多选使用（与详情共用同一套 selection / selectionBar） */
+    private final List<FileEntry> overviewRecent = new ArrayList<>();
     private final Set<String> selection = new LinkedHashSet<>();
     private SelectionBar selectionBar;
     private boolean selecting = false;
@@ -402,6 +404,8 @@ public final class TypesPage {
                     @Override
                     public void run() {
                         if (gen == overviewGeneration && visible) {
+                            overviewRecent.clear();
+                            overviewRecent.addAll(resultRecent);
                             buildOverview(resultStats, resultRecent);
                         }
                     }
@@ -502,6 +506,13 @@ public final class TypesPage {
             overviewBox.addView(empty);
             return;
         }
+        renderRecentBoxes(recent);
+        overviewBox.addView(recentStack);
+        applyRecentMode(false);
+    }
+
+    /** 重建概览「最近文件」的列表与宫格内容，用于多选态下刷新勾选框与高亮 */
+    private void renderRecentBoxes(List<FileEntry> recent) {
         recentListBox.removeAllViews();
         for (FileEntry entry : recent) {
             View divider = new View(activity);
@@ -523,8 +534,14 @@ public final class TypesPage {
             row.addView(buildRecentCell(recent.get(i)), new LinearLayout.LayoutParams(
                     0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         }
-        overviewBox.addView(recentStack);
-        applyRecentMode(false);
+    }
+
+    /** 多选态下重绘概览「最近文件」区（手搓 View 无复用，靠整体重建刷新勾选框） */
+    private void rerenderOverviewRecent() {
+        if (selectedKind == null && overviewRecent != null && !overviewRecent.isEmpty()) {
+            renderRecentBoxes(overviewRecent);
+            applyRecentMode(false);
+        }
     }
 
     /** 「最近文件」的时间跨度：筛了日期就跟芯片走，没筛才是近 30 天 */
@@ -610,6 +627,10 @@ public final class TypesPage {
         row.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                if (selecting) {
+                    toggleSelection(entry);     // 多选模式：点按即切换选中
+                    return;
+                }
                 if (entry.directory) {
                     openEntry(entry);          // 文件夹：单击即进入
                 } else {
@@ -617,14 +638,22 @@ public final class TypesPage {
                 }
             }
         });
-        // 概览的「最近文件」是摘要行、不是可多选清单，长按同样出菜单；多选只在分类详情里提供
+        // 长按：文件进多选、文件夹弹菜单（与详情页、文件页一致）
         row.setOnLongClickListener(new View.OnLongClickListener() {
             @Override
             public boolean onLongClick(View v) {
-                showEntryMenu(entry);
+                if (entry.directory) {
+                    showEntryMenu(entry);
+                } else {
+                    enterSelection(entry);
+                }
                 return true;
             }
         });
+        boolean selected = selecting && selection.contains(entry.path);
+        if (selected) {
+            row.setBackgroundColor(color(R.color.jadeSoft));
+        }
         FrameLayout iconHost = new FrameLayout(activity);
         TextView badge = new TextView(activity);
         if (entry.directory) {
@@ -671,7 +700,24 @@ public final class TypesPage {
         meta.setEllipsize(android.text.TextUtils.TruncateAt.END);
         meta.setPadding(0, dp(2), 0, 0);
         text.addView(meta);
+
+        row.addView(buildCheck(selected), new LinearLayout.LayoutParams(dp(20), dp(20)));
         return row;
+    }
+
+    /** 勾选框：多选态显示，选中打勾（青玉实心 + 白勾），未选中空心圆 */
+    private ImageView buildCheck(boolean selected) {
+        ImageView check = new ImageView(activity);
+        check.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        check.setPadding(dp(2), dp(2), dp(2), dp(2));
+        if (selecting) {
+            check.setVisibility(View.VISIBLE);
+            check.setImageResource(selected ? R.drawable.ic_check_white : R.drawable.ic_check);
+            check.setBackgroundResource(selected ? R.drawable.bg_check_on : R.drawable.bg_check_off);
+        } else {
+            check.setVisibility(View.GONE);
+        }
+        return check;
     }
 
     /** 概览「最近文件」的宫格单元：与 item_file_grid 同一套（56dp 图标位 + 12sp 名 + 10sp 副行） */
@@ -683,6 +729,10 @@ public final class TypesPage {
         cell.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                if (selecting) {
+                    toggleSelection(entry);     // 多选模式：点按即切换选中
+                    return;
+                }
                 if (entry.directory) {
                     openEntry(entry);          // 文件夹：单击即进入
                 } else {
@@ -690,14 +740,22 @@ public final class TypesPage {
                 }
             }
         });
-        // 概览是摘要行、不是可多选清单，长按同样出菜单，不进多选
+        // 长按：文件进多选、文件夹弹菜单（与详情页、文件页一致）
         cell.setOnLongClickListener(new View.OnLongClickListener() {
             @Override
             public boolean onLongClick(View v) {
-                showEntryMenu(entry);
+                if (entry.directory) {
+                    showEntryMenu(entry);
+                } else {
+                    enterSelection(entry);
+                }
                 return true;
             }
         });
+        boolean selected = selecting && selection.contains(entry.path);
+        if (selected) {
+            cell.setBackgroundColor(color(R.color.jadeSoft));
+        }
 
         FrameLayout iconHost = new FrameLayout(activity);
         FileKind kind = entry.kind();
@@ -721,6 +779,10 @@ public final class TypesPage {
                     : TypeRegistry.colorOf(kind));
             iconHost.addView(badge, new FrameLayout.LayoutParams(dp(56), dp(56)));
         }
+        // 宫格勾选框：浮在图标右上角
+        FrameLayout.LayoutParams checkParams = new FrameLayout.LayoutParams(dp(20), dp(20));
+        checkParams.gravity = Gravity.TOP | Gravity.END;
+        iconHost.addView(buildCheck(selected), checkParams);
         cell.addView(iconHost, new LinearLayout.LayoutParams(dp(56), dp(56)));
 
         TextView name = new TextView(activity);
@@ -870,6 +932,13 @@ public final class TypesPage {
                 // 于是删掉或改名之后概览里还挂着旧条目
                 refresh();
             }
+
+            @Override
+            public void onSelectAll(FileEntry e) {
+                // 目录菜单里的「全选」= 进入多选并选中该文件夹（算 1 项），
+                // 后续删除/移动/复制对目录整体递归，无需展开子项
+                enterSelection(e);
+            }
         });
     }
 
@@ -893,17 +962,23 @@ public final class TypesPage {
         updateSelectionBar();
     }
 
+    /** 当前多选的数据源：概览「最近文件」或详情清单 */
+    private List<FileEntry> selectionSource() {
+        return selectedKind == null ? overviewRecent : detailEntries;
+    }
+
     /**
      * 「全选 / 取消全选」——同一枚芯片的两种状态。
-     * 已全选时再点即清空并退出多选：留一条「已选 0 项」的操作条没有意义，
-     * 与点「取消」等价，也是各家文件管理器的通行做法。
+     * 已全选时再点仅清空选中（保留多选态），退出多选交由「取消」按钮或返回键。
      */
     private void toggleSelectAll() {
-        if (!detailEntries.isEmpty() && selection.size() >= detailEntries.size()) {
-            exitSelection();
+        List<FileEntry> src = selectionSource();
+        if (!src.isEmpty() && selection.size() >= src.size()) {
+            selection.clear();
+            updateSelectionBar();
             return;
         }
-        for (FileEntry entry : detailEntries) {
+        for (FileEntry entry : src) {
             selection.add(entry.path);
         }
         updateSelectionBar();
@@ -928,15 +1003,20 @@ public final class TypesPage {
         if (selectionBar == null) {
             return;
         }
+        List<FileEntry> src = selectionSource();
         if (selecting) {
-            // 全选芯片要看得到状态：整页选满 → 变「取消全选」并点亮
+            // 全选芯片要看得到状态：当前数据源选满 → 变「取消全选」并点亮
             selectionBar.show(selection.size(),
-                    !detailEntries.isEmpty() && selection.size() >= detailEntries.size());
+                    !src.isEmpty() && selection.size() >= src.size());
         } else {
             selectionBar.hide();
         }
         detailAdapter.setSelection(selecting, selection);
         detailGridAdapter.setSelection(selecting, selection);
+        // 概览态：recent 区是手搓 View，须重绘以刷新勾选框与高亮
+        if (selectedKind == null) {
+            rerenderOverviewRecent();
+        }
         // 底部操作条会盖住最后几条，按状态给列表留白
         int bottom = dp(selecting ? 96 : 8);
         detailList.setPadding(0, dp(2), 0, bottom);
@@ -945,7 +1025,7 @@ public final class TypesPage {
 
     private List<FileEntry> selectedEntries() {
         List<FileEntry> out = new ArrayList<>();
-        for (FileEntry entry : detailEntries) {
+        for (FileEntry entry : selectionSource()) {
             if (selection.contains(entry.path)) {
                 out.add(entry);
             }
