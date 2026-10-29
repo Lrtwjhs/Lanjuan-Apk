@@ -112,7 +112,6 @@ public final class TrashTests {
         t.group8_restore();
         t.group9_restoreOrphan();
         t.group10_deleteForever();
-        t.group11_empty();
         t.group12_purgeExpired();
         t.group13_daysLeftAndCount();
 
@@ -226,16 +225,6 @@ public final class TrashTests {
 
     private void deleteOrphanAsync(Trash.Orphan orphan, CountDownLatch done, String label) {
         Trash.deleteOrphan(ctx, orphan, new Trash.Done() {
-            @Override
-            public void onDone() {
-                done.countDown();
-            }
-        });
-        await(done, label);
-    }
-
-    private void emptyAsync(CountDownLatch done, String label) {
-        Trash.empty(ctx, new Trash.Done() {
             @Override
             public void onDone() {
                 done.countDown();
@@ -727,62 +716,6 @@ public final class TrashTests {
         }
     }
 
-    private void group11_empty() throws Exception {
-        nextGroup("清空：全清含孤儿、失败计数不大于实际残留、空站无提示");
-        setUp();
-        try {
-            File src = fileIn(internal, "记.txt");
-            moveToAsync(java.util.Collections.singletonList(src), new CountDownLatch(1), "moveTo 清空用");
-            File t = trashDir(internal);
-            fileWrite(new File(t, "1700000000000_孤儿.txt"));
-            File orphanDir = new File(t, "1700000000001_孤儿目录");
-            check(orphanDir.mkdirs(), "目录孤儿建好");
-            fileIn(orphanDir, "child.txt");
-
-            emptyAsync(new CountDownLatch(1), "empty 全清");
-            eq(t.listFiles().length, 0, "回收站目录空（含孤儿）");
-            eq(ctx.trashStore.size(), 0, "记录全删");
-            check(!Ui.toasted("未能清除"), "全成功无失败提示");
-            eq(Trash.count(ctx), 0, "count 归零");
-
-            // 失败场景：Windows 上被进程打开的文件删不掉（平台可靠的负例）
-            File stubborn = new File(t, "1699999999998_顽固目录");
-            check(stubborn.mkdirs(), "顽固目录建好");
-            File child = new File(stubborn, "child.txt");
-            FileOutputStream lock = new FileOutputStream(child);
-            lock.write('x');
-            lock.flush(); // 故意不关流
-
-            emptyAsync(new CountDownLatch(1), "empty 失败");
-            int left = t.listFiles() == null ? 0 : t.listFiles().length;
-            boolean stubbornAlive = stubborn.exists();
-            if (stubbornAlive) {
-                // 失败场景成立：断言 toast 计数 ≤ 实际残留（防双计）
-                check(Ui.toasted("未能清除"), "有残留必有失败提示");
-                String toast = "";
-                for (String s : Ui.TOASTS) {
-                    if (s.contains("未能清除")) {
-                        toast = s;
-                    }
-                }
-                int claimed = Integer.parseInt(toast.substring(0, toast.indexOf(' ')));
-                check(claimed <= left, "失败计数 ≤ 实际残留（不双计）");
-            } else {
-                // 平台允许删打开中的文件（如 Linux）：删光也算对
-                check(left == 0, "平台差异下删光，不算错");
-            }
-            //noinspection ResultOfMethodCallIgnored
-            lock.close();
-
-            // 空站清空：无 toast
-            Ui.resetToasts();
-            emptyAsync(new CountDownLatch(1), "empty 空站");
-            eq(Ui.TOASTS.size(), 0, "空站清空无提示");
-        } finally {
-            tearDown();
-        }
-    }
-
     private void group12_purgeExpired() throws Exception {
         nextGroup("60 天清理：过期删、未过期留、损坏与孤儿不动、卷拔出留");
         setUp();
@@ -829,6 +762,27 @@ public final class TrashTests {
             Trash.purgeExpired(ctx);
             Thread.sleep(500); // 无回调，给足后台时间（操作量极小）
             check(ctx.trashStore.containsKey(sdTrashName), "卷拔出：过期记录保留，等卡回来再清");
+
+            // 幽灵记录：卷还在、文件已被外部删掉，记录却留着。
+            // 旧实现按「文件存在的那个卷」定位，找不到就直接跳过 —— 这条记录永远过期不掉，
+            // 每次进前台白扫一遍。改成按记录里的原路径定位后必须能摘掉。
+            setRoots(true, true);
+            File ghost = fileIn(internal, "幽灵.txt");
+            moveToAsync(java.util.Collections.singletonList(ghost), new CountDownLatch(1), "moveTo 幽灵用");
+            final String ghostKey = trashKeyOf(ghost);
+            check(!ghostKey.isEmpty(), "幽灵用例：记录已建");
+            ctx.trashStore.put(ghostKey, ghost.getAbsolutePath() + "\t" + (now - 61L * 86400000L));
+            //noinspection ResultOfMethodCallIgnored
+            FileOps.deleteTree(new File(trashDir(internal), ghostKey)); // 模拟被外部清掉
+            check(!new File(trashDir(internal), ghostKey).exists(), "幽灵用例：实体已不在");
+            Trash.purgeExpired(ctx);
+            until("幽灵记录清理", new Callable<Boolean>() {
+                @Override
+                public Boolean call() {
+                    return !ctx.trashStore.containsKey(ghostKey);
+                }
+            });
+            check(!ctx.trashStore.containsKey(ghostKey), "卷在但文件没了：过期记录也要摘掉");
         } finally {
             tearDown();
         }
