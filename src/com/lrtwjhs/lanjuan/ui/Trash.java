@@ -430,22 +430,27 @@ public final class Trash {
                 int kept = 0;
                 // 记录里清不掉的名字：孤儿清扫时跳过，否则同一文件会被数两次
                 java.util.Set<String> counted = new java.util.HashSet<>();
-                for (String name : new ArrayList<>(sp.getAll().keySet())) {
-                    File dir = dirForTrashName(activity, name);
-                    if (dir == null) {
+                // 按记录遍历而不是按 prefs 键遍历：只有记录带着原路径，才能区分
+                // 「卷还在、文件已不在」与「卷拔了、文件看不见」。前者是幽灵记录要清掉，
+                // 后者记录必须留着——否则文件还在卡里却再也没人认领。
+                for (Item item : items(activity)) {
+                    File target = item.trashFile(activity);
+                    if (target == null) {
+                        // 原卷不可用：删记录会让文件永久失联
                         kept++;
-                        counted.add(name);
+                        counted.add(item.trashName);
                         continue;
                     }
-                    File target = new File(dir, name);
                     if (target.exists()) {
                         FileOps.deleteTree(target);
                     }
                     if (target.exists()) {
                         kept++;
-                        counted.add(name);
+                        counted.add(item.trashName);
                     } else {
-                        editor.remove(name);
+                        // 卷可用而文件已不在（曾被外部清掉）：幽灵记录必须清掉，
+                        // 否则「清空」永远报「N 项未能清除」，下次进来它们还在
+                        editor.remove(item.trashName);
                     }
                 }
                 // 无记录的遗留项：清空是用户按过确认的动作，一并清掉。
@@ -510,12 +515,13 @@ public final class Trash {
                     if (at >= deadline) {
                         continue;
                     }
-                    File dir = dirForTrashName(activity, e.getKey());
-                    if (dir == null) {
+                    // 用原路径定位卷，而不是「文件存在的那个卷」：卷在、文件已被外部清掉时，
+                    // 这条记录同样要摘掉，否则永远过期不掉，每次进前台都白扫一遍
+                    File target = new Item(e.getKey(), parts[0], at).trashFile(activity);
+                    if (target == null) {
                         // 卷未挂载：保留，等能访问时再清
                         continue;
                     }
-                    File target = new File(dir, e.getKey());
                     if (target.exists()) {
                         FileOps.deleteTree(target);
                     }
