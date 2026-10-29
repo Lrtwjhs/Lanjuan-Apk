@@ -26,7 +26,7 @@ public final class FileMenu {
         /** 打开该项：文件走系统打开，目录则进入该目录 */
         void onOpen(FileEntry entry);
 
-        /** 打开指定目录（「回到父目录」跳转） */
+        /** 打开指定目录（「回到所在目录」跳转） */
         void onOpenFolder(String path);
 
         /** 操作完成后的刷新 */
@@ -38,7 +38,7 @@ public final class FileMenu {
 
     /** 通用动作（文件与目录共用） */
     private static final String[] ACTIONS = {
-            "打开", "重命名", "复制", "移动", "删除", "详细信息", "回到父目录", "复制路径", "分享"};
+            "打开", "重命名", "复制", "移动", "删除", "详细信息", "回到所在目录", "复制路径", "分享"};
 
     private FileMenu() {
     }
@@ -48,7 +48,7 @@ public final class FileMenu {
         final String[] items;
         if (entry.directory) {
             items = new String[]{
-                    "打开", "重命名", "全选", "复制", "移动", "删除", "详细信息", "回到父目录", "复制路径", "分享"};
+                    "打开", "重命名", "全选", "复制", "移动", "删除", "详细信息", "回到所在目录", "复制路径", "分享"};
         } else {
             items = ACTIONS;
         }
@@ -56,8 +56,8 @@ public final class FileMenu {
             @Override
             public void onChosen(int index) {
                 final File file = new File(entry.path);
-                // 「回到父目录」「复制路径」不依赖文件存在（路径字符串本身有效），跳过存在性检查
-                boolean skipCheck = "回到父目录".equals(items[index]) || "复制路径".equals(items[index]);
+                // 「回到所在目录」「复制路径」不依赖文件存在（路径字符串本身有效），跳过存在性检查
+                boolean skipCheck = "回到所在目录".equals(items[index]) || "复制路径".equals(items[index]);
                 if (!skipCheck && !file.exists()) {
                     Ui.toast(activity, "文件已不存在，请刷新索引");
                     return;
@@ -87,7 +87,7 @@ public final class FileMenu {
                     });
                 } else if ("详细信息".equals(action)) {
                     FileInfo.show(activity, file);
-                } else if ("回到父目录".equals(action)) {
+                } else if ("回到所在目录".equals(action)) {
                     host.onOpenFolder(entry.parentPath());
                 } else if ("复制路径".equals(action)) {
                     ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
