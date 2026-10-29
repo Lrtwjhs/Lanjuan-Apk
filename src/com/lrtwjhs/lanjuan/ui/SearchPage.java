@@ -350,8 +350,8 @@ public final class SearchPage {
             }
 
             @Override
-            public void onSelectAll() {
-                selectAllEntries();
+            public void onToggleSelectAll() {
+                toggleSelectAll();
             }
         });
         selectionBar.attach(page);
@@ -739,7 +739,16 @@ public final class SearchPage {
         updateSelectionBar();
     }
 
-    private void selectAllEntries() {
+    /**
+     * 「全选 / 取消全选」——同一枚芯片的两种状态。
+     * 已全选时再点即清空并退出多选：留一条「已选 0 项」的操作条没有意义，
+     * 与点「取消」等价，也是各家文件管理器的通行做法。
+     */
+    private void toggleSelectAll() {
+        if (!results.isEmpty() && selection.size() >= results.size()) {
+            exitSelection();
+            return;
+        }
         for (SearchHit hit : results) {
             selection.add(hit.entry.path);
         }
@@ -766,7 +775,9 @@ public final class SearchPage {
             return;
         }
         if (selecting) {
-            selectionBar.show(selection.size());
+            // 全选芯片要看得到状态：整页选满 → 变「取消全选」并点亮
+            selectionBar.show(selection.size(),
+                    !results.isEmpty() && selection.size() >= results.size());
         } else {
             selectionBar.hide();
         }

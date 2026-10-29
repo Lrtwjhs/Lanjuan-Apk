@@ -39,14 +39,20 @@ public final class SelectionBar {
         /** 点「取消」退出多选 */
         void onCancel();
 
-        /** 点「全选」 */
-        void onSelectAll();
+        /**
+         * 点「全选」芯片。这是**切换**语义：全部已选时该芯片写成「取消全选」，
+         * 点它应清空选择。只实现「全选」不实现「取消」会让这枚芯片变成单向阀门。
+         */
+        void onToggleSelectAll();
     }
 
     private final Activity activity;
     private final Host host;
     private final LinearLayout bar;
     private final TextView count;
+    private final TextView selectAll;
+    /** 当前是否全选，用于让芯片文案与配色跟选择状态一起变 */
+    private boolean allSelected;
 
     public SelectionBar(Activity activity, Host host) {
         this.activity = activity;
@@ -120,17 +126,18 @@ public final class SelectionBar {
             row.addView(chip, params);
         }
 
-        TextView selectAll = new TextView(activity);
+        selectAll = new TextView(activity);
         selectAll.setText("全选");
         selectAll.setTextSize(12);
         selectAll.setGravity(Gravity.CENTER);
         selectAll.setPadding(Ui.dp(activity, 12), Ui.dp(activity, 6),
                 Ui.dp(activity, 12), Ui.dp(activity, 6));
-        Ui.styleChip(selectAll, true);
+        // 初始态是「未全选」，所以不带激活底色；全选后才点亮
+        Ui.styleChip(selectAll, false);
         selectAll.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                host.onSelectAll();
+                host.onToggleSelectAll();
             }
         });
         LinearLayout.LayoutParams allParams = new LinearLayout.LayoutParams(
@@ -158,12 +165,28 @@ public final class SelectionBar {
         parent.addView(bar, params);
     }
 
-    /** 更新计数并上滑出现，重复调用安全 */
-    public void show(int selectedCount) {
+    /**
+     * 更新计数与全选芯片，上滑出现，重复调用安全。
+     *
+     * @param selectedCount 已选条数
+     * @param all           当前可见条目是否已全部选中
+     */
+    public void show(int selectedCount, boolean all) {
         count.setText("已选 " + selectedCount + " 项");
+        setAllSelected(all);
         if (bar.getVisibility() != View.VISIBLE) {
             Ui.slideUpIn(bar);
         }
+    }
+
+    /** 全选即翻成「取消全选」并点亮；不再是全选就回落 */
+    private void setAllSelected(boolean all) {
+        if (all == allSelected) {
+            return;
+        }
+        allSelected = all;
+        selectAll.setText(all ? "取消全选" : "全选");
+        Ui.styleChip(selectAll, all);
     }
 
     /** 下滑收起，重复调用安全 */

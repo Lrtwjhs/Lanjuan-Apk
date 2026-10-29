@@ -60,6 +60,9 @@ public final class TrashPage {
     private final FrameLayout emptyView;
     private final LinearLayout selBar;
     private LinearLayout chipRow;
+    /** 第三枚芯片：「全选 ↔ 取消全选」，文案与底色随状态变 */
+    private TextView selectAllChip;
+    private boolean allSelected;
     private BaseAdapter gridAdapter;
     private ImageButton btnViewToggle;
     private TextView selCount;
@@ -303,20 +306,14 @@ public final class TrashPage {
                         confirmBatch(true);
                     }
                 }), marginParams());
-        chipRow.addView(actionChip("全选", color(R.color.lilacSoft), color(R.color.lilacDeep),
+        selectAllChip = actionChip("全选", color(R.color.lilacSoft), color(R.color.lilacDeep),
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        for (Trash.Item item : items) {
-                            selection.add(item.trashName);
-                        }
-                        for (Trash.Orphan orphan : orphans) {
-                            selection.add(orphan.trashName);
-                        }
-                        updateSelectionBar();
-                        applySelectionLooks();
+                        toggleSelectAll();
                     }
-                }), marginParams());
+                });
+        chipRow.addView(selectAllChip, marginParams());
         bar.addView(chipRow);
         return bar;
     }
@@ -839,6 +836,59 @@ public final class TrashPage {
         applySelectionLooks();
     }
 
+    /**
+     * 「全选 / 取消全选」——同一枚芯片的两种状态。
+     * 已全选时再点即清空并退出多选：留一条「已选 0 项」的操作条没有意义，
+     * 与点「取消」等价，也是各家文件管理器的通行做法。
+     */
+    private void toggleSelectAll() {
+        if (isAllSelected()) {
+            exitSelection();
+            return;
+        }
+        for (Trash.Item item : items) {
+            selection.add(item.trashName);
+        }
+        for (Trash.Orphan orphan : orphans) {
+            selection.add(orphan.trashName);
+        }
+        updateSelectionBar();
+        applySelectionLooks();
+    }
+
+    /** 逐项核对而不是比数量：记录可能已被外部清理，selection 里会留下不存在的键 */
+    private boolean isAllSelected() {
+        if (items.isEmpty() && orphans.isEmpty()) {
+            return false;
+        }
+        for (Trash.Item item : items) {
+            if (!selection.contains(item.trashName)) {
+                return false;
+            }
+        }
+        for (Trash.Orphan orphan : orphans) {
+            if (!selection.contains(orphan.trashName)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** 芯片跟着状态翻：全选时写「取消全选」并加深底色，取消后回落 */
+    private void updateSelectAllChip() {
+        if (selectAllChip == null) {
+            return;
+        }
+        boolean all = isAllSelected();
+        if (all == allSelected) {
+            return;
+        }
+        allSelected = all;
+        selectAllChip.setText(all ? "取消全选" : "全选");
+        selectAllChip.setBackground(Ui.roundRect(activity,
+                color(all ? R.color.lilacMid : R.color.lilacSoft), 10, 0, 0));
+    }
+
     private void updateSelectionBar() {
         if (selecting) {
             selCount.setText("已选 " + selection.size() + " 项");
@@ -846,6 +896,7 @@ public final class TrashPage {
         } else {
             selBar.setVisibility(View.GONE);
         }
+        updateSelectAllChip();
         // 操作条浮在列表/宫格上，多选时给末尾留出不被遮住的空间
         list.setPadding(0, 0, 0, dp(selecting ? 108 : 0));
         grid.setPadding(dp(14), dp(4), dp(14), dp(selecting ? 108 : 8));
