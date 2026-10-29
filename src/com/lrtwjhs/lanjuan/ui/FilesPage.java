@@ -170,8 +170,8 @@ public final class FilesPage {
             }
 
             @Override
-            public void onSelectAll() {
-                selectAllEntries();
+            public void onToggleSelectAll() {
+                toggleSelectAll();
             }
         });
         selectionBar.attach(page);
@@ -321,6 +321,13 @@ public final class FilesPage {
         }
         current.clear();
         current.addAll(visibleEntries);
+        // 多选中目录内容可能变了（外部删除、筛选/排序重排）：把已不在列表里的选中项剔掉，
+        // 否则「已选 N 项」会虚高，全选芯片也会误判成「取消全选」
+        if (selecting && pruneSelection()) {
+            exitSelection();
+        } else if (selecting) {
+            updateSelectionBar();
+        }
         listAdapter.setEntries(current);
         gridAdapter.setEntries(current);
         updateContentVisibility();
@@ -499,7 +506,29 @@ public final class FilesPage {
         updateSelectionBar();
     }
 
-    private void selectAllEntries() {
+    /** 剔掉已不在当前列表的选中项，返回是否因此清空 */
+    private boolean pruneSelection() {
+        if (selection.isEmpty()) {
+            return false;
+        }
+        Set<String> alive = new LinkedHashSet<>();
+        for (FileEntry entry : current) {
+            alive.add(entry.path);
+        }
+        selection.retainAll(alive);
+        return selection.isEmpty();
+    }
+
+    /**
+     * 「全选 / 取消全选」——同一枚芯片的两种状态。
+     * 已全选时再点即清空并退出多选：留一条「已选 0 项」的操作条没有意义，
+     * 与点「取消」等价，也是各家文件管理器的通行做法。
+     */
+    private void toggleSelectAll() {
+        if (!current.isEmpty() && selection.size() >= current.size()) {
+            exitSelection();
+            return;
+        }
         for (FileEntry entry : current) {
             selection.add(entry.path);
         }
@@ -526,7 +555,9 @@ public final class FilesPage {
             return;
         }
         if (selecting) {
-            selectionBar.show(selection.size());
+            // 全选芯片要看得到状态：整页选满 → 变「取消全选」并点亮
+            selectionBar.show(selection.size(),
+                    !current.isEmpty() && selection.size() >= current.size());
         } else {
             selectionBar.hide();
         }
