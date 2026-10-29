@@ -187,13 +187,14 @@ public final class SearchPage {
         column.addView(labeledRow("匹配", createModeChips(), true));
 
         // ② 筛选：限定范围。芯片上直接回显当前值，不看就知道现在筛的什么；
-        //    只有三项，不做横向滚动，保证一屏放得下
+        //    三项按同一个 7dp 等距排开（间距统一记在前一枚的 marginEnd 上），
+        //    字放大到一屏放不下时由外边这层横向滚动兜住
         LinearLayout filterRow = new LinearLayout(activity);
         filterRow.setOrientation(LinearLayout.HORIZONTAL);
         chipType = chip(true);
         chipDate = chip(true);
         chipSize = chip(true);
-        addChip(filterRow, chipType, 0, 0);
+        addChip(filterRow, chipType, 0, 7);
         addChip(filterRow, chipDate, 0, 7);
         addChip(filterRow, chipSize, 0, 0);
         column.addView(labeledRow("筛选", filterRow, true));
