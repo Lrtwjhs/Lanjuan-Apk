@@ -904,7 +904,17 @@ public final class Dialogs {
     }
 
     private static void show(Activity activity, Card card) {
-        card.dialog.show();
+        // Activity 正在销毁（用户已退出）或窗口令牌失效时，dialog.show() 抛 BadTokenException，
+        // 表现为整个 App 闪退。删除、复制等都在后台线程跑，回调里再弹窗时这种时序完全可能出现；
+        // 弹窗弹不出来只是少一次交互，崩掉代价太大，这里静默放弃。
+        if (activity == null || activity.isFinishing()) {
+            return;
+        }
+        try {
+            card.dialog.show();
+        } catch (RuntimeException e) {
+            return;
+        }
         Window window = card.dialog.getWindow();
         if (window == null) {
             return;
