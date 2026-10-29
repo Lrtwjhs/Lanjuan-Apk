@@ -5,13 +5,14 @@ import android.graphics.Bitmap;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.AdapterView;
 import android.widget.BaseAdapter;
 import android.widget.FrameLayout;
 import android.widget.GridView;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
+import android.widget.ListView;
 import android.widget.TextView;
 
 import com.lrtwjhs.lanjuan.R;
@@ -46,16 +47,16 @@ public final class TrashPage {
         void onHidden();
     }
 
-    /** 列表行上「选中对勾」视图的 tag key（用 setTag(int,Object) 与 trashName 的 String tag 并存） */
-    private static final int TAG_CHECK = 0x7f010001;
-
     private final Activity activity;
     private final Host host;
     private final FrameLayout page;
 
     private final TextView statLine;
-    private final ScrollView scroll;
-    private final LinearLayout list;
+    /**
+     * 列表模式改用 ListView：自带 View 复用，几百条也只建屏幕上那十来行。
+     * 早先是 ScrollView + LinearLayout 手工 addView，行数一多首帧就卡、内存也居高不下。
+     */
+    private final ListView list;
     private final GridView grid;
     private final FrameLayout emptyView;
     private final LinearLayout selBar;
@@ -63,6 +64,7 @@ public final class TrashPage {
     /** 第三枚芯片：「全选 ↔ 取消全选」，文案与底色随状态变 */
     private TextView selectAllChip;
     private boolean allSelected;
+    private BaseAdapter listAdapter;
     private BaseAdapter gridAdapter;
     private ImageButton btnViewToggle;
     private TextView selCount;
@@ -99,13 +101,39 @@ public final class TrashPage {
         column.addView(statLine);
 
         FrameLayout body = new FrameLayout(activity);
-        scroll = new ScrollView(activity);
-        scroll.setVerticalScrollBarEnabled(false);
-        list = new LinearLayout(activity);
-        list.setOrientation(LinearLayout.VERTICAL);
-        scroll.addView(list, new ScrollView.LayoutParams(
-                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
-        body.addView(scroll, new FrameLayout.LayoutParams(
+        list = new ListView(activity);
+        list.setBackgroundColor(color(R.color.paper));
+        // 与原先手搓行一致：行间不画分隔线，靠行内 9dp 上下内边距分开
+        list.setDivider(null);
+        list.setDividerHeight(0);
+        list.setVerticalScrollBarEnabled(false);
+        // 行自己带涟漪底；ListView 默认的选中高亮会盖掉那层配色
+        list.setSelector(android.R.color.transparent);
+        list.setClipToPadding(false);
+        listAdapter = buildListAdapter();
+        list.setAdapter(listAdapter);
+        list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
+                if (selecting) {
+                    toggle(keyAt(position));
+                    return;
+                }
+                if (position < orphans.size()) {
+                    showOrphanMenu(orphans.get(position));
+                } else {
+                    showItemMenu(items.get(position - orphans.size()));
+                }
+            }
+        });
+        list.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
+            @Override
+            public boolean onItemLongClick(AdapterView<?> parent, View view, int position, long id) {
+                enterSelection(keyAt(position));
+                return true;
+            }
+        });
+        body.addView(list, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         grid = new GridView(activity);
@@ -390,18 +418,18 @@ public final class TrashPage {
             btnViewToggle.setImageResource(gridMode ? R.drawable.ic_list : R.drawable.ic_grid);
         }
         updateContentVisibility();
-        Ui.riseIn(gridMode ? grid : scroll, 6);
+        Ui.riseIn(gridMode ? grid : list, 6);
     }
 
     private void updateContentVisibility() {
         boolean empty = items.isEmpty() && orphans.isEmpty();
         emptyView.setVisibility(empty ? View.VISIBLE : View.GONE);
         if (empty) {
-            scroll.setVisibility(View.GONE);
+            list.setVisibility(View.GONE);
             grid.setVisibility(View.GONE);
             return;
         }
-        scroll.setVisibility(gridMode ? View.GONE : View.VISIBLE);
+        list.setVisibility(gridMode ? View.GONE : View.VISIBLE);
         grid.setVisibility(gridMode ? View.VISIBLE : View.GONE);
     }
 
@@ -422,171 +450,197 @@ public final class TrashPage {
                     : total + " 项 · 保留 60 天 · " + orphans.size() + " 项无原位置");
         }
 
-        list.removeAllViews();
-        // 无原位置置顶：最需要用户处置的放最上面，带朱红小签一眼可见
-        for (Trash.Orphan orphan : orphans) {
-            list.addView(orphanRow(orphan));
+        // 批量放回/彻底删除之后，选中集里会留下已不存在的键：
+        // 不清掉的话「已选 N 项」会虚高，全选芯片也会误判
+        pruneSelection();
+        if (selecting && selection.isEmpty()) {
+            selecting = false;
         }
-        for (Trash.Item item : items) {
-            list.addView(itemRow(item));
+
+        // 无原位置置顶由适配器的取序决定（先 orphans 后 items），这里只重绑
+        if (listAdapter != null) {
+            listAdapter.notifyDataSetChanged();
         }
         if (gridAdapter != null) {
             gridAdapter.notifyDataSetChanged();
         }
         updateContentVisibility();
-        applySelectionLooks();
         updateSelectionBar();
     }
 
-    /** 已登记项的行：徽标 + 名称 + 「原位置 · 剩 N 天」 */
-    private View itemRow(final Trash.Item item) {
-        final LinearLayout row = baseRow();
-        row.setTag(item.trashName);
-
-        String path = item.originalPath == null ? "" : item.originalPath;
-        addBadge(row, extensionOf(path), false);
-        addTexts(row, fileName(path),
-                "原位置 " + parentPath(path) + " · 剩 " + item.daysLeft() + " 天");
-        row.setTag(TAG_CHECK, addCheckMark(row));
-
-        row.setOnClickListener(new View.OnClickListener() {
+    /**
+     * 列表适配器：无原位置项在前、已登记项在后，与宫格同一取序。
+     *
+     * <p>行 View 由 ListView 复用：只建屏幕上那十来行，滚动时回收重绑。
+     * 两类行分开复用（{@link #getViewTypeCount()} = 2），免得朱红小签串到下一行。
+     */
+    private BaseAdapter buildListAdapter() {
+        return new BaseAdapter() {
             @Override
-            public void onClick(View v) {
-                if (selecting) {
-                    toggle(item.trashName);
-                    return;
+            public int getCount() {
+                return orphans.size() + items.size();
+            }
+
+            @Override
+            public Object getItem(int position) {
+                return keyAt(position);
+            }
+
+            @Override
+            public long getItemId(int position) {
+                return position;
+            }
+
+            @Override
+            public int getViewTypeCount() {
+                return 2;
+            }
+
+            @Override
+            public int getItemViewType(int position) {
+                return position < orphans.size() ? 0 : 1;
+            }
+
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                LinearLayout row = convertView instanceof LinearLayout
+                        ? (LinearLayout) convertView : rowShell();
+                RowHolder holder = (RowHolder) row.getTag();
+                if (position < orphans.size()) {
+                    Trash.Orphan orphan = orphans.get(position);
+                    bindRow(row, holder, orphan.trashName, extensionOf(orphan.originalName),
+                            orphan.isDirectory(), orphan.originalName,
+                            "恢复将放到 " + orphan.rootLabel + " 根目录", true);
+                } else {
+                    Trash.Item item = items.get(position - orphans.size());
+                    String path = item.originalPath == null ? "" : item.originalPath;
+                    bindRow(row, holder, item.trashName, extensionOf(path), false, fileName(path),
+                            "原位置 " + parentPath(path) + " · 剩 " + item.daysLeft() + " 天", false);
                 }
-                showItemMenu(item);
+                return row;
             }
-        });
-        row.setOnLongClickListener(new View.OnLongClickListener() {
-            @Override
-            public boolean onLongClick(View v) {
-                enterSelection(item.trashName);
-                return true;
-            }
-        });
-        return row;
+        };
     }
 
-    /** 无原位置项的行：朱红「无原位置」小签贴行最右、垂直居中，副行写明恢复落点 */
-    private View orphanRow(final Trash.Orphan orphan) {
-        final LinearLayout row = baseRow();
-        row.setTag(orphan.trashName);
-
-        addBadge(row, extensionOf(orphan.originalName), orphan.isDirectory());
-        addTexts(row, orphan.originalName,
-                "恢复将放到 " + orphan.rootLabel + " 根目录");
-        addOrphanTag(row);
-        row.setTag(TAG_CHECK, addCheckMark(row));
-
-        row.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (selecting) {
-                    toggle(orphan.trashName);
-                    return;
-                }
-                showOrphanMenu(orphan);
-            }
-        });
-        row.setOnLongClickListener(new View.OnLongClickListener() {
-            @Override
-            public boolean onLongClick(View v) {
-                enterSelection(orphan.trashName);
-                return true;
-            }
-        });
-        return row;
+    /** 位置 → 选择键（与宫格、选中集同一套键：回收站内实际文件名） */
+    private String keyAt(int position) {
+        return position < orphans.size() ? orphans.get(position).trashName
+                : items.get(position - orphans.size()).trashName;
     }
 
-    private LinearLayout baseRow() {
+    /** 列表行各槽位，随 convertView 缓存；绑定时只改内容，不重建 View */
+    private static final class RowHolder {
+        TextView badge;
+        ImageView folder;
+        TextView name;
+        TextView meta;
+        TextView tag;
+        ImageView check;
+    }
+
+    /**
+     * 行骨架：徽标位（文字徽标 / 线稿文件夹二选一）、名称与副行、行末小签位、对勾。
+     * 尺寸与边距逐项对齐原先手搓的行，换容器不改视觉。
+     */
+    private LinearLayout rowShell() {
         LinearLayout row = new LinearLayout(activity);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(20), dp(9), dp(20), dp(9));
+
+        RowHolder h = new RowHolder();
+
+        FrameLayout badgeHost = new FrameLayout(activity);
+        h.badge = new TextView(activity);
+        h.badge.setTextSize(11);
+        h.badge.setGravity(Gravity.CENTER);
+        badgeHost.addView(h.badge, new FrameLayout.LayoutParams(dp(36), dp(36)));
+        h.folder = new ImageView(activity);
+        h.folder.setImageResource(R.drawable.ic_folder);
+        Ui.tint(h.folder, TypeRegistry.colorOf(FileKind.FOLDER));
+        h.folder.setPadding(dp(3), dp(3), dp(3), dp(3));
+        h.folder.setVisibility(View.GONE);
+        badgeHost.addView(h.folder, new FrameLayout.LayoutParams(dp(36), dp(36)));
+        row.addView(badgeHost, new LinearLayout.LayoutParams(dp(36), dp(36)));
+
+        LinearLayout text = new LinearLayout(activity);
+        text.setOrientation(LinearLayout.VERTICAL);
+        h.name = new TextView(activity);
+        h.name.setTextSize(14);
+        h.name.setTextColor(color(R.color.ink));
+        h.name.setSingleLine(true);
+        h.name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        text.addView(h.name);
+        h.meta = new TextView(activity);
+        h.meta.setTextSize(11);
+        h.meta.setTextColor(color(R.color.ink3));
+        h.meta.setSingleLine(true);
+        h.meta.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        h.meta.setPadding(0, dp(2), 0, 0);
+        text.addView(h.meta);
+        LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        textParams.setMarginStart(dp(11));
+        row.addView(text, textParams);
+
+        h.tag = new TextView(activity);
+        h.tag.setText("无原位置");
+        h.tag.setTextSize(9.5f);
+        h.tag.setTextColor(color(R.color.vermilion));
+        h.tag.setBackgroundResource(R.drawable.bg_tag_orphan);
+        h.tag.setPadding(dp(5), dp(1), dp(5), dp(1));
+        LinearLayout.LayoutParams tagParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        tagParams.gravity = Gravity.CENTER_VERTICAL;
+        tagParams.setMarginStart(dp(8));
+        tagParams.setMarginEnd(dp(8));
+        h.tag.setVisibility(View.GONE);
+        row.addView(h.tag, tagParams);
+
+        h.check = new ImageView(activity);
+        h.check.setImageResource(R.drawable.ic_check);
+        h.check.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        h.check.setBackgroundResource(R.drawable.bg_check_circle);
+        h.check.setPadding(dp(4), dp(4), dp(4), dp(4));
+        h.check.setVisibility(View.GONE);
+        row.addView(h.check, new LinearLayout.LayoutParams(dp(18), dp(18)));
+
+        row.setTag(h);
+        Dialogs.pressable(row, activity);
         return row;
     }
 
-    /** 列表行右端的玉色圆圈对勾：默认隐藏，选中时由 applySelectionLooks 点亮 */
-    private ImageView addCheckMark(LinearLayout row) {
-        ImageView check = new ImageView(activity);
-        check.setImageResource(R.drawable.ic_check);
-        check.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        check.setBackgroundResource(R.drawable.bg_check_circle);
-        check.setPadding(dp(4), dp(4), dp(4), dp(4));
-        check.setVisibility(View.GONE);
-        row.addView(check, new LinearLayout.LayoutParams(dp(18), dp(18)));
-        return check;
-    }
-
-    /** 36dp 类型徽标，与文件页 / 分类页同一套体例；目录给线稿文件夹图标 */
-    private void addBadge(LinearLayout row, String ext, boolean directory) {
-        FrameLayout host = new FrameLayout(activity);
+    /**
+     * 把一条回收站数据绑到骨架行上：徽标二选一、两行文字、小签有无、选中底色与对勾。
+     * 全部槽位都显式赋值——复用行不能留下上一条的痕迹。
+     */
+    private void bindRow(LinearLayout row, RowHolder h, String key, String ext, boolean directory,
+                         String name, String meta, boolean orphanTag) {
         if (directory) {
-            ImageView folder = new ImageView(activity);
-            folder.setImageResource(R.drawable.ic_folder);
-            Ui.tint(folder, TypeRegistry.colorOf(FileKind.FOLDER));
-            folder.setPadding(dp(3), dp(3), dp(3), dp(3));
-            host.addView(folder, new FrameLayout.LayoutParams(dp(36), dp(36)));
+            h.badge.setVisibility(View.GONE);
+            h.folder.setVisibility(View.VISIBLE);
         } else {
+            h.folder.setVisibility(View.GONE);
+            h.badge.setVisibility(View.VISIBLE);
             FileKind kind = TypeRegistry.kindOfExtension(ext);
-            TextView badge = new TextView(activity);
-            badge.setText(shortExt(ext));
-            badge.setTextSize(11);
-            badge.setGravity(Gravity.CENTER);
-            badge.setBackground(Ui.roundRect(activity,
+            h.badge.setText(shortExt(ext));
+            h.badge.setBackground(Ui.roundRect(activity,
                     Ui.blend(TypeRegistry.colorOf(kind), color(R.color.paper), 0.86f), 10, 0, 0));
-            badge.setTextColor(kind == FileKind.OTHER ? color(R.color.ink3)
+            h.badge.setTextColor(kind == FileKind.OTHER ? color(R.color.ink3)
                     : TypeRegistry.colorOf(kind));
-            host.addView(badge, new FrameLayout.LayoutParams(dp(36), dp(36)));
         }
-        row.addView(host, new LinearLayout.LayoutParams(dp(36), dp(36)));
-    }
+        h.name.setText(name);
+        h.meta.setText(meta);
+        h.tag.setVisibility(orphanTag ? View.VISIBLE : View.GONE);
 
-    /** 行的名称 + 副行；小签不再挤在名称右侧，交由 addOrphanTag 摆到行末 */
-    private void addTexts(LinearLayout row, String name, String meta) {
-        LinearLayout text = new LinearLayout(activity);
-        text.setOrientation(LinearLayout.VERTICAL);
-
-        TextView nameView = new TextView(activity);
-        nameView.setText(name);
-        nameView.setTextSize(14);
-        nameView.setTextColor(color(R.color.ink));
-        nameView.setSingleLine(true);
-        nameView.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-        text.addView(nameView);
-
-        TextView metaView = new TextView(activity);
-        metaView.setText(meta);
-        metaView.setTextSize(11);
-        metaView.setTextColor(color(R.color.ink3));
-        metaView.setSingleLine(true);
-        metaView.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-        metaView.setPadding(0, dp(2), 0, 0);
-        text.addView(metaView);
-
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        params.setMarginStart(dp(11));
-        row.addView(text, params);
-    }
-
-    /** 行末「无原位置」小签：贴行最右、垂直居中；进多选时让位于对勾，彼此留 8dp */
-    private void addOrphanTag(LinearLayout row) {
-        TextView tag = new TextView(activity);
-        tag.setText("无原位置");
-        tag.setTextSize(9.5f);
-        tag.setTextColor(color(R.color.vermilion));
-        tag.setBackgroundResource(R.drawable.bg_tag_orphan);
-        tag.setPadding(dp(5), dp(1), dp(5), dp(1));
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        params.gravity = Gravity.CENTER_VERTICAL;
-        params.setMarginStart(dp(8));
-        params.setMarginEnd(dp(8));
-        row.addView(tag, params);
+        boolean on = selecting && selection.contains(key);
+        if (on) {
+            row.setBackgroundColor(color(R.color.jadeSoft));
+        } else {
+            Dialogs.pressable(row, activity);
+        }
+        h.check.setVisibility(on ? View.VISIBLE : View.GONE);
     }
 
     // ---------------- 宫格 ----------------
@@ -814,7 +868,7 @@ public final class TrashPage {
         selection.clear();
         selection.add(key);
         updateSelectionBar();
-        applySelectionLooks();
+        refreshSelectionLooks();
     }
 
     private void toggle(String key) {
@@ -826,14 +880,14 @@ public final class TrashPage {
             return;
         }
         updateSelectionBar();
-        applySelectionLooks();
+        refreshSelectionLooks();
     }
 
     private void exitSelection() {
         selecting = false;
         selection.clear();
         updateSelectionBar();
-        applySelectionLooks();
+        refreshSelectionLooks();
     }
 
     /**
@@ -853,7 +907,7 @@ public final class TrashPage {
             selection.add(orphan.trashName);
         }
         updateSelectionBar();
-        applySelectionLooks();
+        refreshSelectionLooks();
     }
 
     /** 逐项核对而不是比数量：记录可能已被外部清理，selection 里会留下不存在的键 */
@@ -897,33 +951,44 @@ public final class TrashPage {
             selBar.setVisibility(View.GONE);
         }
         updateSelectAllChip();
-        // 操作条浮在列表/宫格上，多选时给末尾留出不被遮住的空间
-        list.setPadding(0, 0, 0, dp(selecting ? 108 : 0));
-        grid.setPadding(dp(14), dp(4), dp(14), dp(selecting ? 108 : 8));
+        // 操作条浮在列表/宫格上，多选时给末尾留出不被遮住的空间。
+        // 只在状态真变了才设 padding —— 每次点选都设一遍会让整个列表重新测量
+        int listBottom = dp(selecting ? 108 : 0);
+        if (list.getPaddingBottom() != listBottom) {
+            list.setPadding(0, 0, 0, listBottom);
+        }
+        int gridBottom = dp(selecting ? 108 : 8);
+        if (grid.getPaddingBottom() != gridBottom) {
+            grid.setPadding(dp(14), dp(4), dp(14), gridBottom);
+        }
     }
 
-    /** 选中行垫一层浅玉底；未选中行恢复涟漪底。逐行比对 tag（回收站内实际文件名） */
-    private void applySelectionLooks() {
-        for (int i = 0; i < list.getChildCount(); i++) {
-            View child = list.getChildAt(i);
-            Object tag = child.getTag();
-            if (!(tag instanceof String)) {
-                continue;
-            }
-            boolean on = selecting && selection.contains(tag);
-            if (on) {
-                child.setBackgroundColor(color(R.color.jadeSoft));
-            } else {
-                Dialogs.pressable(child, activity);
-            }
-            Object check = child.getTag(TAG_CHECK);
-            if (check instanceof View) {
-                ((View) check).setVisibility(on ? View.VISIBLE : View.GONE);
-            }
+    /**
+     * 选中态变了：只让适配器重绑**屏幕上可见的那几行**。
+     * 早先这里逐个遍历 ScrollView 的全部子 View，行数上百时每点一下都要跑几百次。
+     */
+    private void refreshSelectionLooks() {
+        if (listAdapter != null) {
+            listAdapter.notifyDataSetChanged();
         }
         if (gridAdapter != null) {
             gridAdapter.notifyDataSetChanged();
         }
+    }
+
+    /** 剔掉已不在回收站里的选中键 */
+    private void pruneSelection() {
+        if (selection.isEmpty()) {
+            return;
+        }
+        Set<String> alive = new HashSet<>();
+        for (Trash.Item item : items) {
+            alive.add(item.trashName);
+        }
+        for (Trash.Orphan orphan : orphans) {
+            alive.add(orphan.trashName);
+        }
+        selection.retainAll(alive);
     }
 
     private List<Trash.Item> selectedItems() {
