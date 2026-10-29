@@ -161,11 +161,7 @@ public final class FileOps {
                     Ui.toast(activity, "名称不能包含斜杠");
                     return false;
                 }
-                String finalName = name;
-                if (!entry.directory && !entry.ext.isEmpty()
-                        && TypeRegistry.extensionOf(name).isEmpty()) {
-                    finalName = name + "." + entry.ext;
-                }
+                String finalName = renamedName(name, entry.ext, entry.directory);
                 if (finalName.equals(entry.name)) {
                     return true;
                 }
@@ -205,6 +201,24 @@ public final class FileOps {
                 return true;
             }
         });
+    }
+
+    /**
+     * 重命名后落到磁盘的完整文件名。
+     *
+     * 弹窗右侧只读地标着原后缀、且明说「类型不在这里改」，所以输入框里的点一律算名字的
+     * 一部分 —— 「2024.10.29」「v1.2 finale」都得原样保留，不能把 .29 / .2 当成新后缀，
+     * 否则改个日期式文件名就会把 .txt 悄悄换成 .29。只有用户已经手打了同名后缀
+     * （输入「报告.pdf」而原后缀就是 pdf）时不再叠加，避免出现「报告.pdf.pdf」。
+     * 文件夹与原本无后缀的文件都不补。
+     */
+    static String renamedName(String input, String ext, boolean directory) {
+        if (directory || ext == null || ext.isEmpty()) {
+            return input;
+        }
+        String suffix = "." + ext;
+        return input.toLowerCase(Locale.US).endsWith(suffix.toLowerCase(Locale.US))
+                ? input : input + suffix;
     }
 
     private static boolean renameNow(File source, File target, boolean caseOnly) {
