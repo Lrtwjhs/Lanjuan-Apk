@@ -183,8 +183,10 @@ public final class SafPage {
             listView.setVisibility(View.GONE);
             hintView.setVisibility(View.VISIBLE);
         } else if (stack.isEmpty()) {
+            hintView.setVisibility(View.GONE);   // 已有目录，别还挂着「尚未选择目录」的旧文案
             open(DocumentsContract.getTreeDocumentId(treeUri), "所选目录");
         } else {
+            hintView.setVisibility(View.GONE);
             load(stack.get(stack.size() - 1)[0]);
         }
     }
@@ -348,8 +350,9 @@ public final class SafPage {
             badge.setBackground(Ui.roundRect(activity,
                     Ui.blend(color(R.color.jade), color(R.color.paper), 0.86f), 10, 0, 0));
         } else {
-            String ext = TypeRegistry.extensionOf(entry.name);
-            badge.setText(ext.isEmpty() ? "·" : ext.toUpperCase(Locale.ROOT));
+            String ext = TypeRegistry.extensionOf(entry.name).toUpperCase(Locale.ROOT);
+            // 与文件页 / 分类页的后缀徽标同一口径：最多四个字符，38dp 的方框才容得下
+            badge.setText(ext.isEmpty() ? "·" : ext.length() <= 4 ? ext : ext.substring(0, 4));
             badge.setTextColor(color(R.color.ink3));
             badge.setBackground(Ui.roundRect(activity,
                     Ui.blend(color(R.color.ink3), color(R.color.paper), 0.9f), 10, 0, 0));
