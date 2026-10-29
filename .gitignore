@@ -1,10 +1,16 @@
 # 构建产物
 build/
+build_bak*/
+build_old*/
 *.apk
 *.aab
 *.idsig
 dist/
 checkpoints/
+
+# 预览临时产物
+_preview/
+preview-*.png
 
 # 密钥
 *.keystore
