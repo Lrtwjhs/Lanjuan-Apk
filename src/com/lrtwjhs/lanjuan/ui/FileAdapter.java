@@ -157,7 +157,8 @@ public final class FileAdapter extends BaseAdapter {
             if (selectionMode) {
                 holder.check.setVisibility(View.VISIBLE);
                 boolean on = selectedPaths.contains(entry.path);
-                holder.check.setImageResource(on ? R.drawable.ic_check_white : R.drawable.ic_check);
+                // 选中：白勾叠青玉实心圆；未选中：只留灰描边空心圆，不给对勾
+                holder.check.setImageResource(on ? R.drawable.ic_check_white : 0);
                 holder.check.setBackgroundResource(on ? R.drawable.bg_check_on : R.drawable.bg_check_off);
             } else {
                 holder.check.setVisibility(View.GONE);

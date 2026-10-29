@@ -712,7 +712,8 @@ public final class TypesPage {
         check.setPadding(dp(2), dp(2), dp(2), dp(2));
         if (selecting) {
             check.setVisibility(View.VISIBLE);
-            check.setImageResource(selected ? R.drawable.ic_check_white : R.drawable.ic_check);
+            // 选中：白勾叠青玉实心圆；未选中：只留灰描边空心圆，不给对勾
+            check.setImageResource(selected ? R.drawable.ic_check_white : 0);
             check.setBackgroundResource(selected ? R.drawable.bg_check_on : R.drawable.bg_check_off);
         } else {
             check.setVisibility(View.GONE);
