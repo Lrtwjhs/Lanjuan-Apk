@@ -369,7 +369,10 @@ public final class TypesPage {
         }
         final int gen = ++overviewGeneration;
         final FileFilterSpec filter = buildFilter();
-        final long since = Math.max(System.currentTimeMillis() - 30 * DAY, filter.dateFrom);
+        // 未筛日期时看近 30 天；筛了就严格用芯片的起点 —— 早先取两者的较大值，
+        // 选「今年」也仍然只回溯 30 天，标题与内容两头对不上
+        final long since = filter.dateFrom > 0
+                ? filter.dateFrom : System.currentTimeMillis() - 30 * DAY;
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -456,7 +459,8 @@ public final class TypesPage {
         recentHeader.addView(recentTitle, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         TextView recentCount = new TextView(activity);
-        recentCount.setText(recent.isEmpty() ? "近 30 天" : "近 30 天 · " + recent.size() + " 项");
+        String span = recentSpan();
+        recentCount.setText(recent.isEmpty() ? span : span + " · " + recent.size() + " 项");
         recentCount.setTextSize(11);
         recentCount.setTextColor(color(R.color.ink3));
         recentCount.setPadding(0, 0, dp(4), 0);
@@ -491,7 +495,7 @@ public final class TypesPage {
 
         if (recent.isEmpty()) {
             TextView empty = new TextView(activity);
-            empty.setText("近 30 天尚无新卷");
+            empty.setText(span + "尚无新卷");
             empty.setTextSize(12);
             empty.setTextColor(color(R.color.ink3));
             empty.setPadding(0, dp(16), 0, dp(8));
@@ -521,6 +525,11 @@ public final class TypesPage {
         }
         overviewBox.addView(recentStack);
         applyRecentMode(false);
+    }
+
+    /** 「最近文件」的时间跨度：筛了日期就跟芯片走，没筛才是近 30 天 */
+    private String recentSpan() {
+        return dateMode > 0 ? DATE_LABELS[dateMode] : "近 30 天";
     }
 
     /** 概览「最近文件」：列表 / 四宫格来回切 */
@@ -856,7 +865,10 @@ public final class TypesPage {
                 if (selecting) {
                     exitSelection();
                 }
-                loadDetail();
+                // 必须走 refresh 而不是 loadDetail：本菜单也能从概览「最近文件」打开，
+                // 那时 selectedKind 为 null，loadDetail 会直接 return，
+                // 于是删掉或改名之后概览里还挂着旧条目
+                refresh();
             }
         });
     }
