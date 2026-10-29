@@ -407,19 +407,30 @@ public final class FileOps {
         final String targetPath = targetDir.getAbsolutePath();
         final List<File> work = new ArrayList<>();
         int skipped = 0;
+        int invalid = 0;
         for (File source : sources) {
             File parent = source.getParentFile();
             if (parent != null && parent.getAbsolutePath().equals(targetPath)) {
                 skipped++;
+            } else if (source.isDirectory() && isInside(targetDir, source)) {
+                // 兜底：目标落在源自身内部时，复制会一边往目标里写、一边把这些新文件
+                // 当成源继续复制，直到磁盘写满；移动则会让源路径自我嵌套。
+                // 各页面入口已拦，这里再挡一次，免得将来新增入口漏判。
+                invalid++;
             } else {
                 work.add(source);
             }
         }
         if (work.isEmpty()) {
-            Ui.toast(activity, move ? "所选项目已在目标目录中" : "目标目录与源目录相同");
+            if (invalid > 0) {
+                Ui.toast(activity, "不能复制或移动到自身目录内");
+            } else {
+                Ui.toast(activity, move ? "所选项目已在目标目录中" : "目标目录与源目录相同");
+            }
             return;
         }
         final int skippedCount = skipped;
+        final int invalidCount = invalid;
         final Progress progress = new Progress(activity, move ? "正在移动" : "正在复制");
         progress.show();
         new Thread(new Runnable() {
@@ -507,6 +518,9 @@ public final class FileOps {
                         }
                         if (skippedCount > 0) {
                             text += "，跳过 " + skippedCount + " 项（已在目标目录）";
+                        }
+                        if (invalidCount > 0) {
+                            text += "，跳过 " + invalidCount + " 项（不能放入自身目录）";
                         }
                         Ui.toast(activity, text);
                         if (okCount > 0 && done != null) {
