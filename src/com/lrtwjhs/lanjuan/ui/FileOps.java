@@ -776,7 +776,15 @@ public final class FileOps {
         }
 
         void show() {
-            dialog.show();
+            // 与 Dialogs.show 同一道闸：Activity 已在收尾时再 show 会抛 BadTokenException
+            if (activity.isFinishing()
+                    || (android.os.Build.VERSION.SDK_INT >= 17 && activity.isDestroyed())) {
+                return;
+            }
+            try {
+                dialog.show();
+            } catch (Exception ignored) {
+            }
         }
 
         void update(final String name, final int done, final int total) {
