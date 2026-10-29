@@ -406,7 +406,24 @@ public final class TypesPage {
                         if (gen == overviewGeneration && visible) {
                             overviewRecent.clear();
                             overviewRecent.addAll(resultRecent);
+                            // 日期芯片或索引变了，已选中的项可能已不在当前概览里：
+                            // 先剔除失效项，剔干净就退出多选，否则「已选 N 项」会虚高
+                            boolean pruned = false;
+                            if (selecting) {
+                                Set<String> alive = new LinkedHashSet<>();
+                                for (FileEntry entry : resultRecent) {
+                                    alive.add(entry.path);
+                                }
+                                pruned = selection.retainAll(alive);
+                            }
                             buildOverview(resultStats, resultRecent);
+                            if (selecting) {
+                                if (pruned) {
+                                    exitSelection();
+                                } else {
+                                    updateSelectionBar();
+                                }
+                            }
                         }
                     }
                 });
@@ -582,6 +599,8 @@ public final class TypesPage {
         tile.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                // 概览多选态直接点类型卡片：先退多选，避免操作条带着旧选中跨到详情页
+                exitSelection();
                 selectedKind = kind;
                 Ui.crossFade(overviewScroll, detailBox);
                 loadDetail();
@@ -655,25 +674,25 @@ public final class TypesPage {
             row.setBackgroundColor(color(R.color.jadeSoft));
         }
         FrameLayout iconHost = new FrameLayout(activity);
+        iconHost.setBackground(Ui.roundRect(activity,
+                Ui.blend(TypeRegistry.colorOf(entry.kind()), color(R.color.paper), 0.90f), 10, 0, 0));
         TextView badge = new TextView(activity);
         if (entry.directory) {
             ImageView folder = new ImageView(activity);
             folder.setImageResource(R.drawable.ic_folder);
             Ui.tint(folder, TypeRegistry.colorOf(FileKind.FOLDER));
-            folder.setPadding(dp(3), dp(3), dp(3), dp(3));
-            iconHost.addView(folder, new FrameLayout.LayoutParams(dp(36), dp(36)));
+            folder.setPadding(dp(8), dp(8), dp(8), dp(8));
+            iconHost.addView(folder, new FrameLayout.LayoutParams(dp(40), dp(40)));
         } else {
             FileKind kind = entry.kind();
             badge.setText(extensionOf(entry.ext));
             badge.setTextSize(11);
             badge.setGravity(Gravity.CENTER);
-            badge.setBackground(Ui.roundRect(activity,
-                    Ui.blend(TypeRegistry.colorOf(kind), color(R.color.paper), 0.86f), 10, 0, 0));
             badge.setTextColor(kind == FileKind.OTHER ? color(R.color.ink3)
                     : TypeRegistry.colorOf(kind));
-            iconHost.addView(badge, new FrameLayout.LayoutParams(dp(36), dp(36)));
+            iconHost.addView(badge, new FrameLayout.LayoutParams(dp(40), dp(40)));
         }
-        row.addView(iconHost, new LinearLayout.LayoutParams(dp(36), dp(36)));
+        row.addView(iconHost, new LinearLayout.LayoutParams(dp(40), dp(40)));
 
         LinearLayout text = new LinearLayout(activity);
         text.setOrientation(LinearLayout.VERTICAL);
@@ -759,23 +778,23 @@ public final class TypesPage {
         }
 
         FrameLayout iconHost = new FrameLayout(activity);
+        iconHost.setBackground(Ui.roundRect(activity,
+                Ui.blend(TypeRegistry.colorOf(entry.kind()), color(R.color.paper), 0.90f), 12, 0, 0));
         FileKind kind = entry.kind();
         if (entry.directory) {
             ImageView folder = new ImageView(activity);
             folder.setImageResource(R.drawable.ic_folder);
             Ui.tint(folder, TypeRegistry.colorOf(FileKind.FOLDER));
-            folder.setPadding(dp(13), dp(13), dp(13), dp(13));
+            folder.setPadding(dp(10), dp(10), dp(10), dp(10));
             folder.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
             iconHost.addView(folder, new FrameLayout.LayoutParams(dp(56), dp(56)));
         } else {
             TextView badge = new TextView(activity);
             badge.setText(extensionOf(entry.ext));
-            badge.setTextSize(12);
+            badge.setTextSize(13);
             badge.setGravity(Gravity.CENTER);
             badge.setSingleLine(true);
             badge.setTypeface(android.graphics.Typeface.SERIF);
-            badge.setBackground(Ui.roundRect(activity,
-                    Ui.blend(TypeRegistry.colorOf(kind), color(R.color.paper), 0.86f), 12, 0, 0));
             badge.setTextColor(kind == FileKind.OTHER ? color(R.color.ink3)
                     : TypeRegistry.colorOf(kind));
             iconHost.addView(badge, new FrameLayout.LayoutParams(dp(56), dp(56)));
@@ -1077,7 +1096,8 @@ public final class TypesPage {
             FileOps.rename(activity, entry, new FileOps.Done() {
                 @Override
                 public void onDone() {
-                    loadDetail();
+                    // 概览态 selectedKind 为空，loadDetail 会直接返回；refresh 两态都覆盖
+                    refresh();
                 }
             });
         } else if (action == SelectionBar.ACTION_COPY || action == SelectionBar.ACTION_MOVE) {
@@ -1103,7 +1123,7 @@ public final class TypesPage {
                             FileOps.transfer(activity, files, dir, move, new FileOps.Done() {
                                 @Override
                                 public void onDone() {
-                                    loadDetail();
+                                    refresh();
                                 }
                             });
                         }
@@ -1117,7 +1137,7 @@ public final class TypesPage {
             FileOps.delete(activity, files, new FileOps.Done() {
                 @Override
                 public void onDone() {
-                    loadDetail();
+                    refresh();
                 }
             });
         } else if (action == SelectionBar.ACTION_INFO) {

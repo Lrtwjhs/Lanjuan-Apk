@@ -435,7 +435,8 @@ public final class TrashPage {
 
     // ---------------- 数据与列表 ----------------
 
-    private void reload() {
+    /** 重读回收站记录与实体（回到前台时由 MainActivity 调用，不退出多选） */
+    public void reload() {
         items.clear();
         items.addAll(Trash.items(activity));
         orphans.clear();
@@ -514,7 +515,8 @@ public final class TrashPage {
                 } else {
                     Trash.Item item = items.get(position - orphans.size());
                     String path = item.originalPath == null ? "" : item.originalPath;
-                    bindRow(row, holder, item.trashName, extensionOf(path), false, fileName(path),
+                    bindRow(row, holder, item.trashName, extensionOf(path),
+                            item.isDirectory(activity), fileName(path),
                             "原位置 " + parentPath(path) + " · 剩 " + item.daysLeft() + " 天", false);
                 }
                 return row;
@@ -530,6 +532,7 @@ public final class TrashPage {
 
     /** 列表行各槽位，随 convertView 缓存；绑定时只改内容，不重建 View */
     private static final class RowHolder {
+        FrameLayout host;
         TextView badge;
         ImageView folder;
         TextView name;
@@ -551,17 +554,18 @@ public final class TrashPage {
         RowHolder h = new RowHolder();
 
         FrameLayout badgeHost = new FrameLayout(activity);
+        h.host = badgeHost;
         h.badge = new TextView(activity);
         h.badge.setTextSize(11);
         h.badge.setGravity(Gravity.CENTER);
-        badgeHost.addView(h.badge, new FrameLayout.LayoutParams(dp(36), dp(36)));
+        badgeHost.addView(h.badge, new FrameLayout.LayoutParams(dp(40), dp(40)));
         h.folder = new ImageView(activity);
         h.folder.setImageResource(R.drawable.ic_folder);
         Ui.tint(h.folder, TypeRegistry.colorOf(FileKind.FOLDER));
-        h.folder.setPadding(dp(3), dp(3), dp(3), dp(3));
+        h.folder.setPadding(dp(8), dp(8), dp(8), dp(8));
         h.folder.setVisibility(View.GONE);
-        badgeHost.addView(h.folder, new FrameLayout.LayoutParams(dp(36), dp(36)));
-        row.addView(badgeHost, new LinearLayout.LayoutParams(dp(36), dp(36)));
+        badgeHost.addView(h.folder, new FrameLayout.LayoutParams(dp(40), dp(40)));
+        row.addView(badgeHost, new LinearLayout.LayoutParams(dp(40), dp(40)));
 
         LinearLayout text = new LinearLayout(activity);
         text.setOrientation(LinearLayout.VERTICAL);
@@ -625,11 +629,13 @@ public final class TrashPage {
             h.badge.setVisibility(View.VISIBLE);
             FileKind kind = TypeRegistry.kindOfExtension(ext);
             h.badge.setText(shortExt(ext));
-            h.badge.setBackground(Ui.roundRect(activity,
-                    Ui.blend(TypeRegistry.colorOf(kind), color(R.color.paper), 0.86f), 10, 0, 0));
             h.badge.setTextColor(kind == FileKind.OTHER ? color(R.color.ink3)
                     : TypeRegistry.colorOf(kind));
         }
+        // 图标底色与文件页同源：类型色 10% 淡染
+        FileKind tileKind = directory ? FileKind.FOLDER : TypeRegistry.kindOfExtension(ext);
+        h.host.setBackground(Ui.roundRect(activity,
+                Ui.blend(TypeRegistry.colorOf(tileKind), color(R.color.paper), 0.90f), 10, 0, 0));
         h.name.setText(name);
         h.meta.setText(meta);
         h.tag.setVisibility(orphanTag ? View.VISIBLE : View.GONE);
@@ -652,7 +658,7 @@ public final class TrashPage {
         final String key = isOrphan ? orphan.trashName : item.trashName;
         final String ext = isOrphan ? extensionOf(orphan.originalName)
                 : extensionOf(item.originalPath);
-        final boolean directory = isOrphan && orphan.isDirectory();
+        final boolean directory = isOrphan ? orphan.isDirectory() : item.isDirectory(activity);
 
         LinearLayout cell = new LinearLayout(activity);
         cell.setOrientation(LinearLayout.VERTICAL);
@@ -660,20 +666,20 @@ public final class TrashPage {
         cell.setPadding(dp(2), dp(8), dp(2), dp(8));
 
         FrameLayout iconHost = new FrameLayout(activity);
+        FileKind kind = directory ? FileKind.FOLDER : TypeRegistry.kindOfExtension(ext);
+        iconHost.setBackground(Ui.roundRect(activity,
+                Ui.blend(TypeRegistry.colorOf(kind), color(R.color.paper), 0.90f), 12, 0, 0));
         if (directory) {
             ImageView folder = new ImageView(activity);
             folder.setImageResource(R.drawable.ic_folder);
             Ui.tint(folder, TypeRegistry.colorOf(FileKind.FOLDER));
-            folder.setPadding(dp(13), dp(13), dp(13), dp(13));
+            folder.setPadding(dp(10), dp(10), dp(10), dp(10));
             iconHost.addView(folder, new FrameLayout.LayoutParams(dp(56), dp(56)));
         } else {
-            FileKind kind = TypeRegistry.kindOfExtension(ext);
             final TextView badge = new TextView(activity);
             badge.setText(shortExt(ext));
-            badge.setTextSize(12);
+            badge.setTextSize(13);
             badge.setGravity(Gravity.CENTER);
-            badge.setBackground(Ui.roundRect(activity,
-                    Ui.blend(TypeRegistry.colorOf(kind), color(R.color.paper), 0.86f), 12, 0, 0));
             badge.setTextColor(kind == FileKind.OTHER ? color(R.color.ink3)
                     : TypeRegistry.colorOf(kind));
             iconHost.addView(badge, new FrameLayout.LayoutParams(dp(56), dp(56)));
@@ -684,6 +690,8 @@ public final class TrashPage {
                 if (real != null && real.isFile()) {
                     final ImageView thumb = new ImageView(activity);
                     thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                    thumb.setBackgroundResource(R.drawable.bg_icon_tile);
+                    thumb.setClipToOutline(true);
                     thumb.setVisibility(View.GONE);
                     iconHost.addView(thumb, new FrameLayout.LayoutParams(dp(56), dp(56)));
                     final String path = real.getAbsolutePath();

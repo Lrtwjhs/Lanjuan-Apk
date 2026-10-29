@@ -56,6 +56,12 @@ public final class Trash {
             }
             return Math.max(1, (long) Math.ceil(left / (double) DAY_MILLIS));
         }
+
+        /** 这一项在回收站里是不是目录：按实体判断，旧记录不必迁移格式 */
+        public boolean isDirectory(Context context) {
+            File file = trashFile(context);
+            return file != null && file.isDirectory();
+        }
     }
 
     /**

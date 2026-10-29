@@ -12,11 +12,13 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
 
 import com.lrtwjhs.lanjuan.R;
+import com.lrtwjhs.lanjuan.core.FileKind;
 import com.lrtwjhs.lanjuan.core.NaturalComparator;
 import com.lrtwjhs.lanjuan.core.TypeRegistry;
 import com.lrtwjhs.lanjuan.util.Format;
@@ -338,26 +340,32 @@ public final class SafPage {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(0, dp(11), 0, dp(11));
 
-        TextView badge = new TextView(activity);
-        badge.setTextSize(10);
-        badge.setGravity(Gravity.CENTER);
-        badge.setSingleLine(true);
-        int size = dp(38);
-        badge.setLayoutParams(new LinearLayout.LayoutParams(size, size));
+        FrameLayout iconHost = new FrameLayout(activity);
+        int size = dp(40);
+        FileKind kind = entry.directory ? FileKind.FOLDER
+                : TypeRegistry.kindOfExtension(TypeRegistry.extensionOf(entry.name));
+        int iconColor = TypeRegistry.colorOf(kind);
+        iconHost.setBackground(Ui.roundRect(activity,
+                Ui.blend(iconColor, color(R.color.paper), 0.90f), 10, 0, 0));
+        iconHost.setLayoutParams(new LinearLayout.LayoutParams(size, size));
         if (entry.directory) {
-            badge.setText("夹");
-            badge.setTextColor(color(R.color.jade));
-            badge.setBackground(Ui.roundRect(activity,
-                    Ui.blend(color(R.color.jade), color(R.color.paper), 0.86f), 10, 0, 0));
+            ImageView folder = new ImageView(activity);
+            folder.setImageResource(R.drawable.ic_folder);
+            Ui.tint(folder, iconColor);
+            folder.setPadding(dp(8), dp(8), dp(8), dp(8));
+            iconHost.addView(folder, new FrameLayout.LayoutParams(size, size));
         } else {
+            TextView badge = new TextView(activity);
+            badge.setTextSize(11);
+            badge.setGravity(Gravity.CENTER);
+            badge.setSingleLine(true);
             String ext = TypeRegistry.extensionOf(entry.name).toUpperCase(Locale.ROOT);
-            // 与文件页 / 分类页的后缀徽标同一口径：最多四个字符，38dp 的方框才容得下
+            // 与文件页 / 分类页的后缀徽标同一口径：最多四个字符，40dp 的方框才容得下
             badge.setText(ext.isEmpty() ? "·" : ext.length() <= 4 ? ext : ext.substring(0, 4));
-            badge.setTextColor(color(R.color.ink3));
-            badge.setBackground(Ui.roundRect(activity,
-                    Ui.blend(color(R.color.ink3), color(R.color.paper), 0.9f), 10, 0, 0));
+            badge.setTextColor(iconColor);
+            iconHost.addView(badge, new FrameLayout.LayoutParams(size, size));
         }
-        row.addView(badge);
+        row.addView(iconHost);
 
         LinearLayout text = new LinearLayout(activity);
         text.setOrientation(LinearLayout.VERTICAL);

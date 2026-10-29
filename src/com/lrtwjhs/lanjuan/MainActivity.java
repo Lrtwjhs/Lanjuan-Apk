@@ -289,6 +289,14 @@ public class MainActivity extends Activity {
             // 长期不退出 App 的用户，否则永远等不到清理。
             Trash.purgeExpired(this);
         }
+        if (granted && currentTab == TAB_FILES) {
+            // 后台期间文件可能被外部增删，回前台按磁盘重列当前目录
+            filesPage.refreshCurrent();
+        }
+        if (trashPage != null && trashPage.isVisible()) {
+            // 回收站开着时回前台：过期项已被清理或外部有变动，重读记录与实体
+            trashPage.reload();
+        }
         if (currentTab == TAB_SETTINGS) {
             settingsPage.show();
         }

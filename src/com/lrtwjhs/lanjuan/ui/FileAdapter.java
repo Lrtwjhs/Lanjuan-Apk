@@ -13,6 +13,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.BaseAdapter;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.TextView;
 
@@ -71,7 +72,7 @@ public final class FileAdapter extends BaseAdapter {
         this.grid = grid;
         this.showParent = showParent;
         this.listener = listener;
-        this.thumbPx = Ui.dp(activity, grid ? 56 : 44);
+        this.thumbPx = Ui.dp(activity, grid ? 56 : 40);
         this.paperColor = activity.getResources().getColor(R.color.paper);
         this.ink3Color = activity.getResources().getColor(R.color.ink3);
         this.highlightColor = activity.getResources().getColor(R.color.vermilion);
@@ -203,6 +204,10 @@ public final class FileAdapter extends BaseAdapter {
         holder.folderIcon.setVisibility(View.GONE);
 
         FileKind kind = entry.kind();
+        // 图标底色：类型色 10% 淡染，列表与宫格同源，对应预览页的 icon 底板
+        int tintColor = TypeRegistry.colorOf(entry.directory ? FileKind.FOLDER : kind);
+        holder.iconHost.setBackground(Ui.roundRect(activity,
+                Ui.blend(tintColor, paperColor, 0.90f), grid ? 12 : 10, 0, 0));
         if (entry.directory) {
             holder.folderIcon.setVisibility(View.VISIBLE);
             Ui.tint(holder.folderIcon, TypeRegistry.colorOf(FileKind.FOLDER));
@@ -210,8 +215,6 @@ public final class FileAdapter extends BaseAdapter {
             holder.meta.setText(metaText(entry, hit));
         } else {
             int color = TypeRegistry.colorOf(kind);
-            holder.badge.setBackground(Ui.roundRect(activity,
-                    Ui.blend(color, paperColor, 0.86f), grid ? 12 : 11, 0, 0));
             holder.badge.setTextColor(kind == FileKind.OTHER ? ink3Color : color);
             holder.badge.setText(shortExtension(entry.ext));
             holder.meta.setText(metaText(entry, hit));
@@ -329,6 +332,7 @@ public final class FileAdapter extends BaseAdapter {
     }
 
     private static final class Holder {
+        final FrameLayout iconHost;
         final TextView badge;
         final ImageView thumb;
         final ImageView folderIcon;
@@ -337,6 +341,7 @@ public final class FileAdapter extends BaseAdapter {
         final ImageView check;
 
         Holder(View root) {
+            iconHost = root.findViewById(R.id.iconHost);
             badge = root.findViewById(R.id.badge);
             thumb = root.findViewById(R.id.thumb);
             folderIcon = root.findViewById(R.id.folderIcon);

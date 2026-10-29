@@ -34,5 +34,7 @@
     <color name="transparent">#00000000</color>
 
     <color name="icon_bg">#FFFFFF</color>
+    <!-- 文件图标底色：比宣纸深一档的中性灰，托住线稿文件夹与后缀字 -->
+    <color name="iconTile">#E8E6DE</color>
     <color name="barRest">#DCD4C0</color>
 </resources>

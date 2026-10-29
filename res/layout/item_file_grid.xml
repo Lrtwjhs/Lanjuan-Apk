@@ -21,12 +21,14 @@
             android:fontFamily="serif"
             android:gravity="center"
             android:maxLines="1"
-            android:textSize="12sp" />
+            android:textSize="13sp" />
 
         <ImageView
             android:id="@+id/thumb"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
+            android:background="@drawable/bg_icon_tile"
+            android:clipToOutline="true"
             android:contentDescription="预览"
             android:scaleType="centerCrop"
             android:visibility="gone" />
@@ -36,7 +38,7 @@
             android:layout_width="56dp"
             android:layout_height="56dp"
             android:contentDescription="文件夹"
-            android:padding="13dp"
+            android:padding="10dp"
             android:scaleType="centerInside"
             android:src="@drawable/ic_folder"
             android:visibility="gone" />
