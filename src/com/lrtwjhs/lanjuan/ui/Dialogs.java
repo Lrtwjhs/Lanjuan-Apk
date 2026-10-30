@@ -484,6 +484,14 @@ public final class Dialogs {
         column.addView(scroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
+        // ScrollView 只能有一个直接子：分组、分隔线、色带全部塞进 content 容器。
+        // 否则 startGroup() 再往 scroll 直接 addView 会抛
+        // IllegalStateException: ScrollView can host only one direct child（1.1.6 真机崩溃点）。
+        final LinearLayout content = new LinearLayout(activity);
+        content.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(content, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+
         addDivider(activity, column);
         TextView ok = action(activity, "知道了", color(activity, R.color.jade));
         ok.setOnClickListener(new View.OnClickListener() {
@@ -503,22 +511,22 @@ public final class Dialogs {
                 LinearLayout g = new LinearLayout(activity);
                 g.setOrientation(LinearLayout.VERTICAL);
                 g.setPadding(Ui.dp(activity, 22), Ui.dp(activity, 5), Ui.dp(activity, 22), Ui.dp(activity, 7));
-                scroll.addView(g, new ScrollView.LayoutParams(
-                        ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+                content.addView(g, new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
                 return g;
             }
 
             @Override
             public void startGroup() {
                 // 宣纸色带夹上下细线，和图标菜单分组一致
-                scroll.addView(newLine(activity), new ScrollView.LayoutParams(
-                        ScrollView.LayoutParams.MATCH_PARENT, 1));
+                content.addView(newLine(activity), new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, 1));
                 View band = new View(activity);
                 band.setBackgroundColor(color(activity, R.color.paper));
-                scroll.addView(band, new ScrollView.LayoutParams(
-                        ScrollView.LayoutParams.MATCH_PARENT, Ui.dp(activity, 7)));
-                scroll.addView(newLine(activity), new ScrollView.LayoutParams(
-                        ScrollView.LayoutParams.MATCH_PARENT, 1));
+                content.addView(band, new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(activity, 7)));
+                content.addView(newLine(activity), new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, 1));
                 group = newGroup();
             }
 
