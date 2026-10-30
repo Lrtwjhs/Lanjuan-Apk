@@ -16,6 +16,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.lrtwjhs.lanjuan.BuildInfo;
+import com.lrtwjhs.lanjuan.data.RescanJobService;
 import com.lrtwjhs.lanjuan.core.FileKind;
 import com.lrtwjhs.lanjuan.core.TypeRegistry;
 import com.lrtwjhs.lanjuan.data.IndexStore;
@@ -574,6 +575,8 @@ public class MainActivity extends Activity {
         if (!hasPermission()) {
             return;
         }
+        // 兜底校准的幂等登记：充电 + 闲置 + 3 天周期才会触发（RescanJobService）
+        RescanJobService.schedule(this);
         store.ensureReady(this, indexCallback);
     }
 

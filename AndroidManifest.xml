@@ -9,6 +9,9 @@
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="29" />
 
+    <!-- 索引兜底校准：充电 + 闲置 + 3 天周期的差量对齐（RescanJobService） -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
@@ -36,5 +39,10 @@
             android:authorities="com.lrtwjhs.lanjuan.files"
             android:exported="false"
             android:grantUriPermissions="true" />
+        <service
+            android:name=".data.RescanJobService"
+            android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
     </application>
 </manifest>
