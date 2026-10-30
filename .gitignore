@@ -25,4 +25,5 @@ Thumbs.db
 
 # 测试产物
 tests/out/
+tests/out_old*/
 tests/reports/
