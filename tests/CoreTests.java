@@ -28,6 +28,7 @@ import java.util.Arrays;
 import java.util.Calendar;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Random;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -745,6 +746,57 @@ public class CoreTests {
         eq("批量与逐条结果一致（条数:哈希）", pairDigest, batchDigest);
         eq("批量与逐条条目数一致", pair.size(), batch == null ? -1 : batch.size());
         eq("先删后加的同路径条目保留", 777L, findPath(batch, "/root/d0/f0.txt").size);
+
+        // 10b. 随机对照：随机树 + 随机删增，批量结果必须与逐条实现逐轮一致。
+        //      容量取 1~10 或「足够大」——两边对 0 的约定不同（IndexBatch 里 <=0 等于不限，
+        //      逐条实现里 0 表示一条都不加），对照时不喂 0。
+        Random fuzzRnd = new Random(20261031L);
+        int fuzzBadRound = -1;
+        for (int round = 0; round < 200; round++) {
+            int dirs = 1 + fuzzRnd.nextInt(6);
+            List<FileEntry> fuzzSrc = new ArrayList<>();
+            for (int d = 0; d < dirs; d++) {
+                int files = fuzzRnd.nextInt(8);
+                for (int f = 0; f < files; f++) {
+                    String p = "/fz/d" + d + "/f" + f + ".txt";
+                    fuzzSrc.add(new FileEntry("f" + f + ".txt", p, false, f, 1));
+                }
+                if (fuzzRnd.nextBoolean()) {
+                    fuzzSrc.add(new FileEntry("x.txt", "/fz/d" + d + "/sub/x.txt", false, 1, 1));
+                }
+            }
+            Set<String> fuzzRm = new HashSet<>();
+            int removeCount = fuzzRnd.nextInt(4);
+            for (int i = 0; i < removeCount; i++) {
+                int d = fuzzRnd.nextInt(dirs);
+                fuzzRm.add(fuzzRnd.nextBoolean()
+                        ? "/fz/d" + d
+                        : "/fz/d" + d + "/f" + fuzzRnd.nextInt(8) + ".txt");
+            }
+            List<FileEntry> fuzzAdds = new ArrayList<>();
+            int addCount = fuzzRnd.nextInt(4);
+            for (int i = 0; i < addCount; i++) {
+                int d = fuzzRnd.nextInt(dirs);
+                String p = fuzzRnd.nextBoolean()
+                        ? "/fz/d" + d + "/f" + fuzzRnd.nextInt(8) + ".txt"   // 覆盖已有的
+                        : "/fz/new/n" + fuzzRnd.nextInt(20) + ".txt";        // 全新的
+                fuzzAdds.add(new FileEntry("n.txt", p, false, fuzzRnd.nextInt(100), 2));
+            }
+            int cap = fuzzRnd.nextInt(3) == 0 ? 1 + fuzzRnd.nextInt(10) : 100000;
+
+            List<FileEntry> fzBatch = IndexBatch.apply(fuzzSrc, fuzzRm, fuzzAdds, cap);
+            List<FileEntry> fzPair = pairwiseApply(fuzzSrc, fuzzRm, fuzzAdds, cap);
+            // null 是「与入参等价」的约定写法，比较时还原成入参，别把两种等价的空变化判成不一致
+            List<FileEntry> fzBatchEff = fzBatch == null ? fuzzSrc : fzBatch;
+            String fzBatchDigest = fzBatchEff.size() + ":" + tree(fzBatchEff).hashCode();
+            String fzPairDigest = fzPair.size() + ":" + tree(fzPair).hashCode();
+            if (!fzBatchDigest.equals(fzPairDigest)) {
+                fuzzBadRound = round;
+                check("随机对照第 " + round + " 轮：批=" + fzBatchDigest + " 逐条=" + fzPairDigest, false);
+                break;
+            }
+        }
+        check("随机对照 200 轮全一致", fuzzBadRound < 0);
 
         // 11. 性能：2 万条 + 1000 事件。旧实现 O(N×n) 是数万次整表拷贝，这里必须压到百毫秒内
         List<FileEntry> bulk = new ArrayList<>(20000);
