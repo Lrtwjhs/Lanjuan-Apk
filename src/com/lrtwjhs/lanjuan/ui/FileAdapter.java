@@ -280,6 +280,11 @@ public final class FileAdapter extends BaseAdapter {
         }
     }
 
+    /**
+     * 行内元信息。定案（2026-10-30）：文件夹只给「文件夹 · 相对时间」，网格只给「文件夹」，
+     * 不显示项数、也不显示体积——项数要 listFiles，体积要递归整棵子树，放在滚动列表里
+     * 会把翻页拖垮；这两项统计只归「详细信息」弹窗（见 FileInfo）。
+     */
     private String metaText(FileEntry entry, SearchHit hit) {
         String base;
         if (entry.directory) {
