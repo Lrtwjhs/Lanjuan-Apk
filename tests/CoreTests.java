@@ -727,7 +727,9 @@ public class CoreTests {
 
         List<FileEntry> batch = IndexBatch.apply(big, rm, ad, 100000);
         List<FileEntry> pair = pairwiseApply(big, rm, ad, 100000);
-        eq("批量与逐条路径集一致", tree(pair), tree(batch));
+        String pairDigest = pair.size() + ":" + tree(pair).hashCode();
+        String batchDigest = batch == null ? "null" : batch.size() + ":" + tree(batch).hashCode();
+        eq("批量与逐条结果一致（条数:哈希）", pairDigest, batchDigest);
         eq("批量与逐条条目数一致", pair.size(), batch == null ? -1 : batch.size());
         eq("先删后加的同路径条目保留", 777L, findPath(batch, "/root/d0/f0.txt").size);
 
@@ -836,6 +838,16 @@ public class CoreTests {
         }
         eq("容量上限", AccessLog.MAX_ENTRIES, capped.size());
         eq("最旧的被淘汰", 0, capped.weight("/t/cap0.txt", now + 5000));
+
+        // LRU 刷新：再次打开老条目必须把它挪到队尾，否则淘汰次序错乱
+        AccessLog lru = new AccessLog();
+        for (int i = 0; i < AccessLog.MAX_ENTRIES; i++) {
+            lru.note("/t/lru" + i + ".txt", now + i);
+        }
+        lru.note("/t/lru0.txt", now + 10_000);   // 刷新原本最老的一条
+        lru.note("/t/fresh.txt", now + 10_001);  // 超限，此刻最久未动的是 lru1
+        check("刷新后老条目仍在", lru.weight("/t/lru0.txt", now + 10_002) > 0);
+        eq("淘汰的是次老的一条", 0, lru.weight("/t/lru1.txt", now + 10_002));
 
         // 序列化往返
         AccessLog roundTrip = new AccessLog();
