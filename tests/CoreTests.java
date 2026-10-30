@@ -3,6 +3,7 @@ import com.lrtwjhs.lanjuan.core.FileEntry;
 import com.lrtwjhs.lanjuan.core.FileFilterSpec;
 import com.lrtwjhs.lanjuan.core.FileKind;
 import com.lrtwjhs.lanjuan.core.IndexBatch;
+import com.lrtwjhs.lanjuan.core.WatchBudget;
 import com.lrtwjhs.lanjuan.core.WatchOps;
 import com.lrtwjhs.lanjuan.core.MediaDiff;
 import com.lrtwjhs.lanjuan.core.SearchEngine;
@@ -59,6 +60,7 @@ public class CoreTests {
         testIndexBatch();
         testSearchToken();
         testAccessLog();
+        testWatchBudget();
         testMediaDiff();
         testStreamingSearch();
         testPinyinFull();
@@ -875,6 +877,47 @@ public class CoreTests {
         check("加权条目 boost > 0", boostOf(hits, "/t/x1abc.txt") > 0);
         eq("不传 boost 命中数一致", hits.size(), plain.size());
         eq("不带 boost 时权重字段为 0", 0, boostOf(plain, "/t/x1abc.txt"));
+    }
+
+    // ---------------- 浏览监听预算（WatchBudget） ----------------
+
+    /** 基础集常驻、浏览集 LRU：超预算淘汰最久未浏览的，基础集永不被挤掉 */
+    private static void testWatchBudget() {
+        WatchBudget budget = new WatchBudget(5);
+        budget.pin("/sdcard");
+        budget.pin("/sdcard/DCIM");
+        budget.pin("/sdcard/Download");
+        eq("基础集计数", 3, budget.size());
+        check("基础集可查", budget.isPinned("/sdcard/DCIM"));
+        budget.pin("/sdcard");
+        eq("重复 pin 不涨", 3, budget.size());
+
+        eq("首个浏览无需腾位", null, budget.touchBrowse("/sdcard/A"));
+        eq("第二个浏览无需腾位", null, budget.touchBrowse("/sdcard/B"));
+        eq("预算已满", 5, budget.size());
+
+        String victim = budget.touchBrowse("/sdcard/C");
+        eq("超预算淘汰最旧浏览项", "/sdcard/A", victim);
+        budget.forget(victim);
+        eq("淘汰后计数仍 5", 5, budget.size());
+        check("新浏览已登记", budget.isWatched("/sdcard/C"));
+        check("被淘汰的不再监听", !budget.isWatched("/sdcard/A"));
+
+        eq("重复浏览无需腾位", null, budget.touchBrowse("/sdcard/B"));
+        eq("重复浏览不涨计数", 5, budget.size());
+        check("基础集仍在", budget.isWatched("/sdcard/DCIM"));
+
+        // 基础集吃满预算：浏览请求被拒，且不留下脏账
+        WatchBudget tight = new WatchBudget(2);
+        tight.pin("/a");
+        tight.pin("/b");
+        eq("基础集吃满预算", 2, tight.size());
+        eq("无位可腾返回 null", null, tight.touchBrowse("/c"));
+        check("被拒目录未登记", !tight.isWatched("/c"));
+        eq("被拒后计数不变", 2, tight.size());
+
+        budget.clear();
+        eq("clear 后为空", 0, budget.size());
     }
 
     /** 旧实现语义的逐条模拟：removePath 级联 + addSingle 同路径替换与上限 */

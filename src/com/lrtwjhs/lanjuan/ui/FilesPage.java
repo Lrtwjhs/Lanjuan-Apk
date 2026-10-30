@@ -18,6 +18,7 @@ import com.lrtwjhs.lanjuan.core.FileEntry;
 import com.lrtwjhs.lanjuan.core.FileFilterSpec;
 import com.lrtwjhs.lanjuan.core.FileKind;
 import com.lrtwjhs.lanjuan.core.SortSpec;
+import com.lrtwjhs.lanjuan.data.IndexStore;
 import com.lrtwjhs.lanjuan.data.LocalBrowser;
 import com.lrtwjhs.lanjuan.data.StorageRoots;
 import com.lrtwjhs.lanjuan.util.Format;
@@ -418,6 +419,8 @@ public final class FilesPage {
         exitSelection();
         currentDir = dir;
         enterPending = true;
+        // 浏览到哪就监听到哪：该目录的直接子项增删即时进索引（分类页/搜索页跳目录也走这里）
+        IndexStore.get(activity).noteBrowsing(dir.getAbsolutePath());
         rebuildCrumbs();
         refresh();
         listView.setSelection(0);

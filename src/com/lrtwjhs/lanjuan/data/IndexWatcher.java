@@ -5,6 +5,7 @@ import android.os.FileObserver;
 import android.os.Handler;
 import android.os.HandlerThread;
 
+import com.lrtwjhs.lanjuan.core.WatchBudget;
 import com.lrtwjhs.lanjuan.core.WatchOps;
 
 import java.io.File;
@@ -42,6 +43,8 @@ final class IndexWatcher {
 
     private final Host host;
     private final Map<String, Observer> watches = new LinkedHashMap<>();
+    /** 预算账本：基础集常驻、浏览集 LRU，真正决定 512 个 watch 给谁 */
+    private final WatchBudget budget = new WatchBudget(MAX_WATCHES);
     private HandlerThread thread;
     private Handler handler;
     private final List<WatchOps.Ev> pending = new ArrayList<>();
@@ -94,6 +97,7 @@ final class IndexWatcher {
             observer.stopWatching();
         }
         watches.clear();
+        budget.clear();
         synchronized (pending) {
             pending.clear();
         }
@@ -108,24 +112,63 @@ final class IndexWatcher {
         handler = new Handler(thread.getLooper());
     }
 
-    private void watchDir(String path) {
-        if (watches.size() >= MAX_WATCHES || watches.containsKey(path)) {
+    private synchronized void watchDir(String path) {
+        if (watches.containsKey(path)) {
+            budget.pin(path);
             return;
         }
+        if (watches.size() >= MAX_WATCHES) {
+            return;
+        }
+        watch(path, true);
+    }
+
+    /**
+     * 浏览目录补挂：只挂该目录本身，超预算时淘汰最久未浏览的一项。
+     *
+     * <p>只挂当前目录即可——inotify 监听一个目录能收到其直接子项的增删改名，
+     * 而文件页显示的正是这些直接子项。挂子目录覆盖更深，但预算成倍消耗、
+     * 且那些变化有启动校准与三天兜底，不划算。
+     */
+    synchronized void watchBrowse(String path) {
+        if (path == null || path.isEmpty() || budget.isPinned(path)) {
+            return;
+        }
+        if (watches.containsKey(path)) {
+            budget.touchBrowse(path);   // 已挂：只刷新 LRU 位置
+            return;
+        }
+        String victim = budget.touchBrowse(path);
+        if (victim == null && !budget.isWatched(path)) {
+            return;                      // 预算被基础集占满，放弃挂载
+        }
+        if (victim != null) {
+            unwatchDir(victim);
+        }
+        watch(path, false);
+    }
+
+    /** 真正挂上；pin 表示是否记入常驻基础集。失败时回滚预算账本，避免「记了却没挂」越攒越满 */
+    private void watch(String path, boolean pin) {
         try {
             Observer observer = new Observer(path);
             observer.startWatching();
             watches.put(path, observer);
+            if (pin) {
+                budget.pin(path);
+            }
         } catch (Exception ignored) {
             // 单个目录挂不上（权限/竞态）不影响其余监听
+            budget.forget(path);
         }
     }
 
-    private void unwatchDir(String path) {
+    private synchronized void unwatchDir(String path) {
         Observer observer = watches.remove(path);
         if (observer != null) {
             observer.stopWatching();
         }
+        budget.forget(path);
     }
 
     private void enqueue(int type, String parent, String name) {

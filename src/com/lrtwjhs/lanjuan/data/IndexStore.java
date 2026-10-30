@@ -488,6 +488,14 @@ public final class IndexStore implements IndexWatcher.Host {
         return appContext;
     }
 
+    /** 浏览到某目录时补挂监听：只挂该目录本身，其直接子项增删即时进索引 */
+    public void noteBrowsing(String dirPath) {
+        IndexWatcher current = watcher;
+        if (current != null) {
+            current.watchBrowse(dirPath);
+        }
+    }
+
     /** 进程退出：摘除全部 watch、注销媒体观察者并停线程 */
     public void stopWatcher() {
         if (watcher != null) {
