@@ -166,6 +166,8 @@ public final class IndexStore implements IndexWatcher.Host {
                 @Override
                 public void run() {
                     com.lrtwjhs.lanjuan.core.IndexCodec.Snapshot snapshot = loadSnapshot();
+                    android.util.Log.i("LanjuanIndex", "load snapshot n="
+                            + (snapshot == null ? -1 : snapshot.entries.size()));
                     if (snapshot != null && generation == scanGeneration) {
                         // 载入期间若已开始重扫，则不覆盖新结果
                         entries = snapshot.entries;
@@ -290,6 +292,7 @@ public final class IndexStore implements IndexWatcher.Host {
                     if (ready || scanGeneration != generation) {
                         return;
                     }
+                    android.util.Log.i("LanjuanIndex", "onPartial n=" + partial.size());
                     entries = new ArrayList<>(partial);
                     // 先上屏可用，但标记「不完整」：落盘路径据此拒绝把部分结果写成快照
                     partialIndex = true;
@@ -405,7 +408,16 @@ public final class IndexStore implements IndexWatcher.Host {
                     if (partialIndex) {
                         return;
                     }
-                    if (writeSnapshot(entries)) {
+                    // 落盘侧骤减保护：磁盘上已有完整快照时，不允许用「只剩零头」的内存状态覆盖它。
+                    // 一旦写坏，下次冷启动读回的也是零头，用户得手动重建索引才能恢复。
+                    final List<FileEntry> data = entries;
+                    if (lastCompleteCount >= SHRINK_GUARD_MIN
+                            && data.size() < lastCompleteCount / 3) {
+                        android.util.Log.w("LanjuanIndex", "save skipped: n=" + data.size()
+                                + " baseline=" + lastCompleteCount);
+                        return;
+                    }
+                    if (writeSnapshot(data)) {
                         writtenSeq = seq;
                     }
                 }
@@ -416,6 +428,7 @@ public final class IndexStore implements IndexWatcher.Host {
     /** 先写临时文件，旧的正式快照改名为备份，成功后才删备份；失败则回滚 */
     private boolean writeSnapshot(List<FileEntry> data) {
         FileOutputStream out = null;
+        android.util.Log.i("LanjuanIndex", "save snapshot n=" + (data == null ? -1 : data.size()));
         try {
             out = new FileOutputStream(snapshotTemp);
             com.lrtwjhs.lanjuan.core.IndexCodec.write(out, data);
@@ -461,12 +474,23 @@ public final class IndexStore implements IndexWatcher.Host {
         return dirs;
     }
 
-    /** 指定目录下（直接子级）的索引路径集合 */
-    java.util.Set<String> pathsUnder(String dir) {
+    /**
+     * 指定目录下（直接子级）的<b>文件</b>路径集合，供媒体目录局部对齐。
+     *
+     * <p>必须排除目录条目：对齐的对照侧（磁盘实况）只收集非目录子项，若这里把子目录也算进来，
+     * 每个子目录都会被判成「索引有、磁盘无」而进 {@code plan.removes}，再经
+     * {@link #removePath} 连整棵子树一起删掉。当被对齐的目录正好是存储根
+     * （根目录下躺着视频/图片时 {@code mediaDirs} 会返回它），一次对齐就能把
+     * Download/DCIM/Documents 等顶级目录连同内容清空，索引从几千条塌成几十条。
+     */
+    java.util.Set<String> filesUnder(String dir) {
         String prefix = dir.endsWith("/") ? dir : dir + "/";
         java.util.Set<String> paths = new java.util.HashSet<>();
         synchronized (this) {
             for (FileEntry entry : entries) {
+                if (entry.directory) {
+                    continue;
+                }
                 String path = entry.path;
                 if (path.startsWith(prefix) && path.indexOf('/', prefix.length()) < 0) {
                     paths.add(path);
@@ -737,6 +761,12 @@ public final class IndexStore implements IndexWatcher.Host {
                 }
             }
             if (changed) {
+                // 单次删除吃掉一大片必属异常（目录整棵被误判）：正常删文件只会掉几条
+                int dropped = source.size() - updated.size();
+                if (dropped > 100) {
+                    android.util.Log.w("LanjuanIndex", "removePath dropped " + dropped
+                            + " entries at " + path);
+                }
                 entries = updated;
                 statsSource = null;
                 statsCache = null;

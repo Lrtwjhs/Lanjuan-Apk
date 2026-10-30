@@ -204,6 +204,19 @@ final class IndexWatcher {
             enriched.add(new WatchOps.Ev(ev.type, ev.path, dir));
         }
         final List<WatchOps.Op> ops = WatchOps.map(enriched);
+        // 只详列前几条：解压/批量下载时一次可能上千条，全打会刷爆 logcat
+        StringBuilder sb = new StringBuilder("flush events=" + batch.size() + " ops=" + ops.size());
+        int shown = 0;
+        for (WatchOps.Op op : ops) {
+            if (shown++ >= 3) {
+                sb.append(" ...");
+                break;
+            }
+            sb.append(" [").append(op.op == WatchOps.OP_REMOVE ? "RM"
+                            : op.op == WatchOps.OP_ADD ? "ADD" : "SUB")
+              .append(op.dir ? " D " : " F ").append(op.path).append(']');
+        }
+        android.util.Log.i("LanjuanIndex", sb.toString());
         // 目录增删同步维护 watch 集：新目录补挂、被删目录摘除
         for (WatchOps.Op op : ops) {
             if (op.dir) {

@@ -122,6 +122,8 @@ final class MediaObserver {
     /** 后台线程：媒体目录局部对齐 */
     private void align() {
         Set<String> dirs = store.mediaDirs(MAX_ALIGN_DIRS);
+        int added = 0;
+        int removed = 0;
         for (String dir : dirs) {
             File folder = new File(dir);
             File[] children;
@@ -138,15 +140,24 @@ final class MediaObserver {
                     }
                 }
             }
-            Set<String> indexed = store.pathsUnder(dir);
+            Set<String> indexed = store.filesUnder(dir);
             MediaDiff.Plan plan = MediaDiff.plan(disk, indexed);
             for (String path : plan.adds) {
                 store.addSingle(new File(path));
             }
             for (String path : plan.removes) {
+                // 保险：对照侧只收文件，正常不会出现目录；万一哪天口径又改歪了，
+                // 也绝不能把仍存在于磁盘上的目录摘掉——removePath 会连整棵子树一起删。
+                if (new File(path).isDirectory()) {
+                    continue;
+                }
                 store.removePath(path);
             }
+            added += plan.adds.size();
+            removed += plan.removes.size();
         }
+        android.util.Log.i("LanjuanIndex", "media align dirs=" + dirs.size()
+                + " adds=" + added + " removes=" + removed + " total=" + store.size());
         store.persist();
     }
 }
