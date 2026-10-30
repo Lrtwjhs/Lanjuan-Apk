@@ -59,8 +59,8 @@ public final class Ui {
     /**
      * 宫格单元的一整套尺寸。
      *
-     * <p>底板撑满格宽、图标按底板等比缩放——三处宫格（文件页、回收站、分类详情）
-     * 共用 {@link #gridMetrics}，避免各写一套 56dp 写死值。
+     * <p>底板撑满格宽、图标按底板缩放，比例随列数递减（3 列 0.66 / 4 列 0.58 / 5 列 0.50）——
+     * 三处宫格（文件页、回收站、分类详情）共用 {@link #gridMetrics}，避免各写一套 56dp 写死值。
      * 列数只有 3/4/5 三种，2 列按 3 列处理。
      */
     public static final class GridMetrics {
@@ -113,9 +113,12 @@ public final class Ui {
         int cellPx = (dm.widthPixels - padPx * 2 - gapPx * (cols - 1)) / cols;
         int cellDp = Math.round(cellPx / dm.density);
 
-        // 底板占格宽 94%，图标占底板 58%（原 56dp 底板配 36dp 图标即 64%，略收一点更透气）
+        // 底板占格宽 94%；图标占底板的比例随列数递减（定案 2026-10-30）：
+        // 3 列 0.66 / 4 列 0.58 / 5 列 0.50——底板越大图标越放得开，越小越要收，
+        // 四周留白才都落在 16~19dp 这个区间。一刀切 0.58 会让 5 列显得撑满底板。
         int tile = Math.max(44, Math.round(cellDp * 0.94f));
-        int icon = Math.max(22, Math.round(tile * 0.58f));
+        float iconRatio = cols <= 3 ? 0.66f : (cols == 4 ? 0.58f : 0.50f);
+        int icon = Math.max(22, Math.round(tile * iconRatio));
         int radius = cols <= 3 ? 16 : (cols == 4 ? 12 : 10);
         float badge = 13f * (float) Math.sqrt(tile / 56f);
         badge = Math.max(11f, Math.min(18f, badge));
