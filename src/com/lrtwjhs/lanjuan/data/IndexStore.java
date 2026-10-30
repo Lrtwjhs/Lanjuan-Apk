@@ -4,6 +4,7 @@ import android.os.Handler;
 import android.os.Looper;
 
 import com.lrtwjhs.lanjuan.core.FileEntry;
+import com.lrtwjhs.lanjuan.core.IndexBatch;
 import com.lrtwjhs.lanjuan.core.WatchOps;
 import com.lrtwjhs.lanjuan.core.FileFilterSpec;
 import com.lrtwjhs.lanjuan.core.FileKind;
@@ -417,27 +418,48 @@ public final class IndexStore implements IndexWatcher.Host {
                 Math.max(0, f.length()), f.lastModified());
     }
 
-    /** 监听器批次落地：REMOVE 级联删、ADD/ADD_SUBTREE 按实体幂等写入，有变化才落盘 */
+    /**
+     * 监听器批次落地：整批折叠成「删除集合 + 新增列表」后<b>单趟</b>应用。
+     *
+     * <p>旧实现逐条调 {@link #addSingle}/{@link #removePath}，而这两个方法每次都把整张表
+     * 拷一遍，N 条事件就是 O(N × 全表)——解压千文件时为 4×10⁸ 级引用搬移，秒级 CPU 加
+     * GC 风暴。改由 {@link IndexBatch#apply} 一趟完成，复杂度降到 O(条目 + 操作)。
+     *
+     * <p>文件存在性判断与条目构造放在锁外（要 stat，属 I/O），不占索引锁。
+     */
     @Override
     public void applyWatchOps(List<WatchOps.Op> ops) {
         if (ops == null || ops.isEmpty() || !ready) {
             return;
         }
-        boolean changed = false;
+        Set<String> removes = null;
+        List<FileEntry> adds = null;
         for (WatchOps.Op op : ops) {
             if (op.op == WatchOps.OP_REMOVE) {
-                int before = entries.size();
-                removePath(op.path);
-                changed = changed || entries.size() != before;
-            } else {
-                java.io.File file = new java.io.File(op.path);
+                if (removes == null) {
+                    removes = new HashSet<>();
+                }
+                removes.add(op.path);
+            } else if (op.path != null) {
+                File file = new File(op.path);
                 if (file.exists()) {
-                    addSingle(file);
-                    changed = true;
+                    if (adds == null) {
+                        adds = new ArrayList<>();
+                    }
+                    adds.add(entryOf(file));
                 }
             }
         }
-        if (changed) {
+        List<FileEntry> updated;
+        synchronized (this) {
+            updated = IndexBatch.apply(entries, removes, adds, FileIndexer.MAX_ENTRIES);
+            if (updated != null) {
+                entries = updated;
+                statsSource = null;
+                statsCache = null;
+            }
+        }
+        if (updated != null) {
             snapshotSavedAt = System.currentTimeMillis();
             saveSnapshotInBackground();
         }

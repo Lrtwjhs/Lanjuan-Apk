@@ -1,6 +1,7 @@
 import com.lrtwjhs.lanjuan.core.FileEntry;
 import com.lrtwjhs.lanjuan.core.FileFilterSpec;
 import com.lrtwjhs.lanjuan.core.FileKind;
+import com.lrtwjhs.lanjuan.core.IndexBatch;
 import com.lrtwjhs.lanjuan.core.WatchOps;
 import com.lrtwjhs.lanjuan.core.MediaDiff;
 import com.lrtwjhs.lanjuan.core.SearchEngine;
@@ -22,7 +23,10 @@ import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * 核心引擎桌面测试：类型识别、排序、筛选、五种搜索模式与高亮。
@@ -50,6 +54,7 @@ public class CoreTests {
         testIndexCodec();
         testTransferPlan();
         testWatchOps();
+        testIndexBatch();
         testMediaDiff();
         testStreamingSearch();
         testPinyinFull();
@@ -639,6 +644,195 @@ public class CoreTests {
         long cost = System.currentTimeMillis() - start;
         check("三万条数据能命中「方案」", hits.size() == 1);
         check("三万条检索耗时合理（<1500ms，实际 " + cost + "ms）", cost < 1500);
+    }
+
+    // ---------------- 批量落索引（IndexBatch） ----------------
+
+    /** 监听批次单趟应用：语义对齐旧逐条实现，重点验级联删、同路径替换、上限与性能 */
+    private static void testIndexBatch() {
+        List<FileEntry> src = new ArrayList<>(Arrays.asList(
+                fe("/a/one.txt"), fe("/a/two.txt"), fe("/b/three.txt")));
+
+        // 1. 纯删除命中一条
+        List<FileEntry> out = IndexBatch.apply(src, paths("/a/one.txt"), null, 100);
+        eq("纯删除后余 2 条", 2, out == null ? -1 : out.size());
+        eq("纯删除余项", "[/a/two.txt, /b/three.txt]", tree(out));
+
+        // 2. 级联删除：删目录 /a 带走其下全部子孙
+        out = IndexBatch.apply(src, paths("/a"), null, 100);
+        eq("级联删除余 1 条", 1, out == null ? -1 : out.size());
+        eq("级联删除只留 /b/three.txt", "[/b/three.txt]", tree(out));
+
+        // 3. 删除一条都没命中 → null，调用方保持原引用（统计缓存靠引用相等命中）
+        check("删除不命中返回 null", IndexBatch.apply(src, paths("/nope"), null, 100) == null);
+        check("空前缀不误删", IndexBatch.apply(src, paths(""), null, 100) == null);
+
+        // 4. 空批次
+        check("空批次返回 null", IndexBatch.apply(src, null, null, 100) == null);
+        check("空删除集合同样返回 null", IndexBatch.apply(src, new HashSet<String>(), null, 100) == null);
+
+        // 5. 新增追加
+        out = IndexBatch.apply(src, null, Arrays.asList(fe("/c/four.txt")), 100);
+        eq("新增后 4 条", 4, out == null ? -1 : out.size());
+        check("新增项存在", findPath(out, "/c/four.txt") != null);
+
+        // 6. 同路径替换：不产生重复，元数据刷新
+        FileEntry refreshed = new FileEntry("one.txt", "/a/one.txt", false, 9999, 1_700_000_999_000L);
+        out = IndexBatch.apply(src, null, Arrays.asList(refreshed), 100);
+        eq("同路径替换不增条目", 3, out == null ? -1 : out.size());
+        eq("同路径替换元数据生效", 9999L, findPath(out, "/a/one.txt").size);
+
+        // 7. 混合删增
+        out = IndexBatch.apply(src, paths("/a/two.txt"), Arrays.asList(fe("/d/five.txt")), 100);
+        eq("混合批后 3 条", 3, out == null ? -1 : out.size());
+        check("混合批删掉 two", findPath(out, "/a/two.txt") == null);
+        check("混合批加上 five", findPath(out, "/d/five.txt") != null);
+
+        // 8. 条目上限：新增超出部分丢弃
+        List<FileEntry> adds = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            adds.add(fe("/limit/n" + i + ".txt"));
+        }
+        out = IndexBatch.apply(src, null, adds, 5);
+        eq("上限 5 截断新增", 5, out == null ? -1 : out.size());
+
+        // 9. matches 逐级上溯，且前缀相似不误伤
+        check("matches 子孙命中", IndexBatch.matches("/a/b/c.txt", paths("/a")));
+        check("matches 自身命中", IndexBatch.matches("/a", paths("/a")));
+        check("matches 前缀相似不误伤", !IndexBatch.matches("/ab/c.txt", paths("/a")));
+        check("matches 空集合不命中", !IndexBatch.matches("/a", new HashSet<String>()));
+
+        // 10. 与旧逐条实现黄金对照（路径集合 + 条目数都必须一致）
+        List<FileEntry> big = new ArrayList<>();
+        for (int i = 0; i < 2000; i++) {
+            big.add(new FileEntry("f" + i + ".txt", "/root/d" + (i % 20) + "/f" + i + ".txt",
+                    false, i, 1_700_000_000_000L + i));
+        }
+        Set<String> rm = new HashSet<>();
+        for (int d = 0; d < 5; d++) {
+            rm.add("/root/d" + d);
+        }
+        List<FileEntry> ad = new ArrayList<>();
+        for (int i = 0; i < 30; i++) {
+            ad.add(new FileEntry("n" + i + ".txt", "/root/new/n" + i + ".txt", false, 1, 1));
+        }
+        // 同路径既在删除子树内、又在新增里：等价于「先删后加」，应保留
+        ad.add(new FileEntry("f0.txt", "/root/d0/f0.txt", false, 777, 2));
+
+        List<FileEntry> batch = IndexBatch.apply(big, rm, ad, 100000);
+        List<FileEntry> pair = pairwiseApply(big, rm, ad, 100000);
+        eq("批量与逐条路径集一致", tree(pair), tree(batch));
+        eq("批量与逐条条目数一致", pair.size(), batch == null ? -1 : batch.size());
+        eq("先删后加的同路径条目保留", 777L, findPath(batch, "/root/d0/f0.txt").size);
+
+        // 11. 性能：2 万条 + 1000 事件。旧实现 O(N×n) 是数万次整表拷贝，这里必须压到百毫秒内
+        List<FileEntry> bulk = new ArrayList<>(20000);
+        for (int i = 0; i < 20000; i++) {
+            bulk.add(new FileEntry("p" + i + ".jpg", "/sdcard/DCIM/g" + (i % 500) + "/p" + i + ".jpg",
+                    false, i, 1_700_000_000_000L + i));
+        }
+        Set<String> bulkRm = new HashSet<>();
+        List<FileEntry> bulkAdd = new ArrayList<>();
+        for (int i = 0; i < 500; i++) {
+            bulkRm.add("/sdcard/DCIM/g" + i + "/p" + i + ".jpg");
+            bulkAdd.add(new FileEntry("new" + i + ".jpg", "/sdcard/DCIM/new/new" + i + ".jpg", false, 1, 1));
+        }
+        long t0 = System.currentTimeMillis();
+        List<FileEntry> fast = IndexBatch.apply(bulk, bulkRm, bulkAdd, 400000);
+        long cost = System.currentTimeMillis() - t0;
+        System.out.println("  · IndexBatch 2 万条 + 1000 事件（500 删 + 500 增）：" + cost + "ms");
+        check("两万条千事件批量应用 <300ms（实际 " + cost + "ms）", cost < 300);
+        eq("批量后条目数", 20000, fast == null ? -1 : fast.size());
+
+        // 12. 单批 1000 条不存在的删除路径：仍是一趟遍历，不因条数放大成 O(m×n)
+        Set<String> missSet = new HashSet<>();
+        for (int i = 0; i < 1000; i++) {
+            missSet.add("/sdcard/not-exist-" + i);
+        }
+        long t1 = System.currentTimeMillis();
+        List<FileEntry> missOut = IndexBatch.apply(bulk, missSet, null, 400000);
+        long missCost = System.currentTimeMillis() - t1;
+        System.out.println("  · IndexBatch 单批 1000 条删除（均不命中）：" + missCost + "ms");
+        check("单批千条删除不命中 <80ms（实际 " + missCost + "ms）", missCost < 80);
+        check("千条删除均不命中返回 null", missOut == null);
+    }
+
+    /** 旧实现语义的逐条模拟：removePath 级联 + addSingle 同路径替换与上限 */
+    private static List<FileEntry> pairwiseApply(List<FileEntry> source, Set<String> removes,
+                                                 List<FileEntry> adds, int maxEntries) {
+        List<FileEntry> entries = new ArrayList<>(source);
+        if (removes != null) {
+            for (String path : removes) {
+                List<FileEntry> updated = new ArrayList<>(entries.size());
+                boolean changed = false;
+                for (FileEntry e : entries) {
+                    if (e.path.equals(path) || e.path.startsWith(path + "/")) {
+                        changed = true;
+                    } else {
+                        updated.add(e);
+                    }
+                }
+                if (changed) {
+                    entries = updated;
+                }
+            }
+        }
+        if (adds != null) {
+            for (FileEntry entry : adds) {
+                List<FileEntry> updated = new ArrayList<>(entries.size() + 1);
+                boolean replaced = false;
+                for (FileEntry e : entries) {
+                    if (e.path.equals(entry.path)) {
+                        updated.add(entry);
+                        replaced = true;
+                    } else {
+                        updated.add(e);
+                    }
+                }
+                if (!replaced && updated.size() < maxEntries) {
+                    updated.add(entry);
+                }
+                entries = updated;
+            }
+        }
+        return entries;
+    }
+
+    private static FileEntry fe(String path) {
+        int cut = path.lastIndexOf('/');
+        String name = cut < 0 ? path : path.substring(cut + 1);
+        return new FileEntry(name, path, false, 1, 1_700_000_000_000L);
+    }
+
+    private static Set<String> paths(String... values) {
+        Set<String> set = new HashSet<>();
+        for (String value : values) {
+            set.add(value);
+        }
+        return set;
+    }
+
+    private static String tree(List<FileEntry> list) {
+        if (list == null) {
+            return "null";
+        }
+        TreeSet<String> sorted = new TreeSet<>();
+        for (FileEntry entry : list) {
+            sorted.add(entry.path);
+        }
+        return sorted.toString();
+    }
+
+    private static FileEntry findPath(List<FileEntry> list, String path) {
+        if (list == null) {
+            return null;
+        }
+        for (FileEntry entry : list) {
+            if (entry.path.equals(path)) {
+                return entry;
+            }
+        }
+        return null;
     }
 
     private static List<FileEntry> entries() {
