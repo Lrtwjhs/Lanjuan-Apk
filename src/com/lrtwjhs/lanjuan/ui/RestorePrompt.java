@@ -41,7 +41,8 @@ import java.util.Locale;
  * 底部 46dp 胶囊按钮。差异点（均按静态图 ui-fix-1030h 定稿）：
  * 标题「N 项放回原处」的 N 置灰；说明区左对齐条款列表，首句「放回原处存在以下几个问题」居中无冒号；
  * 问题数量词与跳过句总和朱红、条款里的「继续」青玉；名单行是回收站列表行样式
- * （36dp 类型徽章 + 名字 + 原位置副行），问题行右侧挂 1dp 朱红框长方小签（重 / 创 / 无原位置），
+ * （36dp 类型徽章 + 名字 + 原位置副行），问题行右侧挂回收站同款小签——浅红底、
+ * 0.40 透明红框、4dp 圆角（重 / 创 / 无原位置），
  * 名单按 重 → 创 → 无原位置 → 正常 置顶排序，最多可视 5 行、超出内部滑动。
  *
  * <p>按钮规则：有问题且有正常项才出现「跳过」（忽略全部带签项，只放回正常项）；
@@ -405,10 +406,11 @@ public final class RestorePrompt {
                     holders[2].setVisibility(View.VISIBLE);
                     holders[2].setText(tagText(row.category));
                     holders[2].setTextColor(color(activity, R.color.vermilion));
-                    holders[2].setBackground(Ui.roundRect(activity, Color.TRANSPARENT, 2,
-                            color(activity, R.color.vermilion), 1));
-                    holders[2].setPadding(dp(activity, 4), dp(activity, 1),
-                            dp(activity, 4), dp(activity, 1));
+                    // 与回收站列表的「无原位置」签同一套：浅红底 + 0.40 透明红框 + 4dp 圆角
+                    holders[2].setBackground(Ui.roundRect(activity,
+                            color(activity, R.color.vermilionSoft), 4, 0x66B23B2E, 1));
+                    holders[2].setPadding(dp(activity, 5), dp(activity, 1),
+                            dp(activity, 5), dp(activity, 1));
                 }
                 return line;
             }
