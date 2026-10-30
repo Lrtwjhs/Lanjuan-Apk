@@ -36,6 +36,8 @@ public final class SearchQuery {
     public final List<String> excluded;
     public final String letters;
     public final Pattern pattern;
+    /** 正则模式下表达式非法（Pattern 编译失败）：UI 据此给明确提示，而非静默按「无结果」处理 */
+    public final boolean regexInvalid;
 
     private SearchQuery(Mode mode, String raw) {
         this.mode = mode;
@@ -47,6 +49,7 @@ public final class SearchQuery {
         tokenize(text, tokens, excluded);
         this.letters = PinyinInitials.lettersOf(text);
         this.pattern = compilePattern(mode, text);
+        this.regexInvalid = mode == Mode.REGEX && !text.isEmpty() && this.pattern == null;
     }
 
     public static SearchQuery of(String raw, Mode mode) {

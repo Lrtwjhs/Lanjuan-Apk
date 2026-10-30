@@ -483,6 +483,12 @@ public final class SearchPage {
             showHistory();
             return;
         }
+        if (query.regexInvalid) {
+            // 非法正则不能静默按「无结果」处理，明确告诉用户表达式本身有问题
+            status.setText("正则表达式无效");
+            showHint("正则表达式无效\n请检查括号、方括号与转义是否配对");
+            return;
+        }
         if (!store.isReady()) {
             showHint("正在索引编目全盘文件，稍候即可检索");
             status.setText("正在索引编目…");
