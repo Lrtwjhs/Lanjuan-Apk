@@ -1,6 +1,7 @@
 import com.lrtwjhs.lanjuan.core.FileEntry;
 import com.lrtwjhs.lanjuan.core.FileFilterSpec;
 import com.lrtwjhs.lanjuan.core.FileKind;
+import com.lrtwjhs.lanjuan.core.FolderSize;
 import com.lrtwjhs.lanjuan.core.IndexCodec;
 import com.lrtwjhs.lanjuan.core.NaturalComparator;
 import com.lrtwjhs.lanjuan.core.PinyinInitials;
@@ -14,6 +15,7 @@ import com.lrtwjhs.lanjuan.core.TransferPlan;
 import com.lrtwjhs.lanjuan.util.Format;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
@@ -44,6 +46,7 @@ public class CoreTests {
         testSearchEngine();
         testIndexCodec();
         testTransferPlan();
+        testFolderSize();
         testPerformance();
 
         System.out.println();
@@ -391,6 +394,67 @@ public class CoreTests {
         }
     }
 
+    /**
+     * 文件夹体积：目录没有体积字段，只能递归累加，这里盯三件事——
+     * 加得对（嵌套/空目录）、停得住（预算耗尽即中止）、兜得牢（超深目录不炸栈）。
+     */
+    private static void testFolderSize() {
+        File root = null;
+        try {
+            root = File.createTempFile("lanjuan-size", "");
+            root.delete();
+            root.mkdirs();
+
+            FolderSize.Result empty = FolderSize.measure(dir(root, "T_empty"), null);
+            check("体积：空目录为 0", empty.readable && empty.bytes == 0
+                    && empty.files == 0 && empty.dirs == 0 && !empty.cancelled);
+
+            File top = dir(root, "T_top");
+            File sub = dir(top, "T_sub");
+            File deep = dir(sub, "T_deeper");
+            write(top, "T_a.txt", 3);
+            write(sub, "T_b.txt", 2);
+            write(deep, "T_c.txt", 2);
+
+            FolderSize.Result nested = FolderSize.measure(top, null);
+            eq("体积：嵌套目录累加字节", 7L, nested.bytes);
+            eq("体积：文件数", 3, nested.files);
+            eq("体积：子目录数", 2, nested.dirs);
+
+            check("体积：目录不存在时标记读不到",
+                    !FolderSize.measure(new File(root, "T_gone"), null).readable);
+            check("体积：把文件当目录传入返回读不到",
+                    !FolderSize.measure(write(root, "T_one.txt", 1), null).readable);
+
+            // 预算探针：给 0ms 预算，扫到第 64 项必须收手——大目录才走后台那一段
+            File many = dir(root, "T_many");
+            for (int i = 0; i < 200; i++) {
+                write(many, "T_f" + i + ".txt", 1);
+            }
+            FolderSize.Result cut = FolderSize.measure(many, FolderSize.deadline(0));
+            check("体积：预算耗尽即中止（已数 " + cut.files + " 项）",
+                    cut.cancelled && cut.files < 200);
+            FolderSize.Result full = FolderSize.measure(many, null);
+            check("体积：不设预算时算满", !full.cancelled && full.files == 200
+                    && full.bytes == 200);
+
+            // 深度兜底：70 层嵌套只下探到上限，第 64 层起不再计数，也不抛栈
+            File chain = dir(root, "T_chain");
+            File cursor = chain;
+            for (int i = 0; i < 70; i++) {
+                cursor = dir(cursor, "d");
+            }
+            write(cursor, "T_deep.txt", 1);
+            FolderSize.Result capped = FolderSize.measure(chain, null);
+            check("体积：超深目录有上限兜底（数到 " + capped.dirs + " 层）",
+                    capped.dirs == 63 && capped.files == 0);
+        } catch (Exception e) {
+            check("体积：临时目录异常 " + e, false);
+        } finally {
+            rmTree(root);
+        }
+    }
+
     private static File dir(File parent, String name) {
         File f = new File(parent, name);
         //noinspection ResultOfMethodCallIgnored
@@ -402,6 +466,18 @@ public class CoreTests {
         File f = new File(parent, name);
         //noinspection ResultOfMethodCallIgnored
         f.createNewFile();
+        return f;
+    }
+
+    /** 造一个指定字节数的文件，用来验体积求和 */
+    private static File write(File parent, String name, int bytes) throws Exception {
+        File f = new File(parent, name);
+        FileOutputStream out = new FileOutputStream(f);
+        try {
+            out.write(new byte[bytes]);
+        } finally {
+            out.close();
+        }
         return f;
     }
 

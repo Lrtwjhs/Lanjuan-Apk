@@ -461,8 +461,14 @@ public final class Dialogs {
         /** 开新组：宣纸色带 + 上下细线（与图标菜单的分组同一语言） */
         void startGroup();
 
-        /** 组内追加一行字段；mono=true 时值用等宽字体 + 宣纸浅底块（MD5） */
-        void addRow(String label, String value, boolean mono);
+        /**
+         * 组内追加一行字段；mono=true 时值用等宽字体 + 宣纸浅底块（MD5）。
+         * 返回值视图供后台算完后原地回填（文件夹体积先占位「计算中…」）。
+         */
+        TextView addRow(String label, String value, boolean mono);
+
+        /** 弹窗是否仍显示：后台任务据此判断还值不值得算下去 */
+        boolean isOpen();
     }
 
     /**
@@ -531,7 +537,7 @@ public final class Dialogs {
             }
 
             @Override
-            public void addRow(String label, String value, boolean mono) {
+            public TextView addRow(String label, String value, boolean mono) {
                 // 组内行间细线：加在上一行下方，避免组尾与分组带叠双线
                 int count = group.getChildCount();
                 if (count > 0) {
@@ -571,6 +577,12 @@ public final class Dialogs {
                         LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
                 group.addView(row, rowParams);
+                return v;
+            }
+
+            @Override
+            public boolean isOpen() {
+                return card.dialog.isShowing();
             }
         };
     }

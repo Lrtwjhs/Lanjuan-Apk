@@ -5,10 +5,13 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.BitmapFactory;
 import android.media.MediaMetadataRetriever;
+import android.os.Process;
+import android.widget.TextView;
 
 import com.lrtwjhs.lanjuan.R;
 import com.lrtwjhs.lanjuan.core.FileEntry;
 import com.lrtwjhs.lanjuan.core.FileKind;
+import com.lrtwjhs.lanjuan.core.FolderSize;
 import com.lrtwjhs.lanjuan.core.TypeRegistry;
 import com.lrtwjhs.lanjuan.util.Format;
 
@@ -25,15 +28,28 @@ import java.util.Locale;
  * 文件信息弹窗（结构化字段表版式 · 方案 B+）。
  *
  * 头部小签 = 类型摘要；字段分「基本 / 位置 / 扩展」三组：
- *   基本：类型、大小（文件）、修改时间、读写权限
+ *   基本：类型、大小（文件夹为整棵子树总量，异步算出）、修改时间、读写权限
  *   位置：所在目录、完整路径
  *   扩展（后台异步，仅文件）：图片分辨率、音视频时长与分辨率、安装包信息、MD5
+ *
+ * 文件夹体积不在列表里算——那要逐层递归整棵树，几千个目录逐个扫会把翻页拖垮；
+ * 只有用户主动点开此弹窗时才算，且分两段：先带预算在 UI 线程当场算（普通目录几毫秒，
+ * 数字随弹窗一起出现），预算用尽的超大目录才转后台，弹窗关掉即中止。
  *
  * Author: 一苇杭之 · Copyright @Lrtwjhs
  */
 public final class FileInfo {
 
     private static final long MD5_LIMIT = 512L * 1024 * 1024;
+
+    /** 文件夹体积未算出前的占位文案 */
+    private static final String SIZE_PENDING = "计算中…";
+
+    /**
+     * 第一段（UI 线程当场算）的预算：10ms 比一帧（16.7ms）还短，
+     * 普通文件夹在这之内就扫完，弹窗第一帧已带数字，用户看不到「计算中」。
+     */
+    private static final long SIZE_SYNC_BUDGET_MS = 10;
 
     private FileInfo() {
     }
@@ -44,10 +60,11 @@ public final class FileInfo {
 
     public static void show(final Activity activity, final File file) {
         final Dialogs.InfoCard card = Dialogs.infoCard(activity, file.getName(), subtitle(file));
-        // 基本组 + 位置组在 UI 线程同步填好
-        fillBase(card, file);
-        if (file.isDirectory()) {
-            // 文件夹没有扩展组，到此为止
+        // 基本组 + 位置组在 UI 线程同步填好；文件夹的体积行返回值视图，留给后台回填
+        final TextView dirSize = fillBase(card, file);
+        if (dirSize != null) {
+            // 文件夹没有扩展组：只剩体积这一项
+            fillFolderSize(activity, card, file, dirSize);
             return;
         }
         // 扩展组后台算、回 UI 线程追加
@@ -88,13 +105,15 @@ public final class FileInfo {
         return sb.toString();
     }
 
-    /** 基本组 + 位置组 */
-    private static void fillBase(Dialogs.InfoCard card, File file) {
+    /** 基本组 + 位置组；文件夹的「大小」先占位，返回该行值视图供后台回填（文件返回 null） */
+    private static TextView fillBase(Dialogs.InfoCard card, File file) {
+        TextView dirSize = null;
         // 基本组
         if (file.isDirectory()) {
             File[] children = file.listFiles();
             int n = children == null ? 0 : children.length;
             card.addRow("类型", "文件夹（" + n + " 项）", false);
+            dirSize = card.addRow("大小", SIZE_PENDING, false);
         } else {
             String ext = TypeRegistry.extensionOf(file.getName());
             FileKind kind = TypeRegistry.kindOfExtension(ext);
@@ -114,6 +133,49 @@ public final class FileInfo {
         File parent = file.getParentFile();
         card.addRow("所在目录", parent == null ? "/" : parent.getAbsolutePath(), false);
         card.addRow("完整路径", file.getAbsolutePath(), false);
+        return dirSize;
+    }
+
+    /**
+     * 文件夹体积，两段式。
+     *
+     * <p>第一段在 UI 线程带 {@link #SIZE_SYNC_BUDGET_MS} 预算当场算：普通文件夹（几十到
+     * 几千项）几毫秒就完，数字和弹窗同一帧出现，用户看到的就是「打开即有」。
+     * 预算用尽说明是几万文件的大目录（整块存储根目录、Android/data 之类），
+     * 这时才落到第二段：先占位「计算中…」，后台低优先级线程接着算，算完回填，
+     * 免得为了一个数字把弹窗按在原地等上几秒。
+     */
+    private static void fillFolderSize(final Activity activity, final Dialogs.InfoCard card,
+                                       final File folder, final TextView sizeView) {
+        FolderSize.Result quick = FolderSize.measure(folder,
+                FolderSize.deadline(SIZE_SYNC_BUDGET_MS));
+        if (!quick.cancelled) {
+            sizeView.setText(quick.readable ? Format.size(quick.bytes) : "无法读取");
+            return;
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                // 后台优先级：扫描大目录时把 CPU / IO 让给界面，宁可算慢一点
+                Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND);
+                final FolderSize.Result result = FolderSize.measure(folder, new FolderSize.Probe() {
+                    @Override
+                    public boolean cancelled() {
+                        return !card.isOpen();
+                    }
+                });
+                if (result.cancelled || !card.isOpen()) {
+                    return;
+                }
+                final String text = result.readable ? Format.size(result.bytes) : "无法读取";
+                activity.runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        sizeView.setText(text);
+                    }
+                });
+            }
+        }, "lanjuan-folder-size").start();
     }
 
     /** 扩展组（后台线程）：按类型算分辨率 / 时长 / 安装包信息 / MD5 */
