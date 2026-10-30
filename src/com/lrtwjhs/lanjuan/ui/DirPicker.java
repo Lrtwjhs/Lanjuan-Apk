@@ -625,7 +625,8 @@ public final class DirPicker {
                         }
                         File target = new File(current, name);
                         if (target.exists()) {
-                            Ui.toast(activity, "同名文件夹已存在");
+                            // 与文件页的新建文件夹同一套文案：同一目录下文件与文件夹共用一个名字空间
+                            Ui.toast(activity, FileOps.nameTakenTip(target, false, false));
                             return false;
                         }
                         new Thread(new Runnable() {

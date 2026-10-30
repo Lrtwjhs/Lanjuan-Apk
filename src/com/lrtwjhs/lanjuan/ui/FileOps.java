@@ -171,7 +171,8 @@ public final class FileOps {
                         .equalsIgnoreCase(source.getAbsolutePath())
                         && !target.getAbsolutePath().equals(source.getAbsolutePath());
                 if (!caseOnly && target.exists()) {
-                    Ui.toast(activity, "同名的文件已存在");
+                    // 重命名不动后缀，撞上的文件必然是同后缀；撞上文件夹则属另一类
+                    Ui.toast(activity, nameTakenTip(target, true, !entry.directory));
                     return false;
                 }
                 new Thread(new Runnable() {
@@ -221,6 +222,31 @@ public final class FileOps {
                 ? input : input + suffix;
     }
 
+    /**
+     * 重名时的提示语：按「撞上的是文件夹还是文件」分开说，别说错类型。
+     *
+     * <p>同一目录下文件与文件夹共用一个命名空间，系统层面不允许任何同名项，
+     * 所以判重一律拦全部同名项（不能只拦同类，否则落到 mkdir/rename 才失败，
+     * 用户只会看到「操作失败」）。但提示要说清撞上的是哪一类：
+     * 文件夹重命名撞上同名文件时说「已存在该名字的文件夹」会误导人。</p>
+     *
+     * @param target   已经存在的那个同名项，用它区分文件夹与文件
+     * @param renaming 是否重命名场景（新建传 false），决定要不要加「目录下」
+     * @param sameKind 是否与待命名项同类型；只有「重命名同后缀文件」为 true，
+     *                 此时说「同类型文件」比泛泛的「文件」更准确
+     */
+    static String nameTakenTip(File target, boolean renaming, boolean sameKind) {
+        if (target.isDirectory()) {
+            return "目录下已存在该名字的文件夹，请重新命名！";
+        }
+        if (!renaming) {
+            return "已存在该名字的文件，请重新命名！";
+        }
+        return sameKind
+                ? "已存在该名字的同类型文件，请重新命名！"
+                : "目录下已存在该名字的文件，请重新命名！";
+    }
+
     private static boolean renameNow(File source, File target, boolean caseOnly) {
         if (!caseOnly) {
             return source.renameTo(target);
@@ -255,7 +281,7 @@ public final class FileOps {
                         }
                         final File target = new File(parent, name);
                         if (target.exists()) {
-                            Ui.toast(activity, "同名文件或文件夹已存在");
+                            Ui.toast(activity, nameTakenTip(target, false, false));
                             return false;
                         }
                         new Thread(new Runnable() {
@@ -313,7 +339,7 @@ public final class FileOps {
                                 ? base : base + suffix;
                         File target = new File(parent, name);
                         if (target.exists()) {
-                            Ui.toast(activity, "同名文件或文件夹已存在");
+                            Ui.toast(activity, nameTakenTip(target, false, false));
                             return false;
                         }
                         createEmptyFile(activity, target, done);
