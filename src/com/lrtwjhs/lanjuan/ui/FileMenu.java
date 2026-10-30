@@ -43,21 +43,21 @@ public final class FileMenu {
         void onSelectAll(FileEntry entry);
     }
 
-    /** 通用动作（文件与目录共用），顺序：打开、重命名、复制、移动、删除、详细信息、回到所在目录、复制路径、分享 */
+    /** 通用动作（文件与目录共用），顺序：打开、重命名、复制、移动、删除、复制路径、回到所在目录、详细信息、分享 */
     private static final String[] ACTIONS = {
-            "打开", "重命名", "复制", "移动", "删除", "详细信息", "回到所在目录", "复制路径", "分享"};
+            "打开", "重命名", "复制", "移动", "删除", "复制路径", "回到所在目录", "详细信息", "分享"};
     private static final int[] FILE_ICONS = {
             R.drawable.ic_menu_open, R.drawable.ic_menu_rename, R.drawable.ic_menu_copy,
-            R.drawable.ic_menu_move, R.drawable.ic_trash, R.drawable.ic_info,
-            R.drawable.ic_menu_updir, R.drawable.ic_menu_copypath, R.drawable.ic_menu_share};
+            R.drawable.ic_menu_move, R.drawable.ic_trash, R.drawable.ic_menu_copypath,
+            R.drawable.ic_menu_updir, R.drawable.ic_info, R.drawable.ic_menu_share};
 
     /** 目录菜单在「重命名」之后插入「全选」；文件菜单不含此项 */
     private static final String[] DIR_ACTIONS = {
-            "打开", "重命名", "全选", "复制", "移动", "删除", "详细信息", "回到所在目录", "复制路径", "分享"};
+            "打开", "重命名", "全选", "复制", "移动", "删除", "复制路径", "回到所在目录", "详细信息", "分享"};
     private static final int[] DIR_ICONS = {
             R.drawable.ic_menu_open, R.drawable.ic_menu_rename, R.drawable.ic_menu_select_all,
             R.drawable.ic_menu_copy, R.drawable.ic_menu_move, R.drawable.ic_trash,
-            R.drawable.ic_info, R.drawable.ic_menu_updir, R.drawable.ic_menu_copypath,
+            R.drawable.ic_menu_copypath, R.drawable.ic_menu_updir, R.drawable.ic_info,
             R.drawable.ic_menu_share};
 
     private FileMenu() {
