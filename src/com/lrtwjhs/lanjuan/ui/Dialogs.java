@@ -1360,10 +1360,27 @@ public final class Dialogs {
         return view;
     }
 
+    /**
+     * 给可点的视图加水波纹。
+     *
+     * <p>坑：{@code selectableItemBackground} 是**透明的水波纹背景**，直接
+     * {@code setBackgroundResource} 会把调用方刚设好的背景整个冲掉——胶囊实心的玉青、
+     * 危险项的朱砂描边、筛选芯片的圆角底全都会消失，只剩文字色压在卡片底色上。
+     * 回收站字段卡就踩过这个坑：白字 + 被冲成透明 → 「放回原处」整块看不见。
+     *
+     * <p>所以分两路：视图已有背景时把水波纹放到前景（API 23+），背景原样保留；
+     * 没有背景的视图仍沿用背景水波纹，保持原有观感。
+     */
     static void pressable(View view, Activity activity) {
         TypedValue value = new TypedValue();
-        if (activity.getTheme().resolveAttribute(
+        if (!activity.getTheme().resolveAttribute(
                 android.R.attr.selectableItemBackground, value, true)) {
+            return;
+        }
+        if (view.getBackground() != null
+                && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+            view.setForeground(activity.getDrawable(value.resourceId));
+        } else {
             view.setBackgroundResource(value.resourceId);
         }
     }
