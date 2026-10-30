@@ -415,6 +415,10 @@ public final class IndexStore implements IndexWatcher.Host {
                             && data.size() < lastCompleteCount / 3) {
                         android.util.Log.w("LanjuanIndex", "save skipped: n=" + data.size()
                                 + " baseline=" + lastCompleteCount);
+                        // 挡住的是「可疑」覆盖，但也可能是用户真的清掉了一大批（清空相册、
+                        // 删解压目录）。磁盘上留着更旧的快照就是幽灵数据，安排一次重扫把
+                        // 基准和快照都扶正；重扫后基准更新，后续落盘自然放行。
+                        scheduleCorrectingRescan();
                         return;
                     }
                     if (writeSnapshot(data)) {
@@ -423,6 +427,26 @@ public final class IndexStore implements IndexWatcher.Host {
                 }
             }
         }, "lanjuan-index-save").start();
+    }
+
+    /** 落盘被骤减保护挡下后，延迟一次全盘重扫（同一时刻最多挂一个） */
+    private volatile boolean correctingRescan;
+    private void scheduleCorrectingRescan() {
+        final android.content.Context ctx = appContext;
+        if (ctx == null || correctingRescan) {
+            return;
+        }
+        correctingRescan = true;
+        main.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                correctingRescan = false;
+                if (!indexer.running()) {
+                    android.util.Log.i("LanjuanIndex", "correcting rescan after blocked save");
+                    startScan(ctx);
+                }
+            }
+        }, 3000);
     }
 
     /** 先写临时文件，旧的正式快照改名为备份，成功后才删备份；失败则回滚 */
