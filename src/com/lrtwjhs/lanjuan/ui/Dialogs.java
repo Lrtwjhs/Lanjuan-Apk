@@ -28,6 +28,8 @@ import android.widget.TextView;
 
 import com.lrtwjhs.lanjuan.R;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -578,6 +580,156 @@ public final class Dialogs {
 
                 group.addView(row, rowParams);
                 return v;
+            }
+
+            @Override
+            public boolean isOpen() {
+                return card.dialog.isShowing();
+            }
+        };
+    }
+
+    /** 单条操作卡的字段句柄：值视图供后台算完回填（如文件夹体积），isOpen 供中止判断 */
+    public interface ItemCard {
+        /** 第 index 行的值视图；越界返回 null */
+        TextView value(int index);
+
+        /** 弹窗是否仍显示 */
+        boolean isOpen();
+    }
+
+    /**
+     * 单条操作卡（回收站单击用）：标题 + 居中可换行副标题 + 单组字段表 + 底部图标按钮行。
+     *
+     * <p>与 {@link #infoCard} 的差别：字段少、不滚动；底部不是「知道了」，而是若干等宽胶囊按钮，
+     * 图标色随文字走（主按钮白字白图标，危险按钮朱砂）。字段表只有一组，不画宣纸色带与组间线。
+     *
+     * <p>副标题按调用方给的换行符排（如「剩 N 天」独占末行），整体居中；长路径靠
+     * {@code TextView} 自身折行，调用方应先把「/」换成「/＋零宽空格」以免把英文词切开。
+     */
+    public static ItemCard actionCard(final Activity activity, String title, CharSequence subtitle,
+                                      String[][] rows, final String[] actions, int[] icons,
+                                      final int dangerIndex, final Chooser chooser) {
+        final Card card = card(activity, title);
+        LinearLayout column = card.column;
+
+        TextView sub = new TextView(activity);
+        sub.setText(subtitle);
+        sub.setTextSize(11);
+        sub.setTextColor(color(activity, R.color.ink3));
+        sub.setGravity(Gravity.CENTER);
+        sub.setLetterSpacing(0.08f);
+        sub.setLineSpacing(Ui.dp(activity, 2), 1f);
+        sub.setMaxLines(4);
+        sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        sub.setPadding(Ui.dp(activity, 22), Ui.dp(activity, 2),
+                Ui.dp(activity, 22), Ui.dp(activity, 10));
+        column.addView(sub, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        addDivider(activity, column);
+
+        final List<TextView> values = new ArrayList<>();
+        LinearLayout group = new LinearLayout(activity);
+        group.setOrientation(LinearLayout.VERTICAL);
+        group.setPadding(Ui.dp(activity, 22), Ui.dp(activity, 5),
+                Ui.dp(activity, 22), Ui.dp(activity, 7));
+        for (int i = 0; rows != null && i < rows.length; i++) {
+            if (i > 0) {
+                group.addView(newLine(activity), new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, 1));
+            }
+            LinearLayout row = new LinearLayout(activity);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setPadding(0, Ui.dp(activity, 7), 0, Ui.dp(activity, 7));
+
+            TextView k = new TextView(activity);
+            k.setText(rows[i][0]);
+            k.setTextSize(12);
+            k.setTextColor(color(activity, R.color.ink3));
+            k.setLetterSpacing(0.06f);
+            LinearLayout.LayoutParams kParams = new LinearLayout.LayoutParams(
+                    Ui.dp(activity, 60), LinearLayout.LayoutParams.WRAP_CONTENT);
+            kParams.topMargin = Ui.dp(activity, 2);
+            kParams.setMarginEnd(Ui.dp(activity, 14));
+            row.addView(k, kParams);
+
+            TextView v = new TextView(activity);
+            v.setText(rows[i][1]);
+            v.setTextSize(13);
+            v.setTextColor(color(activity, R.color.ink));
+            v.setLineSpacing(Ui.dp(activity, 2), 1f);
+            row.addView(v, new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            values.add(v);
+            group.addView(row, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
+        column.addView(group, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        addDivider(activity, column);
+
+        LinearLayout bar = new LinearLayout(activity);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setPadding(Ui.dp(activity, 16), Ui.dp(activity, 12),
+                Ui.dp(activity, 16), Ui.dp(activity, 14));
+        for (int i = 0; i < actions.length; i++) {
+            final int index = i;
+            boolean primary = i == 0;
+            boolean danger = i == dangerIndex;
+
+            LinearLayout pill = new LinearLayout(activity);
+            pill.setOrientation(LinearLayout.HORIZONTAL);
+            pill.setGravity(Gravity.CENTER);
+            if (primary) {
+                pill.setBackground(Ui.roundRect(activity, color(activity, R.color.jade), 14, 0, 0));
+            } else {
+                pill.setBackground(Ui.roundRect(activity, color(activity, R.color.card), 14,
+                        color(activity, R.color.line), 1));
+            }
+            int fg = color(activity, primary ? R.color.card
+                    : (danger ? R.color.vermilion : R.color.ink2));
+
+            if (icons != null && i < icons.length && icons[i] != 0) {
+                ImageView icon = new ImageView(activity);
+                icon.setImageResource(icons[i]);
+                icon.setColorFilter(fg);
+                LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(
+                        Ui.dp(activity, 16), Ui.dp(activity, 16));
+                iconParams.setMarginEnd(Ui.dp(activity, 7));
+                pill.addView(icon, iconParams);
+            }
+
+            TextView label = new TextView(activity);
+            label.setText(actions[i]);
+            label.setTextSize(13.5f);
+            label.setSingleLine(true);
+            label.setIncludeFontPadding(false);
+            label.setTextColor(fg);
+            pill.addView(label);
+
+            pressable(pill, activity);
+            pill.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    card.dialog.dismiss();
+                    chooser.onChosen(index);
+                }
+            });
+
+            LinearLayout.LayoutParams pillParams = new LinearLayout.LayoutParams(0,
+                    Ui.dp(activity, 44), 1f);
+            pillParams.leftMargin = i == 0 ? 0 : Ui.dp(activity, 11);
+            bar.addView(pill, pillParams);
+        }
+        column.addView(bar, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        show(activity, card);
+
+        return new ItemCard() {
+            @Override
+            public TextView value(int index) {
+                return index >= 0 && index < values.size() ? values.get(index) : null;
             }
 
             @Override

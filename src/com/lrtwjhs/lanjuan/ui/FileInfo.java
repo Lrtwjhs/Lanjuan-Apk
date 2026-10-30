@@ -5,7 +5,6 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.BitmapFactory;
 import android.media.MediaMetadataRetriever;
-import android.os.Process;
 import android.widget.TextView;
 
 import com.lrtwjhs.lanjuan.R;
@@ -42,14 +41,8 @@ public final class FileInfo {
 
     private static final long MD5_LIMIT = 512L * 1024 * 1024;
 
-    /** 文件夹体积未算出前的占位文案 */
-    private static final String SIZE_PENDING = "计算中…";
-
-    /**
-     * 第一段（UI 线程当场算）的预算：10ms 比一帧（16.7ms）还短，
-     * 普通文件夹在这之内就扫完，弹窗第一帧已带数字，用户看不到「计算中」。
-     */
-    private static final long SIZE_SYNC_BUDGET_MS = 10;
+    /** 文件夹体积未算出前的占位文案（与回收站单条卡共用一个口径） */
+    private static final String SIZE_PENDING = FolderSizeFill.PENDING;
 
     private FileInfo() {
     }
@@ -138,52 +131,27 @@ public final class FileInfo {
         return dirRows;
     }
 
-    /**
-     * 文件夹的文件数量与文件大小，两段式。
-     *
-     * <p>第一段在 UI 线程带 {@link #SIZE_SYNC_BUDGET_MS} 预算当场算：普通文件夹（几十到
-     * 几千项）几毫秒就完，数字和弹窗同一帧出现，用户看到的就是「打开即有」。
-     * 预算用尽说明是几万文件的大目录（整块存储根目录、Android/data 之类），
-     * 这时才落到第二段：先占位「计算中…」，后台低优先级线程接着算，算完回填，
-     * 免得为了一个数字把弹窗按在原地等上几秒。
-     */
-    private static void fillFolderSize(final Activity activity, final Dialogs.InfoCard card,
-                                       final File folder, final DirRows rows) {
-        FolderSize.Result quick = FolderSize.measure(folder,
-                FolderSize.deadline(SIZE_SYNC_BUDGET_MS));
-        if (!quick.cancelled) {
-            applyFolderSize(rows, quick);
-            return;
-        }
-        new Thread(new Runnable() {
+    /** 文件夹的文件数量与文件大小：两段式节奏统一由 {@link FolderSizeFill} 负责 */
+    private static void fillFolderSize(Activity activity, final Dialogs.InfoCard card,
+                                       File folder, final DirRows rows) {
+        FolderSizeFill.fill(activity, folder, new FolderSizeFill.Alive() {
             @Override
-            public void run() {
-                // 后台优先级：扫描大目录时把 CPU / IO 让给界面，宁可算慢一点
-                Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND);
-                final FolderSize.Result result = FolderSize.measure(folder, new FolderSize.Probe() {
-                    @Override
-                    public boolean cancelled() {
-                        return !card.isOpen();
-                    }
-                });
-                if (result.cancelled || !card.isOpen()) {
-                    return;
-                }
-                activity.runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        applyFolderSize(rows, result);
-                    }
-                });
+            public boolean isOpen() {
+                return card.isOpen();
             }
-        }, "lanjuan-folder-size").start();
+        }, new FolderSizeFill.Sink() {
+            @Override
+            public void apply(FolderSize.Result result) {
+                applyFolderSize(rows, result);
+            }
+        });
     }
 
     /** 把统计结果写进两行：文件数量按千分位，文件大小走统一的单位格式 */
     private static void applyFolderSize(DirRows rows, FolderSize.Result result) {
         if (!result.readable) {
-            rows.count.setText("无法读取");
-            rows.size.setText("无法读取");
+            rows.count.setText(FolderSizeFill.UNREADABLE);
+            rows.size.setText(FolderSizeFill.UNREADABLE);
             return;
         }
         rows.count.setText(Format.number(result.files) + " 个");

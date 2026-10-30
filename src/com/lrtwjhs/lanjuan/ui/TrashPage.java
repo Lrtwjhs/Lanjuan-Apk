@@ -2,6 +2,9 @@ package com.lrtwjhs.lanjuan.ui;
 
 import android.app.Activity;
 import android.graphics.Bitmap;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -17,7 +20,9 @@ import android.widget.TextView;
 
 import com.lrtwjhs.lanjuan.R;
 import com.lrtwjhs.lanjuan.core.FileKind;
+import com.lrtwjhs.lanjuan.core.FolderSize;
 import com.lrtwjhs.lanjuan.core.TypeRegistry;
+import com.lrtwjhs.lanjuan.util.Format;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -1064,12 +1069,14 @@ public final class TrashPage {
     // ---------------- 单条操作 ----------------
 
     private void showItemMenu(final Trash.Item item) {
-        String name = fileName(item.originalPath);
-        Dialogs.menuItem(activity, name,
-                "原位置 " + parentPath(item.originalPath) + " · 剩 " + item.daysLeft() + " 天",
+        final String name = fileName(item.originalPath);
+        final File file = item.trashFile(activity);
+        Dialogs.ItemCard card = Dialogs.actionCard(activity, name,
+                itemSubtitle("原位置 " + parentPath(item.originalPath), item.daysLeft()),
+                itemRows(name, file, item.deletedAt),
                 new String[]{"放回原处", "彻底删除"},
-                new int[]{R.drawable.ic_restore, R.drawable.ic_trash},
-                1, new Dialogs.Chooser() {
+                new int[]{R.drawable.ic_restore, R.drawable.ic_trash}, 1,
+                new Dialogs.Chooser() {
                     @Override
                     public void onChosen(int index) {
                         if (index == 0) {
@@ -1079,14 +1086,16 @@ public final class TrashPage {
                         }
                     }
                 });
+        fillFolderSize(card, file);
     }
 
     private void showOrphanMenu(final Trash.Orphan orphan) {
-        Dialogs.menuItem(activity, orphan.originalName,
-                "无原位置 · 将放到 " + orphan.rootLabel + " 根目录",
+        Dialogs.ItemCard card = Dialogs.actionCard(activity, orphan.originalName,
+                itemSubtitle("无原位置 · 将放到「" + orphan.rootLabel + "」根目录", -1),
+                itemRows(orphan.originalName, orphan.file, 0),
                 new String[]{"放回原处", "彻底删除"},
-                new int[]{R.drawable.ic_restore, R.drawable.ic_trash},
-                1, new Dialogs.Chooser() {
+                new int[]{R.drawable.ic_restore, R.drawable.ic_trash}, 1,
+                new Dialogs.Chooser() {
                     @Override
                     public void onChosen(int index) {
                         if (index == 0) {
@@ -1096,6 +1105,73 @@ public final class TrashPage {
                         }
                     }
                 });
+        fillFolderSize(card, orphan.file);
+    }
+
+    /**
+     * 单条卡的副标题：首行「原位置 …」，第二行「剩 N 天」独占——路径再长也挤不掉它。
+     *
+     * <p>斜杠后补零宽空格，让 TextView 只在路径分隔处折行，不把英文单词或路径段切成两半；
+     * 数字 N 着朱砂，扫一眼就知道还剩几天。daysLeft 传负数表示没有保留期（回收站孤儿）。
+     */
+    private CharSequence itemSubtitle(String origin, long daysLeft) {
+        String days = daysLeft < 0 ? null : String.valueOf(daysLeft);
+        String text = breakable(origin) + (days == null ? "" : "\n剩 " + days + " 天");
+        SpannableString span = new SpannableString(text);
+        if (days != null) {
+            int start = text.length() - days.length() - 2;
+            span.setSpan(new ForegroundColorSpan(color(R.color.vermilion)), start,
+                    start + days.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        return span;
+    }
+
+    /** 路径的「/」后补零宽空格：只在这里折行，不切英文词 */
+    private static String breakable(String text) {
+        return text.replace("/", "/\u200B");
+    }
+
+    /** 单条卡的字段：类型 / 大小 / 删除时间；文件夹的大小走两段式，先占位 */
+    private String[][] itemRows(String name, File file, long deletedAt) {
+        String type;
+        String size;
+        if (file == null) {
+            type = FolderSizeFill.UNREADABLE;
+            size = "—";
+        } else if (file.isDirectory()) {
+            type = "文件夹";
+            size = FolderSizeFill.PENDING;
+        } else {
+            String ext = TypeRegistry.extensionOf(name);
+            FileKind kind = TypeRegistry.kindOfExtension(ext);
+            type = kind.label + (ext.isEmpty() ? "" : "（" + ext.toUpperCase(Locale.US) + "）");
+            size = Format.size(file.length());
+        }
+        String time = deletedAt > 0 ? Format.fullTime(deletedAt) : "—";
+        return new String[][]{{"类型", type}, {"大小", size}, {"删除时间", time}};
+    }
+
+    /** 文件夹的体积：两段式，算完回填「大小」那一行 */
+    private void fillFolderSize(Dialogs.ItemCard card, File file) {
+        if (file == null || !file.isDirectory()) {
+            return;
+        }
+        final TextView sizeView = card.value(1);
+        if (sizeView == null) {
+            return;
+        }
+        FolderSizeFill.fill(activity, file, new FolderSizeFill.Alive() {
+            @Override
+            public boolean isOpen() {
+                return card.isOpen();
+            }
+        }, new FolderSizeFill.Sink() {
+            @Override
+            public void apply(FolderSize.Result result) {
+                sizeView.setText(result.readable
+                        ? Format.size(result.bytes) : FolderSizeFill.UNREADABLE);
+            }
+        });
     }
 
     /** 单条放回的二次确认；无原位置项没有原位置，必须把真实落点说清 */
