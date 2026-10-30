@@ -545,6 +545,7 @@ public final class IndexStore implements IndexWatcher.Host {
         }
         Set<String> removes = null;
         List<FileEntry> adds = null;
+        List<File> subtrees = null;
         for (WatchOps.Op op : ops) {
             if (op.op == WatchOps.OP_REMOVE) {
                 if (removes == null) {
@@ -554,6 +555,16 @@ public final class IndexStore implements IndexWatcher.Host {
             } else if (op.path != null) {
                 File file = new File(op.path);
                 if (file.exists()) {
+                    // 整棵目录进来（外部移动/解压文件夹）：必须走子树补录。
+                    // 只补目录条目会让里面的文件全部搜不到——重命名或搬进来一个千文件目录，
+                    // 索引里就只剩那个目录本身，直到下次全盘重扫才恢复。
+                    if (op.op == WatchOps.OP_ADD_SUBTREE && file.isDirectory()) {
+                        if (subtrees == null) {
+                            subtrees = new ArrayList<>();
+                        }
+                        subtrees.add(file);
+                        continue;
+                    }
                     if (adds == null) {
                         adds = new ArrayList<>();
                     }
@@ -570,7 +581,13 @@ public final class IndexStore implements IndexWatcher.Host {
                 statsCache = null;
             }
         }
-        if (updated != null) {
+        // 子树补录放在批量落地之后：先让目录条目进去，再整棵走一遍 BFS 收子项
+        if (subtrees != null) {
+            for (File dir : subtrees) {
+                addSubtree(dir);
+            }
+        }
+        if (updated != null || subtrees != null) {
             snapshotSavedAt = System.currentTimeMillis();
             saveSnapshotInBackground();
         }
