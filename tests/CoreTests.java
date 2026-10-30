@@ -7,6 +7,7 @@ import com.lrtwjhs.lanjuan.core.MediaDiff;
 import com.lrtwjhs.lanjuan.core.SearchEngine;
 import com.lrtwjhs.lanjuan.core.SearchHit;
 import com.lrtwjhs.lanjuan.core.SearchQuery;
+import com.lrtwjhs.lanjuan.core.SearchToken;
 import com.lrtwjhs.lanjuan.core.FolderSize;
 import com.lrtwjhs.lanjuan.core.IndexCodec;
 import com.lrtwjhs.lanjuan.core.NaturalComparator;
@@ -55,6 +56,7 @@ public class CoreTests {
         testTransferPlan();
         testWatchOps();
         testIndexBatch();
+        testSearchToken();
         testMediaDiff();
         testStreamingSearch();
         testPinyinFull();
@@ -755,6 +757,47 @@ public class CoreTests {
         System.out.println("  · IndexBatch 单批 1000 条删除（均不命中）：" + missCost + "ms");
         check("单批千条删除不命中 <80ms（实际 " + missCost + "ms）", missCost < 80);
         check("千条删除均不命中返回 null", missOut == null);
+    }
+
+    // ---------------- 检索陈旧中断（SearchToken） ----------------
+
+    /** 输入变化时取消旧查询：旧线程应在下一个检查点退场，而不是把整库跑完 */
+    private static void testSearchToken() {
+        List<FileEntry> source = new ArrayList<>();
+        for (int i = 0; i < 20000; i++) {
+            source.add(new FileEntry("abc" + i + ".txt", "/t/abc" + i + ".txt", false, 1, 1));
+        }
+        SearchQuery query = SearchQuery.smart("abc");
+
+        List<SearchHit> full = SearchEngine.search(source, query, new FileFilterSpec(), SortSpec.DEFAULT,
+                true, 0, null, null);
+        eq("不取消时全量命中 2 万", 20000, full.size());
+
+        // 首次外抛即取消：剩余扫描应在 512 条的检查点内中止
+        final SearchToken token = new SearchToken();
+        check("令牌初始未取消", !token.isStale());
+        List<SearchHit> partial = SearchEngine.search(source, query, new FileFilterSpec(), SortSpec.DEFAULT,
+                true, 0, new SearchEngine.StreamSink() {
+                    @Override
+                    public void onPartial(List<SearchHit> snapshot, int total) {
+                        token.cancel();
+                    }
+                }, token);
+        check("令牌已取消", token.isStale());
+        check("取消后提前退场（命中 " + partial.size() + " / 20000）", partial.size() < 20000);
+        check("取消后已收集到命中", partial.size() > 0);
+
+        // 进来前就作废：一条都不该扫
+        List<SearchHit> none = SearchEngine.search(source, query, new FileFilterSpec(), SortSpec.DEFAULT,
+                true, 0, null, token);
+        eq("过期令牌直接返回空", 0, none.size());
+
+        // 未取消的令牌不影响结果
+        SearchToken fresh = new SearchToken();
+        eq("新鲜令牌结果与不传一致", 20000, SearchEngine.search(source, query, new FileFilterSpec(),
+                SortSpec.DEFAULT, true, 0, null, fresh).size());
+
+        check("检查步长为正", SearchEngine.TOKEN_CHECK_EVERY > 0);
     }
 
     /** 旧实现语义的逐条模拟：removePath 级联 + addSingle 同路径替换与上限 */

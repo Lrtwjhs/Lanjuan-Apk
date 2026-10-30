@@ -28,11 +28,13 @@ public final class SearchEngine {
     private static final int PARTIAL_BATCH = 200;
     /** 两次外抛的最小间隔（毫秒）：扫描很快时避免高频回调把 UI 线程刷爆 */
     private static final long PARTIAL_GAP_MS = 80;
+    /** 扫描途中每多少条检查一次取消令牌：512 条约一两毫秒，够快让位又不拖慢主循环 */
+    public static final int TOKEN_CHECK_EVERY = 512;
 
     public static List<SearchHit> search(List<FileEntry> source, SearchQuery query,
                                          FileFilterSpec filter, SortSpec sort,
                                          boolean relevanceFirst, int limit) {
-        return search(source, query, filter, sort, relevanceFirst, limit, null);
+        return search(source, query, filter, sort, relevanceFirst, limit, null, null);
     }
 
     /**
@@ -42,14 +44,36 @@ public final class SearchEngine {
     public static List<SearchHit> search(List<FileEntry> source, SearchQuery query,
                                          FileFilterSpec filter, SortSpec sort,
                                          boolean relevanceFirst, int limit, StreamSink sink) {
+        return search(source, query, filter, sort, relevanceFirst, limit, sink, null);
+    }
+
+    /**
+     * 带取消令牌的检索。令牌在扫描途中被取消时立即返回已收集的命中（部分、未排序），
+     * 调用方须按自身 generation 丢弃这份结果，不得上屏。
+     */
+    public static List<SearchHit> search(List<FileEntry> source, SearchQuery query,
+                                         FileFilterSpec filter, SortSpec sort,
+                                         boolean relevanceFirst, int limit, StreamSink sink,
+                                         SearchToken token) {
         List<SearchHit> hits = new ArrayList<>();
         if (source == null || source.isEmpty()) {
+            return hits;
+        }
+        // 进来前就已作废：一条都不用扫
+        if (token != null && token.isStale()) {
             return hits;
         }
         // 首批命中立即外抛（不等 200 条），后续按批次与时间间隔双节流
         int nextPartialAt = 1;
         long lastPostAt = 0;
+        int sinceCheck = 0;
         for (FileEntry entry : source) {
+            if (token != null && ++sinceCheck >= TOKEN_CHECK_EVERY) {
+                sinceCheck = 0;
+                if (token.isStale()) {
+                    return hits;
+                }
+            }
             if (filter != null && !filter.accept(entry)) {
                 continue;
             }
@@ -63,6 +87,10 @@ public final class SearchEngine {
                     sink.onPartial(new ArrayList<>(hits), hits.size());
                 }
             }
+        }
+        // 扫完但已被取消：别白排一次序
+        if (token != null && token.isStale()) {
+            return hits;
         }
         final SortSpec spec = sort == null ? SortSpec.DEFAULT : sort;
         final Comparator<FileEntry> bySpec = spec.comparator();

@@ -35,6 +35,7 @@ import com.lrtwjhs.lanjuan.core.FileKind;
 import com.lrtwjhs.lanjuan.core.SearchEngine;
 import com.lrtwjhs.lanjuan.core.SearchHit;
 import com.lrtwjhs.lanjuan.core.SearchQuery;
+import com.lrtwjhs.lanjuan.core.SearchToken;
 import com.lrtwjhs.lanjuan.core.SortSpec;
 import com.lrtwjhs.lanjuan.data.IndexStore;
 
@@ -122,6 +123,8 @@ public final class SearchPage {
     private boolean visible = false;
     private boolean searching = false;
     private boolean dirty = false;
+    /** 在途查询的取消令牌：新输入到来时取消它，旧查询最多再扫几百条就让位 */
+    private SearchToken currentToken = null;
     /** 当前结果集，多选「全选」与按路径反查条目都用它 */
     private final List<SearchHit> results = new ArrayList<>();
     private final Set<String> selection = new LinkedHashSet<>();
@@ -496,12 +499,20 @@ public final class SearchPage {
             return;
         }
         if (searching) {
+            // 在途查询还在扫：作废它的结果并让它尽快退场，别再等它把整库跑完
             dirty = true;
+            generation++;
+            SearchToken running = currentToken;
+            if (running != null) {
+                running.cancel();
+            }
             return;
         }
         searching = true;
         dirty = false;
         final int gen = ++generation;
+        final SearchToken token = new SearchToken();
+        currentToken = token;
         final FileFilterSpec filter = buildFilter();
         final SortSpec sortSpec = buildSort();
         final boolean relevanceFirst = sortMode == 0;
@@ -523,7 +534,7 @@ public final class SearchPage {
                                         }
                                     });
                                 }
-                            });
+                            }, token);
                 } catch (Throwable error) {
                     // 正则回溯爆栈、OOM 等：必须在此复位 searching，
                     // 否则后续每次查询都卡在 searching==true 的分支直接返回，搜索页永久「检索中…」
@@ -531,6 +542,9 @@ public final class SearchPage {
                         @Override
                         public void run() {
                             searching = false;
+                            if (currentToken == token) {
+                                currentToken = null;
+                            }
                             dirty = false;
                             status.setText("检索失败，请简化关键词后重试");
                         }
@@ -543,6 +557,9 @@ public final class SearchPage {
                     @Override
                     public void run() {
                         searching = false;
+                        if (currentToken == token) {
+                            currentToken = null;
+                        }
                         apply(gen, hits, cost);
                         if (dirty) {
                             dirty = false;

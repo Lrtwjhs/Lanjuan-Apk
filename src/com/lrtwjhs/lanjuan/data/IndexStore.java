@@ -11,6 +11,7 @@ import com.lrtwjhs.lanjuan.core.FileKind;
 import com.lrtwjhs.lanjuan.core.SearchEngine;
 import com.lrtwjhs.lanjuan.core.SearchHit;
 import com.lrtwjhs.lanjuan.core.SearchQuery;
+import com.lrtwjhs.lanjuan.core.SearchToken;
 import com.lrtwjhs.lanjuan.core.SortSpec;
 
 import java.io.File;
@@ -518,6 +519,16 @@ public final class IndexStore implements IndexWatcher.Host {
     public List<SearchHit> search(SearchQuery query, FileFilterSpec filter, SortSpec sort,
                                   boolean relevanceFirst, int limit, SearchEngine.StreamSink sink) {
         return SearchEngine.search(entries, query, filter, sort, relevanceFirst, limit, sink);
+    }
+
+    /**
+     * 带取消令牌的流式检索：输入变化时取消旧令牌，旧查询最多再扫几百条就让位，
+     * 不再把整库跑完才退场。被取消的返回值是部分结果，调用方按 generation 丢弃。
+     */
+    public List<SearchHit> search(SearchQuery query, FileFilterSpec filter, SortSpec sort,
+                                  boolean relevanceFirst, int limit, SearchEngine.StreamSink sink,
+                                  SearchToken token) {
+        return SearchEngine.search(entries, query, filter, sort, relevanceFirst, limit, sink, token);
     }
 
     public List<FileEntry> byKind(FileKind kind, FileFilterSpec filter, SortSpec sort, int limit) {
