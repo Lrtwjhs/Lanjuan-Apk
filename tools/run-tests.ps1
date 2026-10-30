@@ -46,6 +46,7 @@ if ($LASTEXITCODE -ne 0) { throw "shim 编译失败" }
 # classpath 里没有 src，不会误编到真 Ui/真 FileOps
 & $Javac -encoding UTF-8 -cp $TrashOut -d $TrashOut `
     (Join-Path $Root "src\com\lrtwjhs\lanjuan\ui\Trash.java") `
+    (Join-Path $Root "src\com\lrtwjhs\lanjuan\core\RestorePlan.java") `
     (Join-Path $Root "src\com\lrtwjhs\lanjuan\data\StorageRoots.java") `
     (Join-Path $Root "tests\TrashTests.java") 2>&1 | ForEach-Object { Write-Host $_ }
 if ($LASTEXITCODE -ne 0) { throw "回收站测试编译失败" }

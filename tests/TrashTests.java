@@ -6,6 +6,7 @@ import android.os.Environment;
 import android.os.storage.StorageManager;
 import android.os.storage.StorageVolume;
 
+import com.lrtwjhs.lanjuan.core.RestorePlan;
 import com.lrtwjhs.lanjuan.data.IndexStore;
 import com.lrtwjhs.lanjuan.data.StorageRoots;
 
@@ -114,6 +115,7 @@ public final class TrashTests {
         t.group10_deleteForever();
         t.group12_purgeExpired();
         t.group13_daysLeftAndCount();
+        t.group14_restorePlan();
 
         System.out.println("======== 揽卷回收站数据层测试 ========");
         System.out.println("通过 " + passed + " 项，失败 " + FAILURES.size() + " 项");
@@ -807,6 +809,42 @@ public final class TrashTests {
             moveToAsync(java.util.Collections.singletonList(src), new CountDownLatch(1), "moveTo count 用");
             fileWrite(new File(trashDir(internal), "1700000000000_孤儿.txt"));
             eq(Trash.count(ctx), 2, "count=记录1+孤儿1");
+        } finally {
+            tearDown();
+        }
+    }
+
+    /** 14. 放回预检分类（RestorePlan）：互斥判定与置顶排序键 */
+    private void group14_restorePlan() throws Exception {
+        nextGroup("放回预检分类：孤儿 / 路径不可解析 / 目录缺失 / 重名 / 正常");
+        try {
+            setUp();
+
+            // 孤儿与空目标一律 NO_PLACE，priority 最高
+            eq(RestorePlan.classify(true, null), RestorePlan.NO_PLACE, "孤儿→无原位置");
+            eq(RestorePlan.classify(true, fileIn(internal, "存在.txt")),
+                    RestorePlan.NO_PLACE, "孤儿带目标仍→无原位置（互斥）");
+            eq(RestorePlan.classify(false, null), RestorePlan.NO_PLACE, "目标为空→无原位置");
+
+            // 原目录不存在 → 重建；即便别处存在同名也不判重名（互斥顺序）
+            File missing = new File(internal, "已消失目录/报告.docx");
+            dirIn(internal, "别处");
+            fileIn(internal, "别处/报告.docx");
+            eq(RestorePlan.classify(false, missing), RestorePlan.REBUILD, "父目录缺失→重建");
+
+            // 原目录存在 + 同名占用 → 重名
+            dirIn(internal, "DCIM/Camera");
+            fileIn(internal, "DCIM/Camera/IMG_1.jpg");
+            eq(RestorePlan.classify(false, new File(internal, "DCIM/Camera/IMG_1.jpg")),
+                    RestorePlan.DUP, "同名占用→重名");
+            eq(RestorePlan.classify(false, new File(internal, "DCIM/Camera/IMG_2.jpg")),
+                    RestorePlan.NORMAL, "父目录在且无同名→正常");
+
+            // 置顶排序键：重 < 创 < 无原位置 < 正常；flagged 求和
+            check(RestorePlan.DUP < RestorePlan.REBUILD, "排序：重<创");
+            check(RestorePlan.REBUILD < RestorePlan.NO_PLACE, "排序：创<无原位置");
+            check(RestorePlan.NO_PLACE < RestorePlan.NORMAL, "排序：无原位置<正常");
+            eq(RestorePlan.flagged(2, 3, 4), 9, "flagged 求和");
         } finally {
             tearDown();
         }

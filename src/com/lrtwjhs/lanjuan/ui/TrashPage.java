@@ -20,6 +20,7 @@ import android.widget.TextView;
 
 import com.lrtwjhs.lanjuan.R;
 import com.lrtwjhs.lanjuan.core.FileKind;
+import com.lrtwjhs.lanjuan.core.RestorePlan;
 import com.lrtwjhs.lanjuan.core.FolderSize;
 import com.lrtwjhs.lanjuan.core.TypeRegistry;
 import com.lrtwjhs.lanjuan.util.Format;
@@ -1176,16 +1177,13 @@ public final class TrashPage {
 
     /** 单条放回的二次确认；无原位置项没有原位置，必须把真实落点说清 */
     private void confirmRestoreOne(final Trash.Item item, final Trash.Orphan orphan) {
-        String name = item != null ? fileName(item.originalPath) : orphan.originalName;
-        String text;
-        if (item != null) {
-            text = "将恢复到原位置：\n" + parentPath(item.originalPath);
-        } else {
-            text = "该文件无原位置可回，\n将放到「" + orphan.rootLabel + "」根目录。";
-        }
-        Dialogs.confirm(activity, "放回原处「" + name + "」？", text, "放回", new Runnable() {
+        // 用户定案（2026-10-30）：单条与多选用同一张放回确认卡
+        List<RestorePrompt.Row> rows = new ArrayList<>();
+        rows.add(restoreRow(item, orphan));
+        RestorePrompt.show(activity, rows, new RestorePrompt.Callback() {
             @Override
-            public void run() {
+            public void onDone(boolean skipped) {
+                // 单条要么全放要么取消，不存在跳过
                 if (item != null) {
                     Trash.restore(activity, item, reloadDone());
                 } else {
@@ -1193,6 +1191,28 @@ public final class TrashPage {
                 }
             }
         });
+    }
+
+    /** 名单一行：按 RestorePlan 互斥判定类别（孤儿 > 路径不可解析 > 目录缺失 > 重名） */
+    private RestorePrompt.Row restoreRow(Trash.Item item, Trash.Orphan orphan) {
+        if (orphan != null) {
+            return new RestorePrompt.Row(orphan.originalName, orphan.file,
+                    RestorePlan.classify(true, null), restoreSubLine(null, orphan));
+        }
+        File target = item.originalPath == null ? null : new File(item.originalPath);
+        return new RestorePrompt.Row(fileName(item.originalPath), item.trashFile(activity),
+                RestorePlan.classify(false, target), restoreSubLine(item, null));
+    }
+
+    /** 名单副行：原位置父目录；无原位置项给恢复落点 */
+    private String restoreSubLine(Trash.Item item, Trash.Orphan orphan) {
+        if (orphan != null) {
+            return "恢复将放到 " + orphan.rootLabel + " 根目录";
+        }
+        if (item.originalPath == null) {
+            return "恢复将放到所在存储根目录";
+        }
+        return "原位置 " + parentPath(item.originalPath);
     }
 
     private void confirmDeleteOne(final Trash.Item item, final Trash.Orphan orphan) {
@@ -1376,7 +1396,7 @@ public final class TrashPage {
         return out;
     }
 
-    /** 批量放回 / 彻底删除的二次确认；含无原位置项时补一句去向说明 */
+    /** 批量二次确认：彻底删除沿用旧确认弹窗；放回走 RestorePrompt（与单条同一张卡） */
     private void confirmBatch(final boolean delete) {
         final List<Trash.Item> chosen = selectedItems();
         final List<Trash.Orphan> chosenOrphans = selectedOrphans();
@@ -1385,32 +1405,50 @@ public final class TrashPage {
             exitSelection();
             return;
         }
-        String title = (delete ? "彻底删除 " : "放回原处 ") + total + " 项？";
-        StringBuilder text = new StringBuilder();
-        if (delete) {
-            text.append("将永久删除选中的 ").append(total).append(" 项，无法恢复。");
-            if (!chosenOrphans.isEmpty()) {
-                text.append("\n含 ").append(chosenOrphans.size())
-                        .append(" 项无原位置文件，将一并删除。");
+        if (!delete) {
+            List<RestorePrompt.Row> rows = new ArrayList<>();
+            for (Trash.Item item : chosen) {
+                rows.add(restoreRow(item, null));
             }
-        } else {
-            if (!chosen.isEmpty()) {
-                text.append(chosen.size()).append(" 项将恢复到各自原位置。");
+            for (Trash.Orphan orphan : chosenOrphans) {
+                rows.add(restoreRow(null, orphan));
             }
-            if (!chosenOrphans.isEmpty()) {
-                text.append(chosen.isEmpty() ? "全部 " : "其中 ");
-                text.append(chosenOrphans.size())
-                        .append(" 项无原位置，将放到所在存储根目录。");
-            }
+            RestorePrompt.show(activity, rows, new RestorePrompt.Callback() {
+                @Override
+                public void onDone(boolean skipped) {
+                    exitSelection();
+                    if (skipped) {
+                        // 跳过 = 忽略全部带签项（重名 / 重建 / 无原位置），只放回正常项
+                        List<Trash.Item> keep = new ArrayList<>();
+                        for (Trash.Item item : chosen) {
+                            File target = item.originalPath == null
+                                    ? null : new File(item.originalPath);
+                            if (RestorePlan.classify(false, target) == RestorePlan.NORMAL) {
+                                keep.add(item);
+                            }
+                        }
+                        runBatch(keep, new ArrayList<Trash.Orphan>(), false);
+                    } else {
+                        runBatch(chosen, chosenOrphans, false);
+                    }
+                }
+            });
+            return;
         }
-        String positive = delete ? "删除" : "放回";
-        Dialogs.confirm(activity, title, text.toString(), positive, new Runnable() {
-            @Override
-            public void run() {
-                exitSelection();
-                runBatch(chosen, chosenOrphans, delete);
-            }
-        });
+        StringBuilder text = new StringBuilder();
+        text.append("将永久删除选中的 ").append(total).append(" 项，无法恢复。");
+        if (!chosenOrphans.isEmpty()) {
+            text.append("\n含 ").append(chosenOrphans.size())
+                    .append(" 项无原位置文件，将一并删除。");
+        }
+        Dialogs.confirm(activity, "彻底删除 " + total + " 项？", text.toString(), "删除",
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        exitSelection();
+                        runBatch(chosen, chosenOrphans, true);
+                    }
+                });
     }
 
     /** 逐项执行（各自在后台线程），全部收尾后统一刷新一次列表 */
