@@ -865,6 +865,11 @@ public final class TrashPage {
             @Override
             public void onDone() {
                 reload();
+                // 设置页概览的「N 项」要跟着变：面板关闭时 onHidden 只跑一次，
+                // 那一刻后台恢复/删除可能还没落盘，所以操作完成后再通知一次刷新
+                if (host != null) {
+                    host.onHidden();
+                }
             }
         };
     }
@@ -1066,6 +1071,10 @@ public final class TrashPage {
             public void onDone() {
                 if (finished.incrementAndGet() >= total) {
                     reload();
+                    // 同 reloadDone：批量收尾后让设置页概览同步新计数
+                    if (host != null) {
+                        host.onHidden();
+                    }
                 }
             }
         };
