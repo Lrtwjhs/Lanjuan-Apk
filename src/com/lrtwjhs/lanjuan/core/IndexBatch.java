@@ -1,7 +1,7 @@
 package com.lrtwjhs.lanjuan.core;
 
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -64,7 +64,8 @@ public final class IndexBatch {
         }
 
         // 待写入：同路径后到覆盖（WatchOps 已折叠最终态，这里再兜一次幂等）
-        Map<String, FileEntry> pending = new HashMap<>();
+        // LinkedHashMap：新增条目保持收集顺序，索引内容不随哈希次序漂移
+        Map<String, FileEntry> pending = new LinkedHashMap<>();
         for (FileEntry entry : adds) {
             if (entry != null && entry.path != null) {
                 pending.put(entry.path, entry);
@@ -127,6 +128,10 @@ public final class IndexBatch {
         if (dir == null || dir.isEmpty() || !path.startsWith(dir)) {
             return false;
         }
-        return path.length() == dir.length() || path.charAt(dir.length()) == '/';
+        if (path.length() == dir.length()) {
+            return true;
+        }
+        // 根目录 "/" 本身已以斜杠结尾，不能再看下一位是不是斜杠
+        return dir.charAt(dir.length() - 1) == '/' || path.charAt(dir.length()) == '/';
     }
 }

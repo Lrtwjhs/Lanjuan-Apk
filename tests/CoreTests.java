@@ -673,6 +673,19 @@ public class CoreTests {
         check("删除不命中返回 null", IndexBatch.apply(src, paths("/nope"), null, 100) == null);
         check("空前缀不误删", IndexBatch.apply(src, paths(""), null, 100) == null);
 
+        // 3b. 根路径："/" 本身以斜杠结尾，级联判断不能只看「下一位是不是斜杠」
+        List<FileEntry> rootTree = new ArrayList<>();
+        rootTree.add(fe("/a.txt"));
+        rootTree.add(fe("/b/one.txt"));
+        rootTree.add(fe("/b/sub/two.txt"));
+        List<FileEntry> rootGone = IndexBatch.apply(rootTree, paths("/"), null, 0);
+        eq("根路径删除级联全部", 0, rootGone == null ? -1 : rootGone.size());
+        check("带尾斜杠的删除集合也能级联",
+                IndexBatch.apply(rootTree, paths("/b/"), null, 0) != null
+                        && IndexBatch.apply(rootTree, paths("/b/"), null, 0).size() == 1);
+        check("相邻同前缀目录不误伤",
+                IndexBatch.apply(rootTree, paths("/bb"), null, 0) == null);
+
         // 4. 空批次
         check("空批次返回 null", IndexBatch.apply(src, null, null, 100) == null);
         check("空删除集合同样返回 null", IndexBatch.apply(src, new HashSet<String>(), null, 100) == null);
