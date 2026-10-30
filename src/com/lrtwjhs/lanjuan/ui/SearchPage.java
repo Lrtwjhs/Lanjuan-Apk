@@ -32,6 +32,7 @@ import com.lrtwjhs.lanjuan.R;
 import com.lrtwjhs.lanjuan.core.FileEntry;
 import com.lrtwjhs.lanjuan.core.FileFilterSpec;
 import com.lrtwjhs.lanjuan.core.FileKind;
+import com.lrtwjhs.lanjuan.core.SearchEngine;
 import com.lrtwjhs.lanjuan.core.SearchHit;
 import com.lrtwjhs.lanjuan.core.SearchQuery;
 import com.lrtwjhs.lanjuan.core.SortSpec;
@@ -511,7 +512,18 @@ public final class SearchPage {
                 long startedAt = System.currentTimeMillis();
                 List<SearchHit> result;
                 try {
-                    result = store.search(query, filter, sortSpec, relevanceFirst, SEARCH_LIMIT);
+                    result = store.search(query, filter, sortSpec, relevanceFirst, SEARCH_LIMIT,
+                            new SearchEngine.StreamSink() {
+                                @Override
+                                public void onPartial(final List<SearchHit> snapshot, final int total) {
+                                    activity.runOnUiThread(new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            applyPartial(gen, snapshot, total);
+                                        }
+                                    });
+                                }
+                            });
                 } catch (Throwable error) {
                     // 正则回溯爆栈、OOM 等：必须在此复位 searching，
                     // 否则后续每次查询都卡在 searching==true 的分支直接返回，搜索页永久「检索中…」
@@ -540,6 +552,28 @@ public final class SearchPage {
                 });
             }
         }, "lanjuan-search").start();
+    }
+
+    /**
+     * 流式中间态：扫描途中的磁盘序快照先上屏，让大库首字「首批即现」。
+     * 不播入场动画、不写用时（那是终态的事），状态行报「已见 N 项」。
+     */
+    private void applyPartial(int gen, List<SearchHit> hits, int total) {
+        if (gen != generation || !visible || hits.isEmpty()) {
+            return;
+        }
+        results.clear();
+        results.addAll(hits);
+        if (selecting) {
+            exitSelection();
+        }
+        historyScroll.setVisibility(View.GONE);
+        adapter.setHits(hits);
+        gridAdapter.setHits(hits);
+        hint.setVisibility(View.GONE);
+        resultList.setVisibility(viewMode == 0 ? View.VISIBLE : View.GONE);
+        resultGrid.setVisibility(viewMode > 0 ? View.VISIBLE : View.GONE);
+        status.setText("检索中…已见 " + total + " 项");
     }
 
     private void apply(int gen, List<SearchHit> hits, long cost) {

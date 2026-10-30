@@ -3,6 +3,9 @@ import com.lrtwjhs.lanjuan.core.FileFilterSpec;
 import com.lrtwjhs.lanjuan.core.FileKind;
 import com.lrtwjhs.lanjuan.core.WatchOps;
 import com.lrtwjhs.lanjuan.core.MediaDiff;
+import com.lrtwjhs.lanjuan.core.SearchEngine;
+import com.lrtwjhs.lanjuan.core.SearchHit;
+import com.lrtwjhs.lanjuan.core.SearchQuery;
 import com.lrtwjhs.lanjuan.core.FolderSize;
 import com.lrtwjhs.lanjuan.core.IndexCodec;
 import com.lrtwjhs.lanjuan.core.NaturalComparator;
@@ -50,6 +53,7 @@ public class CoreTests {
         testTransferPlan();
         testWatchOps();
         testMediaDiff();
+        testStreamingSearch();
         testFolderSize();
         testPerformance();
 
@@ -509,6 +513,41 @@ public class CoreTests {
         MediaDiff.Plan same = MediaDiff.plan(disk, disk);
         eq("diff 一致无补", 0, same.adds.size());
         eq("diff 一致无摘", 0, same.removes.size());
+    }
+
+    /** 流式检索：外抛过批次、首批不等全量、终态与一次性检索一致 */
+    private static void testStreamingSearch() {
+        List<FileEntry> source = new ArrayList<>();
+        for (int i = 0; i < 500; i++) {
+            source.add(new FileEntry("报账单_" + i + ".txt",
+                    "/sdcard/Documents/报账单_" + i + ".txt", false, 10, 1000L));
+        }
+        SearchQuery query = SearchQuery.of("报账", SearchQuery.Mode.SMART);
+        final List<Integer> totals = new ArrayList<>();
+        List<SearchHit> streamed = SearchEngine.search(source, query, null, null,
+                true, 0, new SearchEngine.StreamSink() {
+                    @Override
+                    public void onPartial(List<SearchHit> snapshot, int total) {
+                        totals.add(total);
+                    }
+                });
+        List<SearchHit> plain = SearchEngine.search(source, query, null, null, true, 0);
+        eq("流式终态数量", plain.size(), streamed.size());
+        eq("流式终态顺序一致", plain.get(0).entry.name, streamed.get(0).entry.name);
+        eq("流式外抛过批次", true, !totals.isEmpty());
+        eq("流式首批早于全量", true, totals.get(0) < plain.size());
+
+        // 无命中：不外抛、终态为空
+        final int[] calls = {0};
+        List<SearchHit> none = SearchEngine.search(source, SearchQuery.of("不存在词", SearchQuery.Mode.SMART),
+                null, null, true, 0, new SearchEngine.StreamSink() {
+                    @Override
+                    public void onPartial(List<SearchHit> snapshot, int total) {
+                        calls[0]++;
+                    }
+                });
+        eq("无命中终态空", 0, none.size());
+        eq("无命中不外抛", 0, calls[0]);
     }
 
     private static File dir(File parent, String name) {

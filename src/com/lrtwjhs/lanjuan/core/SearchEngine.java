@@ -8,6 +8,10 @@ import java.util.List;
 /**
  * 检索入口：先过滤条件，再匹配打分，最后按相关度或指定规则排序。
  *
+ * <p>支持流式外抛（search 带 sink 的重载）：扫描途中每攒够 {@link #PARTIAL_BATCH}
+ * 条命中就把快照回调给调用方，让大库首字也能「首批即现」，不必等全量扫完——
+ * 外抛的是磁盘序的未排序快照，相关度排序仍只在全量扫完后做一次。
+ *
  * Author: 一苇杭之 · Copyright @Lrtwjhs
  */
 public final class SearchEngine {
@@ -15,13 +19,36 @@ public final class SearchEngine {
     private SearchEngine() {
     }
 
+    /** 流式外抛：每攒够一批命中回调一次，快照为磁盘序、未排序 */
+    public interface StreamSink {
+        void onPartial(List<SearchHit> snapshot, int total);
+    }
+
+    /** 每攒多少条命中考虑外抛一次 */
+    private static final int PARTIAL_BATCH = 200;
+    /** 两次外抛的最小间隔（毫秒）：扫描很快时避免高频回调把 UI 线程刷爆 */
+    private static final long PARTIAL_GAP_MS = 80;
+
     public static List<SearchHit> search(List<FileEntry> source, SearchQuery query,
                                          FileFilterSpec filter, SortSpec sort,
                                          boolean relevanceFirst, int limit) {
+        return search(source, query, filter, sort, relevanceFirst, limit, null);
+    }
+
+    /**
+     * 带流式外抛的检索。sink 在执行检索的线程上回调（调用方自行切 UI 线程），
+     * 传 null 即退化为一次性全量检索。返回值始终是排序、限量后的最终结果。
+     */
+    public static List<SearchHit> search(List<FileEntry> source, SearchQuery query,
+                                         FileFilterSpec filter, SortSpec sort,
+                                         boolean relevanceFirst, int limit, StreamSink sink) {
         List<SearchHit> hits = new ArrayList<>();
         if (source == null || source.isEmpty()) {
             return hits;
         }
+        // 首批命中立即外抛（不等 200 条），后续按批次与时间间隔双节流
+        int nextPartialAt = 1;
+        long lastPostAt = 0;
         for (FileEntry entry : source) {
             if (filter != null && !filter.accept(entry)) {
                 continue;
@@ -29,6 +56,12 @@ public final class SearchEngine {
             SearchHit hit = SearchMatcher.match(query, entry);
             if (hit != null) {
                 hits.add(hit);
+                if (sink != null && hits.size() >= nextPartialAt
+                        && System.currentTimeMillis() - lastPostAt >= PARTIAL_GAP_MS) {
+                    lastPostAt = System.currentTimeMillis();
+                    nextPartialAt = hits.size() + PARTIAL_BATCH;
+                    sink.onPartial(new ArrayList<>(hits), hits.size());
+                }
             }
         }
         final SortSpec spec = sort == null ? SortSpec.DEFAULT : sort;

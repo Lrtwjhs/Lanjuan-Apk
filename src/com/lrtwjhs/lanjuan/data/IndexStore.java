@@ -492,6 +492,12 @@ public final class IndexStore implements IndexWatcher.Host {
         return SearchEngine.search(entries, query, filter, sort, relevanceFirst, limit);
     }
 
+    /** 流式检索：sink 在执行线程上回调磁盘序快照，最终返回值仍是排序限量后的全量结果 */
+    public List<SearchHit> search(SearchQuery query, FileFilterSpec filter, SortSpec sort,
+                                  boolean relevanceFirst, int limit, SearchEngine.StreamSink sink) {
+        return SearchEngine.search(entries, query, filter, sort, relevanceFirst, limit, sink);
+    }
+
     public List<FileEntry> byKind(FileKind kind, FileFilterSpec filter, SortSpec sort, int limit) {
         FileFilterSpec spec = filter == null ? new FileFilterSpec() : filter.copy();
         spec.kinds.clear();
