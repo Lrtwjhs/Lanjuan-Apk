@@ -30,8 +30,10 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * 文件操作：打开、分享、重命名、删除、新建文件夹、复制与移动。
@@ -433,6 +435,70 @@ public final class FileOps {
         String childPath = child.getAbsolutePath();
         String parentPath = parent.getAbsolutePath();
         return childPath.equals(parentPath) || childPath.startsWith(parentPath + "/");
+    }
+
+    /**
+     * 复制 / 移动的确认入口：先预检重名，再弹确认窗，用户确认后才真正执行。
+     *
+     * <p>四个入口（文件菜单、文件页、搜索页、分类详情）都走这里，交互只有一条：
+     * <ul>
+     *   <li>无重名 → 「确认 / 取消」，确认后照常执行；</li>
+     *   <li>有重名 → 列出冲突项，「继续」全部递增命名、「跳过」只处理不冲突的、「取消」什么都不做。</li>
+     * </ul>
+     * 预检放后台线程：选中几百项时逐个 {@code exists()} 在主线程会卡一下。
+     */
+    public static void confirmTransfer(final Activity activity, final List<File> sources,
+                                       final File targetDir, final boolean move,
+                                       final Done done) {
+        if (sources == null || sources.isEmpty()) {
+            return;
+        }
+        if (targetDir == null || !targetDir.isDirectory()) {
+            Ui.toast(activity, "目标目录不可用");
+            return;
+        }
+        final String targetPath = targetDir.getAbsolutePath();
+        final List<File> work = new ArrayList<>();
+        for (File source : sources) {
+            File parent = source.getParentFile();
+            if (parent != null && parent.getAbsolutePath().equals(targetPath)) {
+                continue;
+            }
+            if (source.isDirectory() && isInside(targetDir, source)) {
+                continue;
+            }
+            work.add(source);
+        }
+        if (work.isEmpty()) {
+            Ui.toast(activity, move ? "所选项目已在目标目录中" : "目标目录与源目录相同");
+            return;
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final List<File> clash = new ArrayList<>();
+                Set<String> seen = new HashSet<>();
+                for (File source : work) {
+                    String key = source.getName().toLowerCase(Locale.US);
+                    // 两种重名都算：撞目标目录里已有的、以及选中项彼此同名（第 2 个会变成 (1)）
+                    if (!seen.add(key) || new File(targetDir, source.getName()).exists()) {
+                        clash.add(source);
+                    }
+                }
+                activity.runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        TransferPrompt.show(activity, work, clash, targetDir, move,
+                                new TransferPrompt.Callback() {
+                                    @Override
+                                    public void onConfirmed(List<File> picked) {
+                                        transfer(activity, picked, targetDir, move, done);
+                                    }
+                                });
+                    }
+                });
+            }
+        }, "lanjuan-transfer-check").start();
     }
 
     public static void transfer(final Activity activity, final List<File> sources,

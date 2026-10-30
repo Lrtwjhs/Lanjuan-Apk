@@ -882,7 +882,7 @@ public final class SearchPage {
                             if (!validateTargets(files, dir)) {
                                 return;
                             }
-                            FileOps.transfer(activity, files, dir, move, new FileOps.Done() {
+                            FileOps.confirmTransfer(activity, files, dir, move, new FileOps.Done() {
                                 @Override
                                 public void onDone() {
                                     runSearch();

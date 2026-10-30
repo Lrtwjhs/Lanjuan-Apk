@@ -152,7 +152,7 @@ public final class FileMenu {
                 }
                 List<File> files = new ArrayList<>();
                 files.add(file);
-                FileOps.transfer(activity, files, dir, move, new FileOps.Done() {
+                FileOps.confirmTransfer(activity, files, dir, move, new FileOps.Done() {
                     @Override
                     public void onDone() {
                         host.onChanged();
