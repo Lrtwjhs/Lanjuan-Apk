@@ -43,6 +43,11 @@ public final class IndexStore implements IndexWatcher.Host {
 
     private static final long SNAPSHOT_TTL_MS = 6L * 60 * 60 * 1000;
     private static final String SNAPSHOT_NAME = "file-index.bin";
+    /**
+     * 低于这个条目数的快照视为可疑：正常手机全盘索引远不止这些，
+     * 出现这种数量多半是历史版本把阶段一的部分结果落了盘。读到即后台静默重扫。
+     */
+    private static final int SUSPICIOUS_SNAPSHOT = 100;
 
     private static volatile IndexStore instance;
     private static volatile android.content.Context appContext;
@@ -60,6 +65,18 @@ public final class IndexStore implements IndexWatcher.Host {
     private volatile boolean ready = false;
     /** 上次扫描是否因条目上限而截断：结果可用但不完整，界面据此提示 */
     private volatile boolean truncated = false;
+    /**
+     * 当前内存索引是否只是「阶段一热门目录」的部分结果。
+     *
+     * <p>为什么需要这个标志：{@link FileIndexer} 会先扫 Download/DCIM 等热门目录，
+     * 扫完立刻回调 {@code onPartial} 让界面先能用，此时 {@code ready} 已经为真、
+     * 索引里却只有那几十条。这份残缺数据一旦落盘成为快照，下次冷启动会直接读回它，
+     * 用户会看到「就绪」却搜不出东西，只能手动重建索引。
+     *
+     * <p>因此部分结果**只服务内存与界面，绝不落盘**：磁盘上始终是上一次完整扫描的快照，
+     * 进程半路被杀最多丢掉本次新增，不会把整盘索引换成残缺版本。
+     */
+    private volatile boolean partialIndex = false;
     private volatile boolean loading = false;
     private volatile int scanGeneration = 0;
     private volatile boolean rescanQueued = false;
@@ -136,16 +153,25 @@ public final class IndexStore implements IndexWatcher.Host {
                     if (snapshot != null && generation == scanGeneration) {
                         // 载入期间若已开始重扫，则不覆盖新结果
                         entries = snapshot.entries;
+                        // 快照只由完整扫描写出（部分结果不落盘），读回即为完整索引
+                        partialIndex = false;
                         snapshotSavedAt = snapshot.savedAt;
                         // 快照不记录截断标志，按条目数还原，保证冷启动后界面提示一致
                         truncated = entries.size() >= FileIndexer.MAX_ENTRIES;
                         ready = true;
                         loading = false;
                         ensureWatcher(context);
+                        // 自愈：历史版本曾把「阶段一热门目录」的部分结果落盘成快照，
+                        // 表现为几十条却显示「就绪」、搜什么都是空。这种快照先上屏不耽误
+                        // 用户点击，随后静默重扫一次换成完整结果。
+                        final boolean suspicious = !truncated && entries.size() < SUSPICIOUS_SNAPSHOT;
                         main.post(new Runnable() {
                             @Override
                             public void run() {
                                 notifyReady();
+                                if (suspicious) {
+                                    startScan(context);
+                                }
                             }
                         });
                         return;
@@ -246,6 +272,8 @@ public final class IndexStore implements IndexWatcher.Host {
                         return;
                     }
                     entries = new ArrayList<>(partial);
+                    // 先上屏可用，但标记「不完整」：落盘路径据此拒绝把部分结果写成快照
+                    partialIndex = true;
                     ready = true;
                 }
                 main.post(new Runnable() {
@@ -262,6 +290,8 @@ public final class IndexStore implements IndexWatcher.Host {
                     // 触顶截断也按完成处理：残缺索引远好过永不就绪。
                     // 若把截断当取消，ready 永远为假，搜索页会永久停在「正在索引编目」。
                     entries = result;
+                    // 全盘扫描完成，索引才是完整可落盘的
+                    partialIndex = false;
                     snapshotSavedAt = System.currentTimeMillis();
                     ready = true;
                     IndexStore.this.truncated = truncated;
@@ -308,6 +338,11 @@ public final class IndexStore implements IndexWatcher.Host {
 
     /** 串行落盘当前最新的内存索引，只允许较新的请求覆盖较旧的请求 */
     private void saveSnapshotInBackground() {
+        // 部分结果（阶段一热门目录）绝不落盘：它看着「就绪」，实则只有几十条，
+        // 一旦写成快照，下次冷启动会把它当完整索引读回，用户搜不出东西只能手动重建。
+        if (partialIndex) {
+            return;
+        }
         final int seq;
         synchronized (saveLock) {
             seq = ++saveSeq;
@@ -317,6 +352,10 @@ public final class IndexStore implements IndexWatcher.Host {
             public void run() {
                 synchronized (saveLock) {
                     if (seq <= writtenSeq) {
+                        return;
+                    }
+                    // 排队期间全盘扫描可能还没收尾，写盘前再确认一次
+                    if (partialIndex) {
                         return;
                     }
                     if (writeSnapshot(entries)) {
