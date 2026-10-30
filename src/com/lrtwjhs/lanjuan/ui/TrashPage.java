@@ -67,6 +67,14 @@ public final class TrashPage {
     private BaseAdapter listAdapter;
     private BaseAdapter gridAdapter;
     private ImageButton btnViewToggle;
+    /** 升降序按钮，放在宫格按钮左边；图标随 sortAsc 切换 */
+    private ImageButton btnSortDir;
+    /** 「X 项无原位置」独立一行，从计数行拆出来，只在存在孤儿时显示 */
+    private LinearLayout orphanLine;
+    private TextView orphanTag;
+    /** 空态主副文案随「真空 / 筛选无结果」切换，故提成字段 */
+    private TextView emptyMain;
+    private TextView emptySub;
     private TextView selCount;
     private boolean gridMode = false;
 
@@ -78,6 +86,31 @@ public final class TrashPage {
     private boolean visible = false;
     /** 宫格尺寸：回收站固定 4 列，底板与图标跟着列宽走，与文件页同一套算法 */
     private final Ui.GridMetrics gridMetrics;
+
+    // ---------------- 筛选与排序（只作用于已登记条目，孤儿恒在列） ----------------
+
+    /** 类型筛选：null = 全部类型 */
+    private FileKind typeFilter;
+    /** 日期筛选：0 全部 / 1 今天 / 2 近 7 天 / 3 近 30 天，按删除时间算 */
+    private int dateFilter;
+    /** 排序字段：0 删除时间 / 1 名称 / 2 类型 */
+    private int sortField;
+    /** 升降序：删除时间默认降序（新删的在前），名称与类型默认升序 */
+    private boolean sortAsc;
+    private static final String[] SORT_LABELS = {"按删除时间", "按名称", "按类型"};
+    private static final String[] DATE_LABELS = {"全部日期", "今天", "近 7 天", "近 30 天"};
+    private static final String[] TYPE_LABELS = {"全部类型", "图片", "视频", "音频", "文档",
+            "压缩包", "安装包", "代码", "其他"};
+    private static final FileKind[] TYPE_KINDS = {
+            null, FileKind.IMAGE, FileKind.VIDEO, FileKind.AUDIO, FileKind.DOCUMENT,
+            FileKind.ARCHIVE, FileKind.APK, FileKind.CODE, FileKind.OTHER};
+
+    private TextView chipType;
+    private TextView chipDate;
+    private TextView chipSort;
+
+    /** 筛选排序后的条目，列表与宫格都读这一份；孤儿不进这里，始终置顶全量显示 */
+    private final List<Trash.Item> shown = new ArrayList<>();
 
     public TrashPage(Activity activity, FrameLayout contentHost, Host host) {
         this.activity = activity;
@@ -96,12 +129,16 @@ public final class TrashPage {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         column.addView(buildHeader());
+        column.addView(buildChips());
         statLine = new TextView(activity);
         statLine.setTextSize(11);
         statLine.setTextColor(color(R.color.ink3));
         statLine.setLetterSpacing(0.04f);
         statLine.setPadding(dp(20), dp(2), dp(20), dp(4));
         column.addView(statLine);
+
+        orphanLine = buildOrphanLine();
+        column.addView(orphanLine);
 
         FrameLayout body = new FrameLayout(activity);
         list = new ListView(activity);
@@ -125,7 +162,7 @@ public final class TrashPage {
                 if (position < orphans.size()) {
                     showOrphanMenu(orphans.get(position));
                 } else {
-                    showItemMenu(items.get(position - orphans.size()));
+                    showItemMenu(shown.get(position - orphans.size()));
                 }
             }
         });
@@ -152,7 +189,7 @@ public final class TrashPage {
         gridAdapter = new BaseAdapter() {
             @Override
             public int getCount() {
-                return orphans.size() + items.size();
+                return orphans.size() + shown.size();
             }
 
             @Override
@@ -170,7 +207,7 @@ public final class TrashPage {
                 if (position < orphans.size()) {
                     return gridCell(orphans.get(position), null);
                 }
-                return gridCell(null, items.get(position - orphans.size()));
+                return gridCell(null, shown.get(position - orphans.size()));
             }
         };
         grid.setAdapter(gridAdapter);
@@ -220,6 +257,24 @@ public final class TrashPage {
         header.addView(title, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
+        // 升降序：与文件页 pathRow 最左那枚同一个图标语义，紧挨宫格左侧
+        btnSortDir = new ImageButton(activity);
+        btnSortDir.setImageResource(R.drawable.ic_sort_asc);
+        btnSortDir.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        btnSortDir.setPadding(dp(9), dp(9), dp(9), dp(9));
+        btnSortDir.setContentDescription("切换升降序");
+        btnSortDir.setColorFilter(color(R.color.ink2));
+        Dialogs.pressable(btnSortDir, activity);
+        btnSortDir.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sortAsc = !sortAsc;
+                refreshSortDirIcon();
+                rebuildShown();
+            }
+        });
+        header.addView(btnSortDir, new LinearLayout.LayoutParams(dp(40), dp(40)));
+
         // 列表 / 宫格切换：与文件页同一个图标语义，点按在两态之间来回
         btnViewToggle = new ImageButton(activity);
         btnViewToggle.setImageResource(R.drawable.ic_grid);
@@ -236,6 +291,226 @@ public final class TrashPage {
         });
         header.addView(btnViewToggle, new LinearLayout.LayoutParams(dp(40), dp(40)));
         return header;
+    }
+
+    // ---------------- 筛选芯片 ----------------
+
+    /** 类型 / 日期 / 排序三枚芯片，与文件页筛选条同一外观；数量少，不做成可横滑也行，留着防窄屏 */
+    private View buildChips() {
+        android.widget.HorizontalScrollView scroll = new android.widget.HorizontalScrollView(activity);
+        scroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(14), 0, dp(14), dp(4));
+
+        chipType = filterChip("全部类型", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Dialogs.choose(activity, "类型筛选", TYPE_LABELS, typeIndex(), new Dialogs.Chooser() {
+                    @Override
+                    public void onChosen(int index) {
+                        typeFilter = TYPE_KINDS[index];
+                        rebuildShown();
+                    }
+                });
+            }
+        });
+        row.addView(chipType);
+
+        chipDate = filterChip("全部日期", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Dialogs.choose(activity, "删除时间", DATE_LABELS, dateFilter, new Dialogs.Chooser() {
+                    @Override
+                    public void onChosen(int index) {
+                        dateFilter = index;
+                        rebuildShown();
+                    }
+                });
+            }
+        });
+        row.addView(chipDate);
+
+        chipSort = filterChip("按删除时间", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Dialogs.choose(activity, "排序方式", SORT_LABELS, sortField, new Dialogs.Chooser() {
+                    @Override
+                    public void onChosen(int index) {
+                        sortField = index;
+                        // 删除时间惯用倒序（新删的在前），名称与类型惯用正序
+                        sortAsc = index != 0;
+                        rebuildShown();
+                    }
+                });
+            }
+        });
+        row.addView(chipSort);
+
+        scroll.addView(row);
+        return scroll;
+    }
+
+    private TextView filterChip(String text, View.OnClickListener listener) {
+        TextView chip = new TextView(activity);
+        chip.setText(text);
+        chip.setTextSize(11.5f);
+        chip.setGravity(Gravity.CENTER);
+        chip.setSingleLine(true);
+        chip.setPadding(dp(12), dp(6), dp(12), dp(6));
+        chip.setOnClickListener(listener);
+        Ui.styleChip(chip, false);
+        Dialogs.pressable(chip, activity);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = dp(8);
+        chip.setLayoutParams(lp);
+        return chip;
+    }
+
+    private int typeIndex() {
+        for (int i = 0; i < TYPE_KINDS.length; i++) {
+            if (TYPE_KINDS[i] == typeFilter) {
+                return i;
+            }
+        }
+        return 0;
+    }
+
+    /** 「X 项无原位置」独立一行：决定放回落点，比混在计数行里更该被看见 */
+    private LinearLayout buildOrphanLine() {
+        LinearLayout line = new LinearLayout(activity);
+        line.setOrientation(LinearLayout.HORIZONTAL);
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        line.setPadding(dp(20), 0, dp(20), dp(4));
+        line.setVisibility(View.GONE);
+
+        orphanTag = new TextView(activity);
+        orphanTag.setTextSize(10);
+        orphanTag.setTextColor(color(R.color.vermilion));
+        orphanTag.setBackgroundResource(R.drawable.bg_tag_orphan);
+        orphanTag.setPadding(dp(7), dp(1), dp(7), dp(1));
+        line.addView(orphanTag);
+
+        TextView note = new TextView(activity);
+        note.setText("放回将落到存储根目录");
+        note.setTextSize(10);
+        note.setTextColor(color(R.color.ink3));
+        LinearLayout.LayoutParams noteLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        noteLp.leftMargin = dp(7);
+        line.addView(note, noteLp);
+        return line;
+    }
+
+    private void refreshSortDirIcon() {
+        if (btnSortDir != null) {
+            btnSortDir.setImageResource(sortAsc ? R.drawable.ic_sort_asc : R.drawable.ic_sort_desc);
+        }
+    }
+
+    /**
+     * 按当前筛选与排序重建 {@link #shown}。
+     *
+     * <p>孤儿不参与筛选：它们没有删除时间（也就无法按日期判断），而且藏起来才是最糟的
+     * 结果——用户看不见就永远清不掉，所以始终置顶全量显示。
+     */
+    private void rebuildShown() {
+        shown.clear();
+        long since = 0L;
+        if (dateFilter == 1) {
+            java.util.Calendar c = java.util.Calendar.getInstance();
+            c.set(java.util.Calendar.HOUR_OF_DAY, 0);
+            c.set(java.util.Calendar.MINUTE, 0);
+            c.set(java.util.Calendar.SECOND, 0);
+            c.set(java.util.Calendar.MILLISECOND, 0);
+            since = c.getTimeInMillis();
+        } else if (dateFilter == 2) {
+            since = System.currentTimeMillis() - 7L * 24 * 60 * 60 * 1000;
+        } else if (dateFilter == 3) {
+            since = System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000;
+        }
+        for (Trash.Item item : items) {
+            if (typeFilter != null && kindOf(item) != typeFilter) {
+                continue;
+            }
+            if (since > 0 && item.deletedAt < since) {
+                continue;
+            }
+            shown.add(item);
+        }
+        java.util.Collections.sort(shown, itemOrder());
+
+        if (chipType != null) {
+            chipType.setText(TYPE_LABELS[typeIndex()]);
+            Ui.styleChip(chipType, typeFilter != null);
+        }
+        if (chipDate != null) {
+            chipDate.setText(DATE_LABELS[dateFilter]);
+            Ui.styleChip(chipDate, dateFilter != 0);
+        }
+        if (chipSort != null) {
+            chipSort.setText(SORT_LABELS[sortField]);
+            Ui.styleChip(chipSort, sortField != 0);
+        }
+        refreshSortDirIcon();
+        updateStatLine();
+        if (listAdapter != null) {
+            listAdapter.notifyDataSetChanged();
+        }
+        if (gridAdapter != null) {
+            gridAdapter.notifyDataSetChanged();
+        }
+        updateContentVisibility();
+        updateSelectionBar();
+    }
+
+    private java.util.Comparator<Trash.Item> itemOrder() {
+        return new java.util.Comparator<Trash.Item>() {
+            @Override
+            public int compare(Trash.Item a, Trash.Item b) {
+                int r;
+                if (sortField == 1) {
+                    r = nameOf(a).compareToIgnoreCase(nameOf(b));
+                } else if (sortField == 2) {
+                    r = kindOf(a).label.compareTo(kindOf(b).label);
+                } else {
+                    r = Long.compare(a.deletedAt, b.deletedAt);
+                }
+                return sortAsc ? r : -r;
+            }
+        };
+    }
+
+    private static String nameOf(Trash.Item item) {
+        return fileName(item.originalPath == null ? item.trashName : item.originalPath);
+    }
+
+    private static FileKind kindOf(Trash.Item item) {
+        return TypeRegistry.kindOfExtension(extensionOf(
+                item.originalPath == null ? "" : item.originalPath));
+    }
+
+    private void updateStatLine() {
+        int total = items.size();
+        int visible = shown.size();
+        if (total == 0 && orphans.isEmpty()) {
+            statLine.setVisibility(View.GONE);
+        } else {
+            statLine.setVisibility(View.VISIBLE);
+            statLine.setText(visible == total
+                    ? total + " 项 · 保留 60 天"
+                    : "筛选后 " + visible + " 项 / 共 " + total + " 项 · 保留 60 天");
+        }
+        if (orphanLine != null) {
+            if (orphans.isEmpty()) {
+                orphanLine.setVisibility(View.GONE);
+            } else {
+                orphanLine.setVisibility(View.VISIBLE);
+                orphanTag.setText(orphans.size() + " 项无原位置");
+            }
+        }
     }
 
     /**
@@ -267,6 +542,7 @@ public final class TrashPage {
         main.setGravity(Gravity.CENTER);
         main.setSingleLine(true);
         main.setPadding(0, dp(6), 0, 0);
+        emptyMain = main;
         box.addView(main, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
@@ -277,6 +553,7 @@ public final class TrashPage {
         sub.setGravity(Gravity.CENTER);
         sub.setLineSpacing(dp(5), 1f);
         sub.setPadding(0, dp(10), 0, 0);
+        emptySub = sub;
         box.addView(sub, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
@@ -425,13 +702,24 @@ public final class TrashPage {
     }
 
     private void updateContentVisibility() {
-        boolean empty = items.isEmpty() && orphans.isEmpty();
-        emptyView.setVisibility(empty ? View.VISIBLE : View.GONE);
-        if (empty) {
+        boolean noData = items.isEmpty() && orphans.isEmpty();
+        // 筛选把已登记的条目全挡住了、又没有孤儿可显示：给「没有符合条件的项」，
+        // 不能沿用「回收站是空的」——那会让用户以为东西已经没了
+        boolean noMatch = !noData && shown.isEmpty() && orphans.isEmpty();
+        if (noData || noMatch) {
+            if (emptyMain != null) {
+                emptyMain.setText(noData ? "回收站是空的" : "没有符合条件的项");
+            }
+            if (emptySub != null) {
+                emptySub.setText(noData ? "删除的文件会先来到这里\n保留 60 天，可随时放回"
+                        : "试试放宽类型或删除时间筛选");
+            }
+            emptyView.setVisibility(View.VISIBLE);
             list.setVisibility(View.GONE);
             grid.setVisibility(View.GONE);
             return;
         }
+        emptyView.setVisibility(View.GONE);
         list.setVisibility(gridMode ? View.GONE : View.VISIBLE);
         grid.setVisibility(gridMode ? View.VISIBLE : View.GONE);
     }
@@ -445,31 +733,13 @@ public final class TrashPage {
         orphans.clear();
         orphans.addAll(Trash.orphans(activity));
 
-        int total = items.size() + orphans.size();
-        if (total == 0) {
-            statLine.setVisibility(View.GONE);
-        } else {
-            statLine.setVisibility(View.VISIBLE);
-            statLine.setText(orphans.isEmpty() ? total + " 项 · 保留 60 天"
-                    : total + " 项 · 保留 60 天 · " + orphans.size() + " 项无原位置");
-        }
-
         // 批量放回/彻底删除之后，选中集里会留下已不存在的键：
         // 不清掉的话「已选 N 项」会虚高，全选芯片也会误判
         pruneSelection();
         if (selecting && selection.isEmpty()) {
             selecting = false;
         }
-
-        // 无原位置置顶由适配器的取序决定（先 orphans 后 items），这里只重绑
-        if (listAdapter != null) {
-            listAdapter.notifyDataSetChanged();
-        }
-        if (gridAdapter != null) {
-            gridAdapter.notifyDataSetChanged();
-        }
-        updateContentVisibility();
-        updateSelectionBar();
+        rebuildShown();
     }
 
     /**
@@ -482,7 +752,7 @@ public final class TrashPage {
         return new BaseAdapter() {
             @Override
             public int getCount() {
-                return orphans.size() + items.size();
+                return orphans.size() + shown.size();
             }
 
             @Override
@@ -516,7 +786,7 @@ public final class TrashPage {
                             orphan.isDirectory(), orphan.originalName,
                             "恢复将放到 " + orphan.rootLabel + " 根目录", true);
                 } else {
-                    Trash.Item item = items.get(position - orphans.size());
+                    Trash.Item item = shown.get(position - orphans.size());
                     String path = item.originalPath == null ? "" : item.originalPath;
                     bindRow(row, holder, item.trashName, extensionOf(path),
                             item.isDirectory(activity), fileName(path),
@@ -530,7 +800,7 @@ public final class TrashPage {
     /** 位置 → 选择键（与宫格、选中集同一套键：回收站内实际文件名） */
     private String keyAt(int position) {
         return position < orphans.size() ? orphans.get(position).trashName
-                : items.get(position - orphans.size()).trashName;
+                : shown.get(position - orphans.size()).trashName;
     }
 
     /** 列表行各槽位，随 convertView 缓存；绑定时只改内容，不重建 View */
@@ -919,7 +1189,7 @@ public final class TrashPage {
             exitSelection();
             return;
         }
-        for (Trash.Item item : items) {
+        for (Trash.Item item : shown) {
             selection.add(item.trashName);
         }
         for (Trash.Orphan orphan : orphans) {
@@ -931,10 +1201,10 @@ public final class TrashPage {
 
     /** 逐项核对而不是比数量：记录可能已被外部清理，selection 里会留下不存在的键 */
     private boolean isAllSelected() {
-        if (items.isEmpty() && orphans.isEmpty()) {
+        if (shown.isEmpty() && orphans.isEmpty()) {
             return false;
         }
-        for (Trash.Item item : items) {
+        for (Trash.Item item : shown) {
             if (!selection.contains(item.trashName)) {
                 return false;
             }
