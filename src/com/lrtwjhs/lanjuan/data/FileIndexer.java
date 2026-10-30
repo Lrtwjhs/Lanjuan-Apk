@@ -81,16 +81,23 @@ public final class FileIndexer {
             @Override
             public void run() {
                 List<FileEntry> entries = new ArrayList<>();
+                Throwable failure = null;
                 try {
                     scan(roots, entries, listener);
-                } catch (Exception ignored) {
-                    // 任何扫描异常都不应导致界面崩溃
+                } catch (Throwable t) {
+                    // 任何扫描异常都不应导致界面崩溃；但要留证，否则「扫了一半」会被当成扫完了
+                    failure = t;
                 }
                 final boolean wasCancelled = cancelled.get();
                 final boolean wasTruncated = truncated;
                 final List<FileEntry> result = entries;
                 final long cost = System.currentTimeMillis() - startedAt;
                 running = false;
+                android.util.Log.i("LanjuanIndex", "scan done: n=" + result.size()
+                        + " cancelled=" + wasCancelled + " truncated=" + wasTruncated
+                        + " interrupted=" + Thread.currentThread().isInterrupted()
+                        + " failure=" + (failure == null ? "none" : failure.toString())
+                        + " cost=" + cost + "ms");
                 main.post(new Runnable() {
                     @Override
                     public void run() {
@@ -131,6 +138,9 @@ public final class FileIndexer {
         }
         if (!hot.isEmpty()) {
             scanFrom(hot, visited, out, listener);
+            android.util.Log.i("LanjuanIndex", "phase1 hot=" + hot.size() + " visited=" + visited.size()
+                    + " out=" + out.size() + " cancelled=" + cancelled.get()
+                    + " interrupted=" + Thread.currentThread().isInterrupted());
             if (cancelled.get() || Thread.currentThread().isInterrupted()) {
                 return;
             }
@@ -149,7 +159,9 @@ public final class FileIndexer {
             }
         }
         // 阶段二：全盘补扫（visited 已含阶段一路径，文件也按 path 去重，不会重复入列）
+        android.util.Log.i("LanjuanIndex", "phase2 queue=" + queue.size() + " out=" + out.size());
         scanFrom(queue, visited, out, listener);
+        android.util.Log.i("LanjuanIndex", "phase2 done out=" + out.size());
     }
 
     /** 从给定队列起 BFS，直到队列扫空（阶段一/阶段二共用） */

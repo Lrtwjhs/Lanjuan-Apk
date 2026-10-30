@@ -48,6 +48,11 @@ public final class IndexStore implements IndexWatcher.Host {
      * 出现这种数量多半是历史版本把阶段一的部分结果落了盘。读到即后台静默重扫。
      */
     private static final int SUSPICIOUS_SNAPSHOT = 100;
+    /**
+     * 结果骤减保护的启用门槛：旧索引至少这么多条时才怀疑「扫少了」。
+     * 小索引可能真的是用户删了大量文件，不该反复重扫。
+     */
+    private static final int SHRINK_GUARD_MIN = 500;
 
     private static volatile IndexStore instance;
     private static volatile android.content.Context appContext;
@@ -77,6 +82,8 @@ public final class IndexStore implements IndexWatcher.Host {
      * 进程半路被杀最多丢掉本次新增，不会把整盘索引换成残缺版本。
      */
     private volatile boolean partialIndex = false;
+    /** 骤减保护是否已经重扫过一次：只重试一次，避免「每次骤减都重扫」的死循环 */
+    private boolean shrinkRetryDone = false;
     private volatile boolean loading = false;
     private volatile int scanGeneration = 0;
     private volatile boolean rescanQueued = false;
@@ -286,7 +293,29 @@ public final class IndexStore implements IndexWatcher.Host {
 
             @Override
             public void onFinished(boolean cancelled, boolean truncated, List<FileEntry> result, long costMillis) {
+                android.util.Log.i("LanjuanIndex", "onFinished n=" + (result == null ? -1 : result.size())
+                        + " prev=" + entries.size() + " cancelled=" + cancelled + " cost=" + costMillis);
+                // 旧扫描的回调晚到时不作数，别拿过期结果覆盖新扫描
+                if (scanGeneration != generation) {
+                    android.util.Log.i("LanjuanIndex", "onFinished ignored: stale generation");
+                    return;
+                }
                 if (!cancelled) {
+                    // 结果骤减保护：目录读取偶发失败（系统媒体扫描、权限抖动）时 listFiles 会返回
+                    // null，扫描静默少收一大截却仍以「未取消」收尾，一次就把可用索引换成残缺版。
+                    // 这种数量级的缩水不可能是用户真的删了文件，保留旧索引并重扫一次。
+                    final int prev = entries.size();
+                    final boolean shrank = prev >= SHRINK_GUARD_MIN
+                            && (result == null || result.size() < prev / 3);
+                    if (shrank && !shrinkRetryDone) {
+                        shrinkRetryDone = true;
+                        android.util.Log.w("LanjuanIndex", "shrink guard: keep " + prev
+                                + ", drop scan result " + (result == null ? -1 : result.size()));
+                        // 索引器此刻 running 已复位，下一次 startScan 能立刻起跑
+                        startScan(context);
+                        return;
+                    }
+                    shrinkRetryDone = false;
                     // 触顶截断也按完成处理：残缺索引远好过永不就绪。
                     // 若把截断当取消，ready 永远为假，搜索页会永久停在「正在索引编目」。
                     entries = result;
