@@ -39,6 +39,11 @@ public final class Format {
         return String.format(Locale.US, "%.2f %s", value, SIZE_UNITS[unit]);
     }
 
+    /** 1250 → 1,250：条目数这类大数字加千分位，扫一眼就能读 */
+    public static String number(long value) {
+        return String.format(Locale.US, "%,d", value);
+    }
+
     public static String dateTime(long millis) {
         return new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(new Date(millis));
     }

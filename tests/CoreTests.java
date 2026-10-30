@@ -95,6 +95,9 @@ public class CoreTests {
         eq("size 100KB", "100 KB", Format.size(100 * 1024));
         eq("size 5MB", "5.00 MB", Format.size(5L * 1024 * 1024));
         eq("size 负数", "—", Format.size(-1));
+        eq("number 0", "0", Format.number(0));
+        eq("number 1250", "1,250", Format.number(1250));
+        eq("number 大数", "1,234,567", Format.number(1234567L));
 
         Calendar cal = Calendar.getInstance();
         cal.set(2026, Calendar.OCTOBER, 26, 21, 0, 0);

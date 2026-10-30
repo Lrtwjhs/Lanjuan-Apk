@@ -28,13 +28,13 @@ import java.util.Locale;
  * 文件信息弹窗（结构化字段表版式 · 方案 B+）。
  *
  * 头部小签 = 类型摘要；字段分「基本 / 位置 / 扩展」三组：
- *   基本：类型、大小（文件夹为整棵子树总量，异步算出）、修改时间、读写权限
+ *   基本：类型、文件数量与文件大小（文件夹按整棵子树递归，文件只给大小）、修改时间、读写权限
  *   位置：所在目录、完整路径
  *   扩展（后台异步，仅文件）：图片分辨率、音视频时长与分辨率、安装包信息、MD5
  *
- * 文件夹体积不在列表里算——那要逐层递归整棵树，几千个目录逐个扫会把翻页拖垮；
- * 只有用户主动点开此弹窗时才算，且分两段：先带预算在 UI 线程当场算（普通目录几毫秒，
- * 数字随弹窗一起出现），预算用尽的超大目录才转后台，弹窗关掉即中止。
+ * 文件夹的文件数量 / 文件大小都不在列表里算——那要逐层递归整棵树，几千个目录逐个扫会把
+ * 翻页拖垮；只有用户主动点开此弹窗时才算，且分两段：先带预算在 UI 线程当场算（普通目录
+ * 几毫秒，数字随弹窗一起出现），预算用尽的超大目录才转后台，弹窗关掉即中止。
  *
  * Author: 一苇杭之 · Copyright @Lrtwjhs
  */
@@ -60,11 +60,11 @@ public final class FileInfo {
 
     public static void show(final Activity activity, final File file) {
         final Dialogs.InfoCard card = Dialogs.infoCard(activity, file.getName(), subtitle(file));
-        // 基本组 + 位置组在 UI 线程同步填好；文件夹的体积行返回值视图，留给后台回填
-        final TextView dirSize = fillBase(card, file);
-        if (dirSize != null) {
-            // 文件夹没有扩展组：只剩体积这一项
-            fillFolderSize(activity, card, file, dirSize);
+        // 基本组 + 位置组在 UI 线程同步填好；文件夹的两行数额返回值视图，留给回填
+        final DirRows dirRows = fillBase(card, file);
+        if (dirRows != null) {
+            // 文件夹没有扩展组：只剩文件数量与文件大小这一项统计
+            fillFolderSize(activity, card, file, dirRows);
             return;
         }
         // 扩展组后台算、回 UI 线程追加
@@ -88,12 +88,14 @@ public final class FileInfo {
         }, "lanjuan-file-info").start();
     }
 
-    /** 头部小签：文件夹 = 「文件夹 · N 项」；文件 = 「类型（EXT） · 大小」 */
+    /**
+     * 头部小签：文件夹 = 「文件夹」；文件 = 「类型（EXT） · 大小」。
+     * 文件夹不再带「N 项」——那个数只数直接子项，和下面递归出的文件数量对不上，
+     * 同一个弹窗里放两个「几个」会读串，索性交给「文件数量」一行说清楚。
+     */
     private static String subtitle(File file) {
         if (file.isDirectory()) {
-            File[] children = file.listFiles();
-            int n = children == null ? 0 : children.length;
-            return "文件夹 · " + n + " 项";
+            return "文件夹";
         }
         String ext = TypeRegistry.extensionOf(file.getName());
         FileKind kind = TypeRegistry.kindOfExtension(ext);
@@ -105,15 +107,15 @@ public final class FileInfo {
         return sb.toString();
     }
 
-    /** 基本组 + 位置组；文件夹的「大小」先占位，返回该行值视图供后台回填（文件返回 null） */
-    private static TextView fillBase(Dialogs.InfoCard card, File file) {
-        TextView dirSize = null;
+    /** 基本组 + 位置组；文件夹的「文件数量 / 文件大小」先占位，返回值视图供回填（文件返回 null） */
+    private static DirRows fillBase(Dialogs.InfoCard card, File file) {
+        DirRows dirRows = null;
         // 基本组
         if (file.isDirectory()) {
-            File[] children = file.listFiles();
-            int n = children == null ? 0 : children.length;
-            card.addRow("类型", "文件夹（" + n + " 项）", false);
-            dirSize = card.addRow("大小", SIZE_PENDING, false);
+            card.addRow("类型", "文件夹", false);
+            dirRows = new DirRows();
+            dirRows.count = card.addRow("文件数量", SIZE_PENDING, false);
+            dirRows.size = card.addRow("文件大小", SIZE_PENDING, false);
         } else {
             String ext = TypeRegistry.extensionOf(file.getName());
             FileKind kind = TypeRegistry.kindOfExtension(ext);
@@ -133,11 +135,11 @@ public final class FileInfo {
         File parent = file.getParentFile();
         card.addRow("所在目录", parent == null ? "/" : parent.getAbsolutePath(), false);
         card.addRow("完整路径", file.getAbsolutePath(), false);
-        return dirSize;
+        return dirRows;
     }
 
     /**
-     * 文件夹体积，两段式。
+     * 文件夹的文件数量与文件大小，两段式。
      *
      * <p>第一段在 UI 线程带 {@link #SIZE_SYNC_BUDGET_MS} 预算当场算：普通文件夹（几十到
      * 几千项）几毫秒就完，数字和弹窗同一帧出现，用户看到的就是「打开即有」。
@@ -146,11 +148,11 @@ public final class FileInfo {
      * 免得为了一个数字把弹窗按在原地等上几秒。
      */
     private static void fillFolderSize(final Activity activity, final Dialogs.InfoCard card,
-                                       final File folder, final TextView sizeView) {
+                                       final File folder, final DirRows rows) {
         FolderSize.Result quick = FolderSize.measure(folder,
                 FolderSize.deadline(SIZE_SYNC_BUDGET_MS));
         if (!quick.cancelled) {
-            sizeView.setText(quick.readable ? Format.size(quick.bytes) : "无法读取");
+            applyFolderSize(rows, quick);
             return;
         }
         new Thread(new Runnable() {
@@ -167,15 +169,25 @@ public final class FileInfo {
                 if (result.cancelled || !card.isOpen()) {
                     return;
                 }
-                final String text = result.readable ? Format.size(result.bytes) : "无法读取";
                 activity.runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
-                        sizeView.setText(text);
+                        applyFolderSize(rows, result);
                     }
                 });
             }
         }, "lanjuan-folder-size").start();
+    }
+
+    /** 把统计结果写进两行：文件数量按千分位，文件大小走统一的单位格式 */
+    private static void applyFolderSize(DirRows rows, FolderSize.Result result) {
+        if (!result.readable) {
+            rows.count.setText("无法读取");
+            rows.size.setText("无法读取");
+            return;
+        }
+        rows.count.setText(Format.number(result.files) + " 个");
+        rows.size.setText(Format.size(result.bytes));
     }
 
     /** 扩展组（后台线程）：按类型算分辨率 / 时长 / 安装包信息 / MD5 */
@@ -282,6 +294,12 @@ public final class FileInfo {
             } catch (IOException ignored) {
             }
         }
+    }
+
+    /** 文件夹两行统计各自的值视图，算完后一起回填 */
+    private static final class DirRows {
+        TextView count;
+        TextView size;
     }
 
     /** 扩展组的一行字段 */
