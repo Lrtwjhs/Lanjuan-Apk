@@ -76,10 +76,13 @@ public final class TrashPage {
     private final Set<String> selection = new HashSet<>();
     private boolean selecting = false;
     private boolean visible = false;
+    /** 宫格尺寸：回收站固定 4 列，底板与图标跟着列宽走，与文件页同一套算法 */
+    private final Ui.GridMetrics gridMetrics;
 
     public TrashPage(Activity activity, FrameLayout contentHost, Host host) {
         this.activity = activity;
         this.host = host;
+        this.gridMetrics = Ui.gridMetrics(activity, 4);
 
         page = new FrameLayout(activity);
         page.setBackgroundColor(color(R.color.paper));
@@ -668,21 +671,23 @@ public final class TrashPage {
         FrameLayout iconHost = new FrameLayout(activity);
         FileKind kind = directory ? FileKind.FOLDER : TypeRegistry.kindOfExtension(ext);
         iconHost.setBackground(Ui.roundRect(activity,
-                Ui.blend(TypeRegistry.colorOf(kind), color(R.color.paper), 0.90f), 12, 0, 0));
+                Ui.blend(TypeRegistry.colorOf(kind), color(R.color.paper), 0.90f),
+                gridMetrics.radius, 0, 0));
         if (directory) {
             ImageView folder = new ImageView(activity);
             folder.setImageResource(R.drawable.ic_folder);
             Ui.tint(folder, TypeRegistry.colorOf(FileKind.FOLDER));
-            folder.setPadding(dp(10), dp(10), dp(10), dp(10));
-            iconHost.addView(folder, new FrameLayout.LayoutParams(dp(56), dp(56)));
+            folder.setPadding(dp(gridMetrics.iconPad), dp(gridMetrics.iconPad),
+                    dp(gridMetrics.iconPad), dp(gridMetrics.iconPad));
+            iconHost.addView(folder, new FrameLayout.LayoutParams(dp(gridMetrics.tile), dp(gridMetrics.tile)));
         } else {
             final TextView badge = new TextView(activity);
             badge.setText(shortExt(ext));
-            badge.setTextSize(13);
+            badge.setTextSize(gridMetrics.badgeSp);
             badge.setGravity(Gravity.CENTER);
             badge.setTextColor(kind == FileKind.OTHER ? color(R.color.ink3)
                     : TypeRegistry.colorOf(kind));
-            iconHost.addView(badge, new FrameLayout.LayoutParams(dp(56), dp(56)));
+            iconHost.addView(badge, new FrameLayout.LayoutParams(dp(gridMetrics.tile), dp(gridMetrics.tile)));
 
             // 图片走缩略图（同文件页 ThumbCache），非图片保留文字徽标
             if (kind == FileKind.IMAGE) {
@@ -693,7 +698,7 @@ public final class TrashPage {
                     thumb.setBackgroundResource(R.drawable.bg_icon_tile);
                     thumb.setClipToOutline(true);
                     thumb.setVisibility(View.GONE);
-                    iconHost.addView(thumb, new FrameLayout.LayoutParams(dp(56), dp(56)));
+                    iconHost.addView(thumb, new FrameLayout.LayoutParams(dp(gridMetrics.tile), dp(gridMetrics.tile)));
                     final String path = real.getAbsolutePath();
                     final long mod = real.lastModified();
                     Bitmap cached = ThumbCache.peek(path, mod);
@@ -702,7 +707,7 @@ public final class TrashPage {
                         thumb.setVisibility(View.VISIBLE);
                         badge.setVisibility(View.GONE);
                     } else {
-                        ThumbCache.request(path, mod, dp(56), new ThumbCache.Callback() {
+                        ThumbCache.request(path, mod, dp(gridMetrics.tile), new ThumbCache.Callback() {
                             @Override
                             public void onThumb(String p, Bitmap bmp) {
                                 if (bmp != null && p.equals(path)) {
@@ -716,14 +721,15 @@ public final class TrashPage {
                 }
             }
         }
-        cell.addView(iconHost, new LinearLayout.LayoutParams(dp(56), dp(56)));
+        cell.addView(iconHost, new LinearLayout.LayoutParams(dp(gridMetrics.tile), dp(gridMetrics.tile)));
 
         TextView nameView = new TextView(activity);
         nameView.setText(name);
-        nameView.setTextSize(12);
+        nameView.setTextSize(gridMetrics.nameSp);
         nameView.setTextColor(color(R.color.ink));
         nameView.setGravity(Gravity.CENTER);
         nameView.setMaxLines(2);
+        nameView.setMinHeight(dp(gridMetrics.nameBox));
         nameView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);

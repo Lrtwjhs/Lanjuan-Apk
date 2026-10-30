@@ -88,6 +88,8 @@ public final class TypesPage {
     private ImageButton recentViewToggle;
     private int recentViewMode = 0;
     private int lastRecentGridMode = 2;
+    /** 概览四宫格的尺寸；详情页宫格走 FileAdapter.setColumns，不用这份 */
+    private final Ui.GridMetrics recentMetrics;
 
     /** 详情页当前清单，多选「全选」与按路径反查都用它 */
     private final List<FileEntry> detailEntries = new ArrayList<>();
@@ -109,6 +111,7 @@ public final class TypesPage {
         this.activity = activity;
         this.shell = shell;
         this.store = store;
+        this.recentMetrics = Ui.gridMetrics(activity, RECENT_COLS);
 
         page = new FrameLayout(activity);
         page.setBackgroundColor(color(R.color.paper));
@@ -779,35 +782,42 @@ public final class TypesPage {
 
         FrameLayout iconHost = new FrameLayout(activity);
         iconHost.setBackground(Ui.roundRect(activity,
-                Ui.blend(TypeRegistry.colorOf(entry.kind()), color(R.color.paper), 0.90f), 12, 0, 0));
+                Ui.blend(TypeRegistry.colorOf(entry.kind()), color(R.color.paper), 0.90f),
+                recentMetrics.radius, 0, 0));
         FileKind kind = entry.kind();
         if (entry.directory) {
             ImageView folder = new ImageView(activity);
             folder.setImageResource(R.drawable.ic_folder);
             Ui.tint(folder, TypeRegistry.colorOf(FileKind.FOLDER));
-            folder.setPadding(dp(10), dp(10), dp(10), dp(10));
+            folder.setPadding(dp(recentMetrics.iconPad), dp(recentMetrics.iconPad),
+                    dp(recentMetrics.iconPad), dp(recentMetrics.iconPad));
             folder.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-            iconHost.addView(folder, new FrameLayout.LayoutParams(dp(56), dp(56)));
+            iconHost.addView(folder, new FrameLayout.LayoutParams(
+                    dp(recentMetrics.tile), dp(recentMetrics.tile)));
         } else {
             TextView badge = new TextView(activity);
             badge.setText(extensionOf(entry.ext));
-            badge.setTextSize(13);
+            badge.setTextSize(recentMetrics.badgeSp);
             badge.setGravity(Gravity.CENTER);
             badge.setSingleLine(true);
             badge.setTypeface(android.graphics.Typeface.SERIF);
             badge.setTextColor(kind == FileKind.OTHER ? color(R.color.ink3)
                     : TypeRegistry.colorOf(kind));
-            iconHost.addView(badge, new FrameLayout.LayoutParams(dp(56), dp(56)));
+            iconHost.addView(badge, new FrameLayout.LayoutParams(
+                    dp(recentMetrics.tile), dp(recentMetrics.tile)));
         }
         // 宫格勾选框：浮在图标右上角
-        FrameLayout.LayoutParams checkParams = new FrameLayout.LayoutParams(dp(20), dp(20));
+        FrameLayout.LayoutParams checkParams = new FrameLayout.LayoutParams(
+                dp(recentMetrics.check), dp(recentMetrics.check));
         checkParams.gravity = Gravity.TOP | Gravity.END;
         iconHost.addView(buildCheck(selected), checkParams);
-        cell.addView(iconHost, new LinearLayout.LayoutParams(dp(56), dp(56)));
+        cell.addView(iconHost, new LinearLayout.LayoutParams(
+                dp(recentMetrics.tile), dp(recentMetrics.tile)));
 
         TextView name = new TextView(activity);
         name.setText(entry.name);
-        name.setTextSize(12);
+        name.setTextSize(recentMetrics.nameSp);
+        name.setMinHeight(dp(recentMetrics.nameBox));
         name.setGravity(Gravity.CENTER);
         name.setMaxLines(2);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -844,7 +854,9 @@ public final class TypesPage {
     private void applyDetailMode(boolean animate) {
         boolean gridOn = detailViewMode > 0;
         if (gridOn) {
-            detailGrid.setNumColumns(Math.max(2, detailViewMode + 2));
+            int cols = Math.max(2, detailViewMode + 2);
+            detailGrid.setNumColumns(cols);
+            detailGridAdapter.setColumns(cols);
         }
         detailViewToggle.setImageResource(gridOn ? R.drawable.ic_list : R.drawable.ic_grid);
         View show = gridOn ? detailGrid : detailList;

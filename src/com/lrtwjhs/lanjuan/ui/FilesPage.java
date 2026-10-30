@@ -789,6 +789,7 @@ public final class FilesPage {
                         if (viewMode > 0) {
                             lastGridMode = viewMode;
                             gridView.setNumColumns(viewMode + 2);
+                            gridAdapter.setColumns(viewMode + 2);
                         }
                         updateChips();
                         swapMode(from);
@@ -838,6 +839,7 @@ public final class FilesPage {
         if (viewMode == 0) {
             viewMode = lastGridMode;
             gridView.setNumColumns(viewMode + 2);
+            gridAdapter.setColumns(viewMode + 2);
         } else {
             lastGridMode = viewMode;
             viewMode = 0;

@@ -15,6 +15,7 @@ import android.view.animation.DecelerateInterpolator;
 import android.widget.BaseAdapter;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.lrtwjhs.lanjuan.R;
@@ -57,11 +58,14 @@ public final class FileAdapter extends BaseAdapter {
     private final Set<String> selectedPaths = new HashSet<>();
     private boolean selectionMode = false;
     private final int selectionColor;
-    private final int thumbPx;
+    private int thumbPx;
     private final int paperColor;
     private final int ink3Color;
     private final int highlightColor;
     private long now = System.currentTimeMillis();
+    /** 宫格列数与随列数缩放的尺寸（列表模式不用） */
+    private int gridColumns = 3;
+    private Ui.GridMetrics metrics;
 
     public FileAdapter(Activity activity, boolean grid, Listener listener) {
         this(activity, grid, listener, false);
@@ -72,11 +76,26 @@ public final class FileAdapter extends BaseAdapter {
         this.grid = grid;
         this.showParent = showParent;
         this.listener = listener;
-        this.thumbPx = Ui.dp(activity, grid ? 56 : 40);
+        this.metrics = Ui.gridMetrics(activity, gridColumns);
+        this.thumbPx = Ui.dp(activity, grid ? metrics.tile : 40);
         this.paperColor = activity.getResources().getColor(R.color.paper);
         this.ink3Color = activity.getResources().getColor(R.color.ink3);
         this.highlightColor = activity.getResources().getColor(R.color.vermilion);
         this.selectionColor = activity.getResources().getColor(R.color.jadeSoft);
+    }
+
+    /**
+     * 切换宫格列数。底板、图标、字号、勾选框都按新列数重算，
+     * 复用池里的旧 View 靠 {@link #applyMetrics} 的尺寸比对逐个改回来。
+     */
+    public void setColumns(int columns) {
+        if (columns == gridColumns) {
+            return;
+        }
+        gridColumns = columns;
+        metrics = Ui.gridMetrics(activity, columns);
+        thumbPx = Ui.dp(activity, metrics.tile);
+        notifyDataSetChanged();
     }
 
     public void setSelection(boolean on, Set<String> paths) {
@@ -147,6 +166,7 @@ public final class FileAdapter extends BaseAdapter {
             holder = (Holder) convertView.getTag();
         }
         final FileEntry entry = entries.get(position);
+        applyMetrics(holder);
         bind(holder, entry);
         if (selectionMode && selectedPaths.contains(entry.path)) {
             convertView.setBackgroundColor(selectionColor);
@@ -185,6 +205,42 @@ public final class FileAdapter extends BaseAdapter {
         return convertView;
     }
 
+    /**
+     * 把当前列数的尺寸套到这一行上。
+     *
+     * <p>列数变化时 GridView 不会重建已回收的 View，所以按 {@code appliedTile}
+     * 比对：只有尺寸真变了才重设，滚动时不会每帧触发 requestLayout。
+     */
+    private void applyMetrics(Holder holder) {
+        if (!grid || holder.appliedTile == metrics.tile) {
+            return;
+        }
+        holder.appliedTile = metrics.tile;
+        int tilePx = Ui.dp(activity, metrics.tile);
+        holder.iconHost.setLayoutParams(new LinearLayout.LayoutParams(tilePx, tilePx));
+        holder.iconHost.setClipToOutline(true);
+
+        // 文件夹线稿：铺满底板，用内边距把图形收到 icon 尺寸
+        holder.folderIcon.setLayoutParams(new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        int pad = Ui.dp(activity, metrics.iconPad);
+        holder.folderIcon.setPadding(pad, pad, pad, pad);
+
+        holder.thumb.setLayoutParams(new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        holder.badge.setTextSize(metrics.badgeSp);
+
+        int checkPx = Ui.dp(activity, metrics.check);
+        FrameLayout.LayoutParams checkLp = new FrameLayout.LayoutParams(checkPx, checkPx);
+        checkLp.gravity = android.view.Gravity.TOP | android.view.Gravity.END;
+        holder.check.setLayoutParams(checkLp);
+
+        holder.name.setTextSize(metrics.nameSp);
+        holder.name.setMinHeight(Ui.dp(activity, metrics.nameBox));
+        holder.meta.setTextSize(metrics.metaSp);
+    }
+
     private void bind(Holder holder, FileEntry entry) {
         SearchHit hit = hitMap.get(entry.path);
         if (hit != null && !grid) {
@@ -207,7 +263,7 @@ public final class FileAdapter extends BaseAdapter {
         // 图标底色：类型色 10% 淡染，列表与宫格同源，对应预览页的 icon 底板
         int tintColor = TypeRegistry.colorOf(entry.directory ? FileKind.FOLDER : kind);
         holder.iconHost.setBackground(Ui.roundRect(activity,
-                Ui.blend(tintColor, paperColor, 0.90f), grid ? 12 : 10, 0, 0));
+                Ui.blend(tintColor, paperColor, 0.90f), grid ? metrics.radius : 10, 0, 0));
         if (entry.directory) {
             holder.folderIcon.setVisibility(View.VISIBLE);
             Ui.tint(holder.folderIcon, TypeRegistry.colorOf(FileKind.FOLDER));
@@ -339,6 +395,8 @@ public final class FileAdapter extends BaseAdapter {
         final TextView name;
         final TextView meta;
         final ImageView check;
+        /** 已套用的底板尺寸，-1 表示还没套过 */
+        int appliedTile = -1;
 
         Holder(View root) {
             iconHost = root.findViewById(R.id.iconHost);

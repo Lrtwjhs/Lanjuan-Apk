@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
+import android.util.DisplayMetrics;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
@@ -53,6 +54,77 @@ public final class Ui {
         int green = (int) (((from >> 8) & 0xFF) * (1 - r) + ((to >> 8) & 0xFF) * r);
         int blue = (int) ((from & 0xFF) * (1 - r) + (to & 0xFF) * r);
         return (a << 24) | (red << 16) | (green << 8) | blue;
+    }
+
+    /**
+     * 宫格单元的一整套尺寸。
+     *
+     * <p>底板撑满格宽、图标按底板等比缩放——三处宫格（文件页、回收站、分类详情）
+     * 共用 {@link #gridMetrics}，避免各写一套 56dp 写死值。
+     * 列数只有 3/4/5 三种，2 列按 3 列处理。
+     */
+    public static final class GridMetrics {
+        public final int columns;
+        /** 底板边长 */
+        public final int tile;
+        /** 图标绘制边长（文件夹线稿 / 徽标容器） */
+        public final int icon;
+        /** 底板圆角 */
+        public final int radius;
+        /** 图标四周内边距 =（tile − icon）/ 2 */
+        public final int iconPad;
+        /** 扩展名徽标字号 */
+        public final float badgeSp;
+        /** 名称字号 */
+        public final float nameSp;
+        /** 副行字号 */
+        public final float metaSp;
+        /** 勾选框边长 */
+        public final int check;
+        /** 名称区固定高度（两行），保证单行名的副行也与邻列对齐 */
+        public final int nameBox;
+
+        GridMetrics(int columns, int tile, int icon, int radius, int iconPad,
+                    float badgeSp, float nameSp, float metaSp, int check, int nameBox) {
+            this.columns = columns;
+            this.tile = tile;
+            this.icon = icon;
+            this.radius = radius;
+            this.iconPad = iconPad;
+            this.badgeSp = badgeSp;
+            this.nameSp = nameSp;
+            this.metaSp = metaSp;
+            this.check = check;
+            this.nameBox = nameBox;
+        }
+    }
+
+    /**
+     * 按列数与屏宽算出宫格尺寸。
+     *
+     * <p>格宽 =（屏宽 − 左右 14dp padding − 6dp 列间距 ×（列数−1））÷ 列数，
+     * 与三处 GridView 的 padding/spacing 保持一致；改了那边要同步改这里。
+     */
+    public static GridMetrics gridMetrics(Context context, int columns) {
+        int cols = columns < 3 ? 3 : columns;
+        DisplayMetrics dm = context.getResources().getDisplayMetrics();
+        int padPx = dp(context, 14);
+        int gapPx = dp(context, 6);
+        int cellPx = (dm.widthPixels - padPx * 2 - gapPx * (cols - 1)) / cols;
+        int cellDp = Math.round(cellPx / dm.density);
+
+        // 底板占格宽 94%，图标占底板 58%（原 56dp 底板配 36dp 图标即 64%，略收一点更透气）
+        int tile = Math.max(44, Math.round(cellDp * 0.94f));
+        int icon = Math.max(22, Math.round(tile * 0.58f));
+        int radius = cols <= 3 ? 16 : (cols == 4 ? 12 : 10);
+        float badge = 13f * (float) Math.sqrt(tile / 56f);
+        badge = Math.max(11f, Math.min(18f, badge));
+        float nameSp = cols <= 3 ? 13f : (cols == 4 ? 12f : 11f);
+        float metaSp = cols <= 3 ? 11f : (cols == 4 ? 10f : 9.5f);
+        int check = cols <= 3 ? 22 : (cols == 4 ? 20 : 18);
+        int lineH = Math.round(nameSp * 1.34f);
+        return new GridMetrics(cols, tile, icon, radius, Math.max(0, (tile - icon) / 2),
+                badge, nameSp, metaSp, check, lineH * 2);
     }
 
     /** 筛选芯片的选中态：青玉描边浅底 / 默认浅底 */
