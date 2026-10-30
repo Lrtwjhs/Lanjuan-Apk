@@ -9,11 +9,9 @@ import com.lrtwjhs.lanjuan.core.SearchQuery;
 import com.lrtwjhs.lanjuan.core.FolderSize;
 import com.lrtwjhs.lanjuan.core.IndexCodec;
 import com.lrtwjhs.lanjuan.core.NaturalComparator;
+import com.lrtwjhs.lanjuan.core.PinyinFull;
 import com.lrtwjhs.lanjuan.core.PinyinInitials;
-import com.lrtwjhs.lanjuan.core.SearchEngine;
-import com.lrtwjhs.lanjuan.core.SearchHit;
 import com.lrtwjhs.lanjuan.core.SearchMatcher;
-import com.lrtwjhs.lanjuan.core.SearchQuery;
 import com.lrtwjhs.lanjuan.core.SortSpec;
 import com.lrtwjhs.lanjuan.core.TypeRegistry;
 import com.lrtwjhs.lanjuan.core.TransferPlan;
@@ -54,6 +52,7 @@ public class CoreTests {
         testWatchOps();
         testMediaDiff();
         testStreamingSearch();
+        testPinyinFull();
         testFolderSize();
         testPerformance();
 
@@ -548,6 +547,44 @@ public class CoreTests {
                 });
         eq("无命中终态空", 0, none.size());
         eq("无命中不外抛", 0, calls[0]);
+    }
+
+    /** 全拼表：知名字读法、多音字取常用、整串拼接、非汉字返回空 */
+    private static void testPinyinFull() {
+        eq("全拼 照", "zhao", PinyinFull.of('照'));
+        eq("全拼 片", "pian", PinyinFull.of('片'));
+        eq("全拼 多音字重取常用", "zhong", PinyinFull.of('重'));
+        eq("全拼 串", "ceshiwenjian", PinyinFull.of("测试文件"));
+        eq("全拼 混排", "zhaopian2026.jpg", PinyinFull.of("照片2026.jpg"));
+        eq("全拼 非汉字", "", PinyinFull.of('あ'));
+        eq("全拼 空串", "", PinyinFull.of(""));
+
+        // 智能模式：全拼命中（首字母与文件名都不含 zhaopian）
+        FileEntry photo = new FileEntry("照片备份.tar",
+                "/sdcard/DCIM/照片备份.tar", false, 10, 1000L);
+        eq("智能全拼命中", true,
+                SearchMatcher.tokenScore(photo, "zhaopianbei") > 0);
+        eq("全拼前缀命中", true,
+                SearchMatcher.tokenScore(photo, "zhaopian") > 0);
+        eq("全拼不含则不命中", 0,
+                SearchMatcher.tokenScore(photo, "shipin"));
+
+        // 档位：首字母高于全拼（首字母 equals 62 > 全拼 equals 60）
+        FileEntry wenjian = new FileEntry("文件.txt",
+                "/sdcard/Documents/文件.txt", false, 10, 1000L);
+        eq("首字母档位高于全拼", true,
+                SearchMatcher.tokenScore(wenjian, "wj")
+                        > SearchMatcher.tokenScore(wenjian, "wenjian"));
+
+        // 智能模式端到端：全拼检索出结果
+        List<FileEntry> source = new ArrayList<>();
+        source.add(photo);
+        source.add(new FileEntry("会议纪要.docx",
+                "/sdcard/Documents/会议纪要.docx", false, 10, 1000L));
+        List<SearchHit> hits = SearchEngine.search(source,
+                SearchQuery.of("zhaopian", SearchQuery.Mode.SMART), null, null, true, 0);
+        eq("智能全拼检索命中", 1, hits.size());
+        eq("智能全拼命中的是谁", "照片备份.tar", hits.get(0).entry.name);
     }
 
     private static File dir(File parent, String name) {

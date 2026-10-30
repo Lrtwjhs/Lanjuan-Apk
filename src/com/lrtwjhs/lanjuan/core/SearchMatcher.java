@@ -50,6 +50,8 @@ public final class SearchMatcher {
         private boolean pathReady;
         private String initials;
         private boolean initialsReady;
+        private String fullPinyin;
+        private boolean fullPinyinReady;
 
         Scan(FileEntry entry) {
             this.entry = entry;
@@ -71,6 +73,15 @@ public final class SearchMatcher {
                 initialsReady = true;
             }
             return initials;
+        }
+
+        /** 全拼与首字母一样按需计算：只有首字母没命中的条目才算，算一次缓存住 */
+        String fullPinyin() {
+            if (!fullPinyinReady) {
+                fullPinyin = PinyinFull.of(entry.name);
+                fullPinyinReady = true;
+            }
+            return fullPinyin;
         }
     }
 
@@ -176,6 +187,8 @@ public final class SearchMatcher {
                 String initials = scan.initials();
                 if (!initials.isEmpty() && initials.contains(token)) {
                     viaPinyin = true;
+                } else if (scan.fullPinyin().contains(token)) {
+                    viaPinyin = true;
                 } else if (scan.path().contains(token)) {
                     viaPath = true;
                 }
@@ -218,6 +231,19 @@ public final class SearchMatcher {
             }
             if (initials.contains(token)) {
                 return 40;
+            }
+        }
+        // 全拼：档位压在首字母之下、路径之上（输入 zhaopian 命中「照片」这类场景）
+        String full = scan.fullPinyin();
+        if (!full.isEmpty()) {
+            if (full.equals(token)) {
+                return 60;
+            }
+            if (full.startsWith(token)) {
+                return 48;
+            }
+            if (full.contains(token)) {
+                return 34;
             }
         }
         if (scan.path().contains(token)) {
