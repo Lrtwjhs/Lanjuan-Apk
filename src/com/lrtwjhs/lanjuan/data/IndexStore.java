@@ -43,6 +43,7 @@ public final class IndexStore implements IndexWatcher.Host {
     private static final String SNAPSHOT_NAME = "file-index.bin";
 
     private static volatile IndexStore instance;
+    private static volatile android.content.Context appContext;
 
     private final File snapshotFile;
     private final File snapshotTemp;
@@ -73,6 +74,9 @@ public final class IndexStore implements IndexWatcher.Host {
     }
 
     public static IndexStore get(android.content.Context context) {
+        if (appContext == null) {
+            appContext = context.getApplicationContext();
+        }
         if (instance == null) {
             synchronized (IndexStore.class) {
                 if (instance == null) {
@@ -86,6 +90,8 @@ public final class IndexStore implements IndexWatcher.Host {
     /** 索引实时监听器（第一期）：App 存活期间感知外部文件变化，增量更新内存索引 */
     private IndexWatcher watcher;
     private boolean watcherStarted;
+    /** 媒体库观察者（第三期）：系统 MediaStore 变化 → 媒体目录局部对齐 */
+    private MediaObserver mediaObserver;
 
     public boolean isReady() {
         return ready;
@@ -350,6 +356,38 @@ public final class IndexStore implements IndexWatcher.Host {
         }
     }
 
+    /** 媒体类目（图片/视频/音频）条目的父目录集合，供 MediaObserver 局部对齐 */
+    java.util.Set<String> mediaDirs(int limit) {
+        java.util.Set<String> dirs = new java.util.LinkedHashSet<>();
+        synchronized (this) {
+            for (FileEntry entry : entries) {
+                if (dirs.size() >= limit) {
+                    break;
+                }
+                FileKind kind = entry.kind();
+                if (kind == FileKind.IMAGE || kind == FileKind.VIDEO || kind == FileKind.AUDIO) {
+                    dirs.add(entry.parentPath());
+                }
+            }
+        }
+        return dirs;
+    }
+
+    /** 指定目录下（直接子级）的索引路径集合 */
+    java.util.Set<String> pathsUnder(String dir) {
+        String prefix = dir.endsWith("/") ? dir : dir + "/";
+        java.util.Set<String> paths = new java.util.HashSet<>();
+        synchronized (this) {
+            for (FileEntry entry : entries) {
+                String path = entry.path;
+                if (path.startsWith(prefix) && path.indexOf('/', prefix.length()) < 0) {
+                    paths.add(path);
+                }
+            }
+        }
+        return paths;
+    }
+
     /** 监听增量：单条目写入（幂等，已存在同路径则刷新元数据；触顶后不再新增） */
     public void addSingle(java.io.File file) {
         if (file == null || !ready) {
@@ -417,13 +455,24 @@ public final class IndexStore implements IndexWatcher.Host {
         } else {
             watcher.refresh(context, roots);
         }
+        if (mediaObserver == null) {
+            mediaObserver = new MediaObserver(this);
+        }
+        mediaObserver.start(context);
     }
 
-    /** 进程退出：摘除全部 watch 并停线程 */
+    static android.content.Context appContext() {
+        return appContext;
+    }
+
+    /** 进程退出：摘除全部 watch、注销媒体观察者并停线程 */
     public void stopWatcher() {
         if (watcher != null) {
             watcher.stop();
             watcherStarted = false;
+        }
+        if (mediaObserver != null) {
+            mediaObserver.stop();
         }
     }
 

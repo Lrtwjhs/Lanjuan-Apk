@@ -2,6 +2,7 @@ import com.lrtwjhs.lanjuan.core.FileEntry;
 import com.lrtwjhs.lanjuan.core.FileFilterSpec;
 import com.lrtwjhs.lanjuan.core.FileKind;
 import com.lrtwjhs.lanjuan.core.WatchOps;
+import com.lrtwjhs.lanjuan.core.MediaDiff;
 import com.lrtwjhs.lanjuan.core.FolderSize;
 import com.lrtwjhs.lanjuan.core.IndexCodec;
 import com.lrtwjhs.lanjuan.core.NaturalComparator;
@@ -48,6 +49,7 @@ public class CoreTests {
         testIndexCodec();
         testTransferPlan();
         testWatchOps();
+        testMediaDiff();
         testFolderSize();
         testPerformance();
 
@@ -489,6 +491,24 @@ public class CoreTests {
 
         // 空批次
         eq("watch 空批次", 0, WatchOps.map(new ArrayList<WatchOps.Ev>()).size());
+    }
+
+    /** 媒体目录对齐差异：磁盘有索引无 → 补；索引有磁盘无 → 摘 */
+    private static void testMediaDiff() {
+        java.util.Set<String> disk = new java.util.HashSet<>();
+        java.util.Collections.addAll(disk, "/a/1.jpg", "/a/new.mp4", "/a/2.png");
+        java.util.Set<String> indexed = new java.util.HashSet<>();
+        java.util.Collections.addAll(indexed, "/a/1.jpg", "/a/2.png", "/a/gone.mp3");
+        MediaDiff.Plan plan = MediaDiff.plan(disk, indexed);
+        eq("diff 补录数", 1, plan.adds.size());
+        eq("diff 补录路径", "/a/new.mp4", plan.adds.get(0));
+        eq("diff 摘除数", 1, plan.removes.size());
+        eq("diff 摘除路径", "/a/gone.mp3", plan.removes.get(0));
+
+        // 完全一致 → 无操作
+        MediaDiff.Plan same = MediaDiff.plan(disk, disk);
+        eq("diff 一致无补", 0, same.adds.size());
+        eq("diff 一致无摘", 0, same.removes.size());
     }
 
     private static File dir(File parent, String name) {
