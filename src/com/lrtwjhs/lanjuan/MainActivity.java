@@ -264,6 +264,13 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onDestroy() {
+        // 摘除索引 watch 与监听线程；进程存活期的外部变化感知随进程结束自然终止
+        store.stopWatcher();
+        super.onDestroy();
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         boolean granted = hasPermission();

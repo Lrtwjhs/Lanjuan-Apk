@@ -1,6 +1,7 @@
 import com.lrtwjhs.lanjuan.core.FileEntry;
 import com.lrtwjhs.lanjuan.core.FileFilterSpec;
 import com.lrtwjhs.lanjuan.core.FileKind;
+import com.lrtwjhs.lanjuan.core.WatchOps;
 import com.lrtwjhs.lanjuan.core.FolderSize;
 import com.lrtwjhs.lanjuan.core.IndexCodec;
 import com.lrtwjhs.lanjuan.core.NaturalComparator;
@@ -46,6 +47,7 @@ public class CoreTests {
         testSearchEngine();
         testIndexCodec();
         testTransferPlan();
+        testWatchOps();
         testFolderSize();
         testPerformance();
 
@@ -456,6 +458,37 @@ public class CoreTests {
         } finally {
             rmTree(root);
         }
+    }
+
+    /** 监听事件折叠：同路径取最终态、顺序稳定、目录子树判定 */
+    private static void testWatchOps() {
+        List<WatchOps.Ev> events = new ArrayList<>();
+        events.add(new WatchOps.Ev(WatchOps.EV_CREATE, "/sdcard/Download/a.txt", false));
+        events.add(new WatchOps.Ev(WatchOps.EV_DELETE, "/sdcard/Download/a.txt", false));
+        events.add(new WatchOps.Ev(WatchOps.EV_CREATE, "/sdcard/Download/b.txt", false));
+        events.add(new WatchOps.Ev(WatchOps.EV_DELETE, "/sdcard/Download/old", true));
+        events.add(new WatchOps.Ev(WatchOps.EV_MOVED_TO, "/sdcard/Download/dir", true));
+        List<WatchOps.Op> ops = WatchOps.map(events);
+        eq("watch 折叠数量", 4, ops.size());
+        // a.txt 先建后删 → 折叠成 REMOVE，且按首次出现顺序排在最前
+        eq("watch 首位=a 删除", WatchOps.OP_REMOVE, ops.get(0).op);
+        eq("watch 二位=b 新增", WatchOps.OP_ADD, ops.get(1).op);
+        eq("watch 三位=旧目录级联删", WatchOps.OP_REMOVE, ops.get(2).op);
+        eq("watch 四位=目录子树", WatchOps.OP_ADD_SUBTREE, ops.get(3).op);
+        eq("watch 目录旗标", true, ops.get(3).dir);
+
+        // CLOSE_WRITE 视为新增（写入完成）；顺序按首次出现稳定
+        List<WatchOps.Ev> second = new ArrayList<>();
+        second.add(new WatchOps.Ev(WatchOps.EV_DELETE, "/x/1", false));
+        second.add(new WatchOps.Ev(WatchOps.EV_CREATE, "/x/1", false));
+        second.add(new WatchOps.Ev(WatchOps.EV_CLOSE_WRITE, "/x/2", false));
+        List<WatchOps.Op> ops2 = WatchOps.map(second);
+        eq("watch 删后建=新增", WatchOps.OP_ADD, ops2.get(0).op);
+        eq("watch 顺序稳定", "/x/1", ops2.get(0).path);
+        eq("watch close_write=新增", WatchOps.OP_ADD, ops2.get(1).op);
+
+        // 空批次
+        eq("watch 空批次", 0, WatchOps.map(new ArrayList<WatchOps.Ev>()).size());
     }
 
     private static File dir(File parent, String name) {

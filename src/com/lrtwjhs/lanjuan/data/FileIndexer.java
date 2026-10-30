@@ -27,6 +27,12 @@ public final class FileIndexer {
         void onProgress(int scanned, String currentDir);
 
         /**
+         * 渐进式扫描：常用目录（Download/DCIM 等）先扫完时回调一次，
+         * 调用方可先装载这批让搜索与分类提前可用，全量结果仍以 onFinished 为准。
+         */
+        void onPartial(List<FileEntry> partial);
+
+        /**
          * 主线程回调。
          * cancelled 为真表示被用户中断，结果不可用；
          * truncated 为真表示条目数触及上限而提前收尾，结果**可用但不完整**，
@@ -39,6 +45,11 @@ public final class FileIndexer {
     private static final long PROGRESS_GAP_MS = 160;
     /** 条目上限：触顶即收尾，结果可用但不完整（IndexStore 按此值还原截断标志） */
     static final int MAX_ENTRIES = 400_000;
+
+    /** 渐进式扫描的第一批：用户最常看的目录（大小写按真名，BFS 时精确匹配） */
+    private static final java.util.Set<String> PRIORITY_NAMES = new java.util.HashSet<>(java.util.Arrays.asList(
+            "Download", "Documents", "DCIM", "Pictures", "Music", "Movies",
+            "WeiXin", "MQQfileReceive"));
 
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -93,13 +104,56 @@ public final class FileIndexer {
     }
 
     private void scan(List<StorageRoots.Root> roots, List<FileEntry> out, Listener listener) {
-        Deque<File> queue = new ArrayDeque<>();
         Set<String> visited = new HashSet<>();
+        // 阶段一：常用目录子树先扫（Download/DCIM 等），扫完立即回调 onPartial 让界面先用；
+        // 阶段二：全盘补扫，visited 天然防重。两阶段共用一个 visited 与输出列表。
+        Deque<File> hot = new ArrayDeque<>();
+        for (StorageRoots.Root root : roots) {
+            if (root.dir == null || !root.dir.exists()) {
+                continue;
+            }
+            File[] children;
+            try {
+                children = root.dir.listFiles();
+            } catch (Exception e) {
+                continue;
+            }
+            if (children == null) {
+                continue;
+            }
+            for (File child : children) {
+                if (child.isDirectory() && PRIORITY_NAMES.contains(child.getName())
+                        && !skipDirectory(child.getAbsolutePath())
+                        && visited.add(child.getAbsolutePath())) {
+                    hot.add(child);
+                }
+            }
+        }
+        if (!hot.isEmpty()) {
+            scanFrom(hot, visited, out, listener);
+            if (cancelled.get() || Thread.currentThread().isInterrupted()) {
+                return;
+            }
+            final List<FileEntry> partial = out;
+            main.post(new Runnable() {
+                @Override
+                public void run() {
+                    listener.onPartial(new ArrayList<>(partial));
+                }
+            });
+        }
+        Deque<File> queue = new ArrayDeque<>();
         for (StorageRoots.Root root : roots) {
             if (root.dir != null && root.dir.exists() && visited.add(root.dir.getAbsolutePath())) {
                 queue.add(root.dir);
             }
         }
+        // 阶段二：全盘补扫（visited 已含阶段一路径，文件也按 path 去重，不会重复入列）
+        scanFrom(queue, visited, out, listener);
+    }
+
+    /** 从给定队列起 BFS，直到队列扫空（阶段一/阶段二共用） */
+    private void scanFrom(Deque<File> queue, Set<String> visited, List<FileEntry> out, Listener listener) {
         long lastPost = 0;
         String currentDir = "";
         while (!queue.isEmpty()) {
@@ -127,7 +181,6 @@ public final class FileIndexer {
                 String name = child.getName();
                 boolean isDir = isDirectory(child);
                 if (isDir && name.startsWith(".")) {
-                    // 隐藏目录不扫，避免把缓存与回收站吞进索引；隐藏文件保留，由筛选层决定是否显示
                     continue;
                 }
                 if (isDir) {
@@ -139,8 +192,10 @@ public final class FileIndexer {
                     }
                     out.add(new FileEntry(name, child.getAbsolutePath(), true, 0, child.lastModified()));
                 } else {
-                    out.add(new FileEntry(name, child.getAbsolutePath(), false,
-                            Math.max(0, child.length()), child.lastModified()));
+                    if (visited.add(child.getAbsolutePath())) {
+                        out.add(new FileEntry(name, child.getAbsolutePath(), false,
+                                Math.max(0, child.length()), child.lastModified()));
+                    }
                 }
                 if (out.size() >= MAX_ENTRIES) {
                     truncated = true;

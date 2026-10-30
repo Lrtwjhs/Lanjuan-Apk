@@ -4,6 +4,7 @@ import android.os.Handler;
 import android.os.Looper;
 
 import com.lrtwjhs.lanjuan.core.FileEntry;
+import com.lrtwjhs.lanjuan.core.WatchOps;
 import com.lrtwjhs.lanjuan.core.FileFilterSpec;
 import com.lrtwjhs.lanjuan.core.FileKind;
 import com.lrtwjhs.lanjuan.core.SearchEngine;
@@ -30,7 +31,7 @@ import java.util.Set;
  *
  * Author: 一苇杭之 · Copyright @Lrtwjhs
  */
-public final class IndexStore {
+public final class IndexStore implements IndexWatcher.Host {
 
     public interface Callback {
         void onReady();
@@ -82,6 +83,10 @@ public final class IndexStore {
         return instance;
     }
 
+    /** 索引实时监听器（第一期）：App 存活期间感知外部文件变化，增量更新内存索引 */
+    private IndexWatcher watcher;
+    private boolean watcherStarted;
+
     public boolean isReady() {
         return ready;
     }
@@ -128,6 +133,7 @@ public final class IndexStore {
                         truncated = entries.size() >= FileIndexer.MAX_ENTRIES;
                         ready = true;
                         loading = false;
+                        ensureWatcher(context);
                         main.post(new Runnable() {
                             @Override
                             public void run() {
@@ -206,8 +212,8 @@ public final class IndexStore {
             return;
         }
         final android.content.Context app = context.getApplicationContext();
+        final int generation = ++scanGeneration;
         loading = false;
-        scanGeneration++;
         indexer.start(app, StorageRoots.list(app), new FileIndexer.Listener() {
             @Override
             public void onProgress(int scanned, String currentDir) {
@@ -221,6 +227,28 @@ public final class IndexStore {
             }
 
             @Override
+            public void onPartial(List<FileEntry> partial) {
+                // 渐进式扫描：常用目录（Download/DCIM 等）先扫完，先让搜索和分类可用，
+                // 不等全盘。只生效一次——之后的全量结果会整体替换它。
+                if (partial == null || partial.isEmpty() || ready) {
+                    return;
+                }
+                synchronized (this) {
+                    if (ready || scanGeneration != generation) {
+                        return;
+                    }
+                    entries = new ArrayList<>(partial);
+                    ready = true;
+                }
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        notifyReady();
+                    }
+                });
+            }
+
+            @Override
             public void onFinished(boolean cancelled, boolean truncated, List<FileEntry> result, long costMillis) {
                 if (!cancelled) {
                     // 触顶截断也按完成处理：残缺索引远好过永不就绪。
@@ -230,6 +258,7 @@ public final class IndexStore {
                     ready = true;
                     IndexStore.this.truncated = truncated;
                     persist();
+                    ensureWatcher(context);
                 }
                 if (rescanQueued) {
                     rescanQueued = false;
@@ -318,6 +347,83 @@ public final class IndexStore {
             return false;
         } finally {
             closeQuietly(out);
+        }
+    }
+
+    /** 监听增量：单条目写入（幂等，已存在同路径则刷新元数据；触顶后不再新增） */
+    public void addSingle(java.io.File file) {
+        if (file == null || !ready) {
+            return;
+        }
+        FileEntry entry = entryOf(file);
+        synchronized (this) {
+            List<FileEntry> updated = new ArrayList<>(entries.size() + 1);
+            boolean replaced = false;
+            for (FileEntry e : entries) {
+                if (e.path.equals(entry.path)) {
+                    updated.add(entry);
+                    replaced = true;
+                } else {
+                    updated.add(e);
+                }
+            }
+            if (!replaced && updated.size() < FileIndexer.MAX_ENTRIES) {
+                updated.add(entry);
+            }
+            entries = updated;
+        }
+    }
+
+    private static FileEntry entryOf(java.io.File f) {
+        return new FileEntry(f.getName(), f.getAbsolutePath(), f.isDirectory(),
+                Math.max(0, f.length()), f.lastModified());
+    }
+
+    /** 监听器批次落地：REMOVE 级联删、ADD/ADD_SUBTREE 按实体幂等写入，有变化才落盘 */
+    @Override
+    public void applyWatchOps(List<WatchOps.Op> ops) {
+        if (ops == null || ops.isEmpty() || !ready) {
+            return;
+        }
+        boolean changed = false;
+        for (WatchOps.Op op : ops) {
+            if (op.op == WatchOps.OP_REMOVE) {
+                int before = entries.size();
+                removePath(op.path);
+                changed = changed || entries.size() != before;
+            } else {
+                java.io.File file = new java.io.File(op.path);
+                if (file.exists()) {
+                    addSingle(file);
+                    changed = true;
+                }
+            }
+        }
+        if (changed) {
+            snapshotSavedAt = System.currentTimeMillis();
+            saveSnapshotInBackground();
+        }
+    }
+
+    /** 启动/重建实时监听（快照装载或重扫完成后调用） */
+    private void ensureWatcher(android.content.Context context) {
+        if (watcher == null) {
+            watcher = new IndexWatcher(this);
+        }
+        List<StorageRoots.Root> roots = StorageRoots.list(context);
+        if (!watcherStarted) {
+            watcher.start(context, roots);
+            watcherStarted = true;
+        } else {
+            watcher.refresh(context, roots);
+        }
+    }
+
+    /** 进程退出：摘除全部 watch 并停线程 */
+    public void stopWatcher() {
+        if (watcher != null) {
+            watcher.stop();
+            watcherStarted = false;
         }
     }
 
