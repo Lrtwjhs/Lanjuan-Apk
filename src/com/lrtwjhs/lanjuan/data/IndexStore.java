@@ -528,7 +528,15 @@ public final class IndexStore implements IndexWatcher.Host {
     public List<SearchHit> search(SearchQuery query, FileFilterSpec filter, SortSpec sort,
                                   boolean relevanceFirst, int limit, SearchEngine.StreamSink sink,
                                   SearchToken token) {
-        return SearchEngine.search(entries, query, filter, sort, relevanceFirst, limit, sink, token);
+        return SearchEngine.search(entries, query, filter, sort, relevanceFirst, limit, sink, token, null);
+    }
+
+    /** 追加常开权重：只参与相关度同分时的先后，不并入分数 */
+    public List<SearchHit> search(SearchQuery query, FileFilterSpec filter, SortSpec sort,
+                                  boolean relevanceFirst, int limit, SearchEngine.StreamSink sink,
+                                  SearchToken token, SearchEngine.Boost boost) {
+        return SearchEngine.search(entries, query, filter, sort, relevanceFirst, limit,
+                sink, token, boost);
     }
 
     public List<FileEntry> byKind(FileKind kind, FileFilterSpec filter, SortSpec sort, int limit) {

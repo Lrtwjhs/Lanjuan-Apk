@@ -21,6 +21,7 @@ import android.widget.TextView;
 import com.lrtwjhs.lanjuan.R;
 import com.lrtwjhs.lanjuan.core.FileEntry;
 import com.lrtwjhs.lanjuan.core.TypeRegistry;
+import com.lrtwjhs.lanjuan.data.AccessLogStore;
 import com.lrtwjhs.lanjuan.data.IndexStore;
 import com.lrtwjhs.lanjuan.data.ShareProvider;
 
@@ -85,6 +86,8 @@ public final class FileOps {
     }
 
     public static void open(Activity activity, File file) {
+        // 记一笔常开：检索同分时让刚打开过的靠前（不参与相关度分数）
+        AccessLogStore.get(activity).note(file.getAbsolutePath());
         Intent intent = new Intent(Intent.ACTION_VIEW);
         intent.setDataAndType(ShareProvider.uriFor(file), mimeOf(file));
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);

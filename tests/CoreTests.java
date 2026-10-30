@@ -1,3 +1,4 @@
+import com.lrtwjhs.lanjuan.core.AccessLog;
 import com.lrtwjhs.lanjuan.core.FileEntry;
 import com.lrtwjhs.lanjuan.core.FileFilterSpec;
 import com.lrtwjhs.lanjuan.core.FileKind;
@@ -57,6 +58,7 @@ public class CoreTests {
         testWatchOps();
         testIndexBatch();
         testSearchToken();
+        testAccessLog();
         testMediaDiff();
         testStreamingSearch();
         testPinyinFull();
@@ -770,7 +772,7 @@ public class CoreTests {
         SearchQuery query = SearchQuery.smart("abc");
 
         List<SearchHit> full = SearchEngine.search(source, query, new FileFilterSpec(), SortSpec.DEFAULT,
-                true, 0, null, null);
+                true, 0, null, null, null);
         eq("不取消时全量命中 2 万", 20000, full.size());
 
         // 首次外抛即取消：剩余扫描应在 512 条的检查点内中止
@@ -782,22 +784,97 @@ public class CoreTests {
                     public void onPartial(List<SearchHit> snapshot, int total) {
                         token.cancel();
                     }
-                }, token);
+                }, token, null);
         check("令牌已取消", token.isStale());
         check("取消后提前退场（命中 " + partial.size() + " / 20000）", partial.size() < 20000);
         check("取消后已收集到命中", partial.size() > 0);
 
         // 进来前就作废：一条都不该扫
         List<SearchHit> none = SearchEngine.search(source, query, new FileFilterSpec(), SortSpec.DEFAULT,
-                true, 0, null, token);
+                true, 0, null, token, null);
         eq("过期令牌直接返回空", 0, none.size());
 
         // 未取消的令牌不影响结果
         SearchToken fresh = new SearchToken();
         eq("新鲜令牌结果与不传一致", 20000, SearchEngine.search(source, query, new FileFilterSpec(),
-                SortSpec.DEFAULT, true, 0, null, fresh).size());
+                SortSpec.DEFAULT, true, 0, null, fresh, null).size());
 
         check("检查步长为正", SearchEngine.TOKEN_CHECK_EVERY > 0);
+    }
+
+    // ---------------- 常开文件加权（AccessLog） ----------------
+
+    /** 记录次数/新近度，以及「只影响同分、绝不跨档」这条硬约束 */
+    private static void testAccessLog() {
+        long now = 1_700_000_000_000L;
+        long day = 24L * 60 * 60 * 1000;
+
+        AccessLog log = new AccessLog();
+        log.note("/t/a.txt", now);
+        eq("记录后 size=1", 1, log.size());
+        eq("未记录路径权重为 0", 0, log.weight("/t/none.txt", now));
+        check("刚打开权重 > 0", log.weight("/t/a.txt", now) > 0);
+
+        // 次数主导
+        log.note("/t/b.txt", now - 60_000);
+        log.note("/t/b.txt", now - 60_000);
+        log.note("/t/b.txt", now - 60_000);
+        check("同新近下打开 3 次 > 打开 1 次", log.weight("/t/b.txt", now) > log.weight("/t/a.txt", now));
+
+        // 次数相同则新近者靠前
+        AccessLog fresh = new AccessLog();
+        fresh.note("/t/old.txt", now - 20 * day);
+        fresh.note("/t/new.txt", now - 60_000);
+        check("次数相同则新的靠前", fresh.weight("/t/new.txt", now) > fresh.weight("/t/old.txt", now));
+
+        // 容量上限：超出淘汰最旧
+        AccessLog capped = new AccessLog();
+        for (int i = 0; i < AccessLog.MAX_ENTRIES + 20; i++) {
+            capped.note("/t/cap" + i + ".txt", now + i);
+        }
+        eq("容量上限", AccessLog.MAX_ENTRIES, capped.size());
+        eq("最旧的被淘汰", 0, capped.weight("/t/cap0.txt", now + 5000));
+
+        // 序列化往返
+        AccessLog roundTrip = new AccessLog();
+        roundTrip.fromText(log.toText());
+        eq("往返条数一致", log.size(), roundTrip.size());
+        eq("往返权重一致", log.weight("/t/b.txt", now), roundTrip.weight("/t/b.txt", now));
+
+        // 坏行跳过，不因一行损坏丢掉整份
+        AccessLog broken = new AccessLog();
+        broken.fromText("garbage\n\n/t/x.txt\tabc\t1\n/t/y.txt\t123\t2\n");
+        eq("坏行跳过、好行留下", 1, broken.size());
+        check("好行可读", broken.weight("/t/y.txt", 123) > 0);
+
+        // 核心约束：boost 只在同分时决定先后，绝不把低档顶到高档之上
+        List<FileEntry> source = new ArrayList<>();
+        source.add(new FileEntry("x1abc.txt", "/t/x1abc.txt", false, 1, 1));
+        source.add(new FileEntry("x2abc.txt", "/t/x2abc.txt", false, 1, 1));
+        source.add(new FileEntry("abc.txt", "/t/abc.txt", false, 1, 2));
+        SearchQuery query = SearchQuery.smart("abc");
+
+        final AccessLog weights = new AccessLog();
+        for (int i = 0; i < 5; i++) {
+            weights.note("/t/x1abc.txt", now);
+        }
+        SearchEngine.Boost boost = new SearchEngine.Boost() {
+            @Override
+            public int weightOf(String path) {
+                return weights.weight(path, now);
+            }
+        };
+        List<SearchHit> hits = SearchEngine.search(source, query, new FileFilterSpec(),
+                SortSpec.DEFAULT, true, 0, null, null, boost);
+        List<SearchHit> plain = SearchEngine.search(source, query, new FileFilterSpec(),
+                SortSpec.DEFAULT, true, 0, null, null, null);
+        eq("同分时打开过的排前（x1abc）", "/t/x1abc.txt", hits.get(1).entry.path);
+        eq("高权重不跨档：前缀命中仍第一", "/t/abc.txt", hits.get(0).entry.path);
+        eq("加权不改分数（abc）", scoreOf(plain, "/t/abc.txt"), scoreOf(hits, "/t/abc.txt"));
+        eq("加权不改分数（x1abc）", scoreOf(plain, "/t/x1abc.txt"), scoreOf(hits, "/t/x1abc.txt"));
+        check("加权条目 boost > 0", boostOf(hits, "/t/x1abc.txt") > 0);
+        eq("不传 boost 命中数一致", hits.size(), plain.size());
+        eq("不带 boost 时权重字段为 0", 0, boostOf(plain, "/t/x1abc.txt"));
     }
 
     /** 旧实现语义的逐条模拟：removePath 级联 + addSingle 同路径替换与上限 */
@@ -876,6 +953,24 @@ public class CoreTests {
             }
         }
         return null;
+    }
+
+    private static int scoreOf(List<SearchHit> hits, String path) {
+        for (SearchHit hit : hits) {
+            if (hit.entry.path.equals(path)) {
+                return hit.score;
+            }
+        }
+        return -1;
+    }
+
+    private static int boostOf(List<SearchHit> hits, String path) {
+        for (SearchHit hit : hits) {
+            if (hit.entry.path.equals(path)) {
+                return hit.boost;
+            }
+        }
+        return -1;
     }
 
     private static List<FileEntry> entries() {

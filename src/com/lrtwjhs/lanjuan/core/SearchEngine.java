@@ -24,6 +24,14 @@ public final class SearchEngine {
         void onPartial(List<SearchHit> snapshot, int total);
     }
 
+    /**
+     * 常开文件权重：只用于相关度 <b>同分</b> 时的先后，不并入 score。
+     * 回调在检索线程上，实现须无锁或轻量。
+     */
+    public interface Boost {
+        int weightOf(String path);
+    }
+
     /** 每攒多少条命中考虑外抛一次 */
     private static final int PARTIAL_BATCH = 200;
     /** 两次外抛的最小间隔（毫秒）：扫描很快时避免高频回调把 UI 线程刷爆 */
@@ -34,7 +42,7 @@ public final class SearchEngine {
     public static List<SearchHit> search(List<FileEntry> source, SearchQuery query,
                                          FileFilterSpec filter, SortSpec sort,
                                          boolean relevanceFirst, int limit) {
-        return search(source, query, filter, sort, relevanceFirst, limit, null, null);
+        return search(source, query, filter, sort, relevanceFirst, limit, null, null, null);
     }
 
     /**
@@ -44,17 +52,17 @@ public final class SearchEngine {
     public static List<SearchHit> search(List<FileEntry> source, SearchQuery query,
                                          FileFilterSpec filter, SortSpec sort,
                                          boolean relevanceFirst, int limit, StreamSink sink) {
-        return search(source, query, filter, sort, relevanceFirst, limit, sink, null);
+        return search(source, query, filter, sort, relevanceFirst, limit, sink, null, null);
     }
 
     /**
-     * 带取消令牌的检索。令牌在扫描途中被取消时立即返回已收集的命中（部分、未排序），
-     * 调用方须按自身 generation 丢弃这份结果，不得上屏。
+     * 带取消令牌与常开加权的检索。令牌在扫描途中被取消时立即返回已收集的命中
+     * （部分、未排序），调用方须按自身 generation 丢弃；boost 只参与同分次序。
      */
     public static List<SearchHit> search(List<FileEntry> source, SearchQuery query,
                                          FileFilterSpec filter, SortSpec sort,
                                          boolean relevanceFirst, int limit, StreamSink sink,
-                                         SearchToken token) {
+                                         SearchToken token, Boost boost) {
         List<SearchHit> hits = new ArrayList<>();
         if (source == null || source.isEmpty()) {
             return hits;
@@ -79,6 +87,14 @@ public final class SearchEngine {
             }
             SearchHit hit = SearchMatcher.match(query, entry);
             if (hit != null) {
+                // 常开权重只挂在命中项上，未命中的条目不做一次 Map 查询
+                if (boost != null) {
+                    int weight = boost.weightOf(entry.path);
+                    if (weight != 0) {
+                        hit = new SearchHit(hit.entry, hit.score, hit.ranges,
+                                hit.viaPinyin, hit.viaPath, weight);
+                    }
+                }
                 hits.add(hit);
                 if (sink != null && hits.size() >= nextPartialAt
                         && System.currentTimeMillis() - lastPostAt >= PARTIAL_GAP_MS) {
@@ -99,6 +115,11 @@ public final class SearchEngine {
                 @Override
                 public int compare(SearchHit a, SearchHit b) {
                     int cmp = Integer.compare(b.score, a.score);
+                    if (cmp != 0) {
+                        return cmp;
+                    }
+                    // 同分才看常开权重：刚打开过的排前面，但绝不越到更高档位之上
+                    cmp = Integer.compare(b.boost, a.boost);
                     if (cmp != 0) {
                         return cmp;
                     }

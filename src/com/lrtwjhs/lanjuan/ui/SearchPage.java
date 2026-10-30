@@ -37,6 +37,7 @@ import com.lrtwjhs.lanjuan.core.SearchHit;
 import com.lrtwjhs.lanjuan.core.SearchQuery;
 import com.lrtwjhs.lanjuan.core.SearchToken;
 import com.lrtwjhs.lanjuan.core.SortSpec;
+import com.lrtwjhs.lanjuan.data.AccessLogStore;
 import com.lrtwjhs.lanjuan.data.IndexStore;
 
 import java.io.File;
@@ -534,7 +535,7 @@ public final class SearchPage {
                                         }
                                     });
                                 }
-                            }, token);
+                            }, token, AccessLogStore.get(activity).boostAt(startedAt));
                 } catch (Throwable error) {
                     // 正则回溯爆栈、OOM 等：必须在此复位 searching，
                     // 否则后续每次查询都卡在 searching==true 的分支直接返回，搜索页永久「检索中…」
