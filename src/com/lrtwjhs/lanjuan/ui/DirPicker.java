@@ -619,13 +619,18 @@ public final class DirPicker {
                     @Override
                     public boolean onInput(String text) {
                         String name = text.trim();
-                        if (name.isEmpty() || name.indexOf('/') >= 0) {
-                            Ui.toast(activity, "名称无效");
+                        // 与文件页的新建文件夹同一套校验，两处入口的提示不各说一套
+                        if (name.isEmpty()) {
+                            Ui.toast(activity, "名称不能为空");
+                            return false;
+                        }
+                        if (name.indexOf('/') >= 0 || name.indexOf('\\') >= 0) {
+                            Ui.toast(activity, "名称不能包含斜杠");
                             return false;
                         }
                         File target = new File(current, name);
                         if (target.exists()) {
-                            // 与文件页的新建文件夹同一套文案：同一目录下文件与文件夹共用一个名字空间
+                            // 同一目录下文件与文件夹共用一个名字空间，判重同样拦全部同名项
                             Ui.toast(activity, FileOps.nameTakenTip(target, false, false));
                             return false;
                         }
