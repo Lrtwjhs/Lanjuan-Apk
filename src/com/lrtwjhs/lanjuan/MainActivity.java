@@ -485,6 +485,9 @@ public class MainActivity extends Activity {
             tab = TAB_FILES;
         }
         currentTab = tab;
+        // 索引会在运行中增量变化（监听热目录、后台补扫），统计行不能只在冷启动算一次，
+        // 否则用户看着「已收录 38 项」而实际已经上千条，容易误判成索引坏了
+        updateStorageSummary();
         if (safPage != null) {
             safPage.hide();
         }
@@ -779,6 +782,10 @@ public class MainActivity extends Activity {
     }
 
     private void updateStorageSummary() {
+        if (storageLegend == null) {
+            // selectTab 在视图装配完成前也可能被调用，此时还没有统计行可写
+            return;
+        }
         if (!hasPermission()) {
             storageLegend.setText(R.string.storage_no_permission);
             return;
