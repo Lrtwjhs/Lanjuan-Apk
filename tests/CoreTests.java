@@ -10,8 +10,10 @@ import com.lrtwjhs.lanjuan.core.SearchMatcher;
 import com.lrtwjhs.lanjuan.core.SearchQuery;
 import com.lrtwjhs.lanjuan.core.SortSpec;
 import com.lrtwjhs.lanjuan.core.TypeRegistry;
+import com.lrtwjhs.lanjuan.core.TransferPlan;
 import com.lrtwjhs.lanjuan.util.Format;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
@@ -41,6 +43,7 @@ public class CoreTests {
         testHighlight();
         testSearchEngine();
         testIndexCodec();
+        testTransferPlan();
         testPerformance();
 
         System.out.println();
@@ -337,8 +340,86 @@ public class CoreTests {
         }
     }
 
-    private static void testPerformance() {
-        List<FileEntry> big = new ArrayList<>();
+    /**
+     * 复制 / 移动预检：两种重名都要算，已在目标目录与自嵌套要剔除。
+     * 判重按「完整名字」且不区分大小写——与内部存储的实际行为一致。
+     */
+    private static void testTransferPlan() {
+        File root = null;
+        try {
+            root = File.createTempFile("lanjuan-plan", "");
+            root.delete();
+            root.mkdirs();
+            File src = dir(root, "src");
+            File src2 = dir(root, "src2");
+            File dst = dir(root, "dst");
+            File nowhere = new File(root, "nowhere");
+
+            File a = file(src, "T_a.txt");
+            File b = file(src, "T_b.txt");
+            File bDup = file(src2, "T_b.txt");
+            file(dst, "T_a.txt");
+
+            List<File> clash = TransferPlan.conflicts(Arrays.asList(a, b), dst);
+            check("预检：撞目标目录已有同名 —— 只算它",
+                    clash.size() == 1 && clash.get(0).equals(a));
+
+            clash = TransferPlan.conflicts(Arrays.asList(b, bDup), nowhere);
+            check("预检：选中项彼此同名 —— 第 2 项算冲突",
+                    clash.size() == 1 && clash.get(0).equals(bDup));
+
+            check("预检：都不重名 —— 空",
+                    TransferPlan.conflicts(Arrays.asList(a, b), nowhere).isEmpty());
+
+            File inside = file(dst, "T_in.txt");
+            check("预检：源已在目标目录 —— 不进入流程",
+                    TransferPlan.workable(Arrays.asList(inside, a), dst).size() == 1);
+
+            check("预检：目标落在源自身内部 —— 不进入流程",
+                    TransferPlan.workable(Arrays.asList(src), src).isEmpty());
+
+            // 文件系统规则：同一目录下按完整名字比较，文件夹 abc 与文件 abc 撞，与 abc.txt 不撞
+            dir(dst, "abc");
+            check("预检：文件夹 abc 与文件 abc.txt 不冲突",
+                    TransferPlan.conflicts(Arrays.asList(file(src, "abc.txt")), dst).isEmpty());
+            check("预检：文件夹 abc 与同名文件夹冲突",
+                    TransferPlan.conflicts(Arrays.asList(dir(src, "abc")), dst).size() == 1);
+        } catch (Exception e) {
+            check("预检：临时目录异常 " + e, false);
+        } finally {
+            rmTree(root);
+        }
+    }
+
+    private static File dir(File parent, String name) {
+        File f = new File(parent, name);
+        //noinspection ResultOfMethodCallIgnored
+        f.mkdirs();
+        return f;
+    }
+
+    private static File file(File parent, String name) throws Exception {
+        File f = new File(parent, name);
+        //noinspection ResultOfMethodCallIgnored
+        f.createNewFile();
+        return f;
+    }
+
+    private static void rmTree(File target) {
+        if (target == null || !target.exists()) {
+            return;
+        }
+        File[] children = target.listFiles();
+        if (children != null) {
+            for (File child : children) {
+                rmTree(child);
+            }
+        }
+        //noinspection ResultOfMethodCallIgnored
+        target.delete();
+    }
+
+    private static void testPerformance() {        List<FileEntry> big = new ArrayList<>();
         for (int i = 0; i < 30000; i++) {
             big.add(new FileEntry("photo_" + i + ".jpg", "/sdcard/DCIM/photo_" + i + ".jpg",
                     false, i * 100L, 1_700_000_000_000L + i));

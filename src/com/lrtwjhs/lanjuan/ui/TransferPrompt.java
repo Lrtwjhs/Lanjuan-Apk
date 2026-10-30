@@ -135,6 +135,7 @@ public final class TransferPrompt {
         card.addView(actions, actionsParams);
 
         boolean canSkip = bad > 0 && bad < total;
+        int slot = 0;
         actions.addView(pill(activity, bad > 0 ? "继续" : "确认", true, false,
                 new View.OnClickListener() {
                     @Override
@@ -142,7 +143,7 @@ public final class TransferPrompt {
                         dialog.dismiss();
                         callback.onConfirmed(new ArrayList<>(sources));
                     }
-                }), weight());
+                }), weight(slot++ == 0));
         if (canSkip) {
             actions.addView(pill(activity, "跳过", false, false, new View.OnClickListener() {
                 @Override
@@ -152,14 +153,14 @@ public final class TransferPrompt {
                     keep.removeAll(clash);
                     callback.onConfirmed(keep);
                 }
-            }), weight());
+            }), weight(slot++ == 0));
         }
         actions.addView(pill(activity, "取消", false, true, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 dialog.dismiss();
             }
-        }), weight());
+        }), weight(slot == 0));
 
         dialog.show();
         Window shown = dialog.getWindow();
@@ -326,11 +327,11 @@ public final class TransferPrompt {
         return button;
     }
 
-    private static LinearLayout.LayoutParams weight() {
+    /** 等宽按钮：首枚贴左、其余左侧留 11dp，尾部不留白，整行正好齐卡片内边距 */
+    private static LinearLayout.LayoutParams weight(boolean first) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-        lp.leftMargin = 11;
-        lp.rightMargin = 11;
+        lp.leftMargin = first ? 0 : 11;
         return lp;
     }
 

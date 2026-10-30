@@ -30,10 +30,8 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 
 /**
  * 文件操作：打开、分享、重命名、删除、新建文件夹、复制与移动。
@@ -432,9 +430,7 @@ public final class FileOps {
 
     /** child 是否位于 parent 之中（含同一路径） */
     public static boolean isInside(File child, File parent) {
-        String childPath = child.getAbsolutePath();
-        String parentPath = parent.getAbsolutePath();
-        return childPath.equals(parentPath) || childPath.startsWith(parentPath + "/");
+        return com.lrtwjhs.lanjuan.core.TransferPlan.isInside(child, parent);
     }
 
     /**
@@ -457,18 +453,7 @@ public final class FileOps {
             Ui.toast(activity, "目标目录不可用");
             return;
         }
-        final String targetPath = targetDir.getAbsolutePath();
-        final List<File> work = new ArrayList<>();
-        for (File source : sources) {
-            File parent = source.getParentFile();
-            if (parent != null && parent.getAbsolutePath().equals(targetPath)) {
-                continue;
-            }
-            if (source.isDirectory() && isInside(targetDir, source)) {
-                continue;
-            }
-            work.add(source);
-        }
+        final List<File> work = com.lrtwjhs.lanjuan.core.TransferPlan.workable(sources, targetDir);
         if (work.isEmpty()) {
             Ui.toast(activity, move ? "所选项目已在目标目录中" : "目标目录与源目录相同");
             return;
@@ -476,15 +461,8 @@ public final class FileOps {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                final List<File> clash = new ArrayList<>();
-                Set<String> seen = new HashSet<>();
-                for (File source : work) {
-                    String key = source.getName().toLowerCase(Locale.US);
-                    // 两种重名都算：撞目标目录里已有的、以及选中项彼此同名（第 2 个会变成 (1)）
-                    if (!seen.add(key) || new File(targetDir, source.getName()).exists()) {
-                        clash.add(source);
-                    }
-                }
+                final List<File> clash = com.lrtwjhs.lanjuan.core.TransferPlan
+                        .conflicts(work, targetDir);
                 activity.runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
