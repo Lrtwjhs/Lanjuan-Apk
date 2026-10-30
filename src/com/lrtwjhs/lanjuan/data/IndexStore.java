@@ -82,6 +82,15 @@ public final class IndexStore implements IndexWatcher.Host {
      * 进程半路被杀最多丢掉本次新增，不会把整盘索引换成残缺版本。
      */
     private volatile boolean partialIndex = false;
+    /**
+     * 上一次「完整扫描」的结果与条数，用作骤减判定的基准。
+     *
+     * <p>不能拿 {@code entries.size()} 当基准：{@code onPartial} 会先把 entries 换成
+     * 阶段一那几十条，再来的 {@code onFinished} 一看「现在才 18 条」，骤减保护就失效了。
+     * 基准必须是上次真正扫全时的规模。
+     */
+    private volatile List<FileEntry> lastComplete = Collections.emptyList();
+    private volatile int lastCompleteCount = 0;
     /** 骤减保护是否已经重扫过一次：只重试一次，避免「每次骤减都重扫」的死循环 */
     private boolean shrinkRetryDone = false;
     private volatile boolean loading = false;
@@ -165,6 +174,9 @@ public final class IndexStore implements IndexWatcher.Host {
                         snapshotSavedAt = snapshot.savedAt;
                         // 快照不记录截断标志，按条目数还原，保证冷启动后界面提示一致
                         truncated = entries.size() >= FileIndexer.MAX_ENTRIES;
+                        // 快照即上一次完整扫描的成果，作为骤减判定基准
+                        lastComplete = entries;
+                        lastCompleteCount = entries.size();
                         ready = true;
                         loading = false;
                         ensureWatcher(context);
@@ -294,7 +306,8 @@ public final class IndexStore implements IndexWatcher.Host {
             @Override
             public void onFinished(boolean cancelled, boolean truncated, List<FileEntry> result, long costMillis) {
                 android.util.Log.i("LanjuanIndex", "onFinished n=" + (result == null ? -1 : result.size())
-                        + " prev=" + entries.size() + " cancelled=" + cancelled + " cost=" + costMillis);
+                        + " baseline=" + lastCompleteCount + " live=" + entries.size()
+                        + " cancelled=" + cancelled + " cost=" + costMillis);
                 // 旧扫描的回调晚到时不作数，别拿过期结果覆盖新扫描
                 if (scanGeneration != generation) {
                     android.util.Log.i("LanjuanIndex", "onFinished ignored: stale generation");
@@ -304,14 +317,17 @@ public final class IndexStore implements IndexWatcher.Host {
                     // 结果骤减保护：目录读取偶发失败（系统媒体扫描、权限抖动）时 listFiles 会返回
                     // null，扫描静默少收一大截却仍以「未取消」收尾，一次就把可用索引换成残缺版。
                     // 这种数量级的缩水不可能是用户真的删了文件，保留旧索引并重扫一次。
-                    final int prev = entries.size();
+                    final int prev = lastCompleteCount;
                     final boolean shrank = prev >= SHRINK_GUARD_MIN
                             && (result == null || result.size() < prev / 3);
                     if (shrank && !shrinkRetryDone) {
                         shrinkRetryDone = true;
                         android.util.Log.w("LanjuanIndex", "shrink guard: keep " + prev
                                 + ", drop scan result " + (result == null ? -1 : result.size()));
-                        // 索引器此刻 running 已复位，下一次 startScan 能立刻起跑
+                        // 内存可能已被 onPartial 换成残缺列表，回滚到上一次完整索引，
+                        // 否则界面会一直显示那几十条
+                        entries = lastComplete;
+                        partialIndex = false;
                         startScan(context);
                         return;
                     }
@@ -319,6 +335,8 @@ public final class IndexStore implements IndexWatcher.Host {
                     // 触顶截断也按完成处理：残缺索引远好过永不就绪。
                     // 若把截断当取消，ready 永远为假，搜索页会永久停在「正在索引编目」。
                     entries = result;
+                    lastComplete = result;
+                    lastCompleteCount = result == null ? 0 : result.size();
                     // 全盘扫描完成，索引才是完整可落盘的
                     partialIndex = false;
                     snapshotSavedAt = System.currentTimeMillis();

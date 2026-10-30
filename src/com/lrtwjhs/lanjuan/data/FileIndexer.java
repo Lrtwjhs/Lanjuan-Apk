@@ -57,6 +57,10 @@ public final class FileIndexer {
     private volatile boolean running;
     /** 条目数触顶时置真：结果可用但不完整，需单独向上层标记（不能与 cancelled 混为一谈） */
     private volatile boolean truncated;
+    /** 本轮扫描里 listFiles 返回 null / 抛异常的目录数，用于判断结果是否因读取失败而残缺 */
+    private volatile int nullDirCount;
+    /** 扫描轮次：每 start 一次自增，用于识别「本轮结果是否已经作废」 */
+    private volatile int scanSeq;
 
     public boolean running() {
         return running;
@@ -74,8 +78,10 @@ public final class FileIndexer {
             return;
         }
         running = true;
+        final int myScan = ++scanSeq;
         cancelled.set(false);
         truncated = false;
+        nullDirCount = 0;
         final long startedAt = System.currentTimeMillis();
         worker = new Thread(new Runnable() {
             @Override
@@ -88,14 +94,24 @@ public final class FileIndexer {
                     // 任何扫描异常都不应导致界面崩溃；但要留证，否则「扫了一半」会被当成扫完了
                     failure = t;
                 }
-                final boolean wasCancelled = cancelled.get();
+                // 判定本轮结果是否作废。只看 cancelled 是不够的：cancel() 后若紧接一次
+                // start()，cancelled 会被复位成 false，而旧线程此时已经因 interrupt 在
+                // scan() 里提前 return——那份「扫了一半」的结果就会被误认成「扫完了」，
+                // 一路覆盖并落盘成残缺索引（真机实测 1041 项塌成 18 项就是这个原因）。
+                // 因此叠加两项：本轮编号是否已被新一轮顶掉、线程是否被中断过。
+                final boolean staleRound = myScan != scanSeq;
+                final boolean interrupted = Thread.currentThread().isInterrupted();
+                final boolean wasCancelled = cancelled.get() || staleRound || interrupted;
                 final boolean wasTruncated = truncated;
                 final List<FileEntry> result = entries;
                 final long cost = System.currentTimeMillis() - startedAt;
                 running = false;
                 android.util.Log.i("LanjuanIndex", "scan done: n=" + result.size()
-                        + " cancelled=" + wasCancelled + " truncated=" + wasTruncated
-                        + " interrupted=" + Thread.currentThread().isInterrupted()
+                        + " cancelled=" + wasCancelled
+                        + " (flag=" + cancelled.get() + " stale=" + staleRound
+                        + " interrupted=" + interrupted + ")"
+                        + " truncated=" + wasTruncated
+                        + " nullDirs=" + nullDirCount
                         + " failure=" + (failure == null ? "none" : failure.toString())
                         + " cost=" + cost + "ms");
                 main.post(new Runnable() {
@@ -181,9 +197,16 @@ public final class FileIndexer {
             try {
                 children = dir.listFiles();
             } catch (Exception e) {
+                nullDirCount++;
                 continue;
             }
             if (children == null) {
+                // 读不到目录内容：权限抖动或系统媒体扫描占用。这类「静默少收」会让整棵
+                // 子树凭空消失，必须计数上报，否则与「扫完了」在外部无法区分。
+                nullDirCount++;
+                if (nullDirCount <= 5) {
+                    android.util.Log.w("LanjuanIndex", "listFiles null: " + currentDir);
+                }
                 continue;
             }
             for (File child : children) {
