@@ -16,6 +16,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.lrtwjhs.lanjuan.BuildInfo;
+import com.lrtwjhs.lanjuan.data.AccessLogStore;
 import com.lrtwjhs.lanjuan.data.RescanJobService;
 import com.lrtwjhs.lanjuan.core.FileKind;
 import com.lrtwjhs.lanjuan.core.TypeRegistry;
@@ -265,8 +266,17 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onStop() {
+        // 常开记录按 30 秒节流落盘，切后台时补写最后一笔；onDestroy 不保证被调用，
+        // 只挂那里会让「打开文件后立刻退出」丢记录
+        AccessLogStore.get(this).flush();
+        super.onStop();
+    }
+
+    @Override
     protected void onDestroy() {
         // 摘除索引 watch 与监听线程；进程存活期的外部变化感知随进程结束自然终止
+        AccessLogStore.get(this).flush();
         store.stopWatcher();
         super.onDestroy();
     }
