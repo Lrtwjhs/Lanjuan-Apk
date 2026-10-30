@@ -25,6 +25,7 @@ import com.lrtwjhs.lanjuan.core.SearchHit;
 import com.lrtwjhs.lanjuan.core.TypeRegistry;
 import com.lrtwjhs.lanjuan.util.Format;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -55,6 +56,8 @@ public final class FileAdapter extends BaseAdapter {
     private LongPressListener longPressListener;
     private final List<FileEntry> entries = new ArrayList<>();
     private final Map<String, SearchHit> hitMap = new HashMap<>();
+    /** 文件夹直接子项数缓存：一次读目录表的结果留着，滚动重建行时不再重复读盘 */
+    private final Map<String, Integer> childCounts = new HashMap<>();
     private final Set<String> selectedPaths = new HashSet<>();
     private boolean selectionMode = false;
     private final int selectionColor;
@@ -114,6 +117,7 @@ public final class FileAdapter extends BaseAdapter {
     public void setEntries(List<FileEntry> data) {
         entries.clear();
         hitMap.clear();
+        childCounts.clear();
         if (data != null) {
             entries.addAll(data);
         }
@@ -125,6 +129,7 @@ public final class FileAdapter extends BaseAdapter {
     public void setHits(List<SearchHit> hits) {
         entries.clear();
         hitMap.clear();
+        childCounts.clear();
         if (hits != null) {
             for (SearchHit hit : hits) {
                 entries.add(hit.entry);
@@ -281,14 +286,20 @@ public final class FileAdapter extends BaseAdapter {
     }
 
     /**
-     * 行内元信息。定案（2026-10-30）：文件夹只给「文件夹 · 相对时间」，网格只给「文件夹」，
-     * 不显示项数、也不显示体积——项数要 listFiles，体积要递归整棵子树，放在滚动列表里
-     * 会把翻页拖垮；这两项统计只归「详细信息」弹窗（见 FileInfo）。
+     * 行内元信息。定案（2026-10-30）：文件夹给「文件夹 · N 项 · 相对时间」（网格只写「文件夹」），
+     * 不给体积——项数只读一次目录表、不递归，体积要递归整棵子树，放进滚动列表会把翻页拖垮；
+     * 体积只在「详细信息」弹窗里按需算（见 FileInfo）。N 项 = 直接子项数，文件与子文件夹合计。
      */
     private String metaText(FileEntry entry, SearchHit hit) {
         String base;
         if (entry.directory) {
-            base = grid ? "文件夹" : "文件夹 · " + Format.relativeTime(entry.modified, now);
+            if (grid) {
+                base = "文件夹";
+            } else {
+                int n = childCount(entry);
+                String time = Format.relativeTime(entry.modified, now);
+                base = n < 0 ? "文件夹 · " + time : "文件夹 · " + n + " 项 · " + time;
+            }
         } else {
             base = grid
                     ? Format.size(entry.size)
@@ -304,6 +315,23 @@ public final class FileAdapter extends BaseAdapter {
             }
         }
         return base;
+    }
+
+    /**
+     * 文件夹的直接子项数（文件与子文件夹合计，不递归）；读不动返回 -1。
+     *
+     * <p>用 {@code File.list()} 而不是 {@code listFiles()}：只要个数，不必给每个子项建对象。
+     * 结果按路径缓存到适配器换数据为止——滚动时行会被反复重建，不缓存就会反复读盘。
+     */
+    private int childCount(FileEntry entry) {
+        Integer cached = childCounts.get(entry.path);
+        if (cached != null) {
+            return cached;
+        }
+        String[] names = new File(entry.path).list();
+        int count = names == null ? -1 : names.length;
+        childCounts.put(entry.path, count);
+        return count;
     }
 
     private SpannableString highlight(String name, List<int[]> ranges) {
