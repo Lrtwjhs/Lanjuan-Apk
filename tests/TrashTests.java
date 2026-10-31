@@ -789,6 +789,8 @@ public final class TrashTests {
             check(new File(trashDir(internal), freshKey).exists(), "未过期文件保留在回收站");
             check(ctx.trashStore.containsKey("broken"), "损坏记录保留");
             check(orphan.exists(), "孤儿不动（无记录不参与清理）");
+            check(Ui.toasted("回收站已自动删除 1 项超过 60 天的文件"), "自动清理后一条汇总提示");
+            check(!new File(internal, ".lanjuan_txn").exists(), "清理后暂存区不残留");
 
             // 卷拔出的过期记录保留
             setRoots(true, true);
@@ -814,6 +816,7 @@ public final class TrashTests {
             //noinspection ResultOfMethodCallIgnored
             FileOps.deleteTree(new File(trashDir(internal), ghostKey)); // 模拟被外部清掉
             check(!new File(trashDir(internal), ghostKey).exists(), "幽灵用例：实体已不在");
+            Ui.resetToasts();
             Trash.purgeExpired(ctx);
             until("幽灵记录清理", new Callable<Boolean>() {
                 @Override
@@ -822,6 +825,10 @@ public final class TrashTests {
                 }
             });
             check(!ctx.trashStore.containsKey(ghostKey), "卷在但文件没了：过期记录也要摘掉");
+            // 这一轮真正被删的文件只有「卡上.txt」那一个（卡回来了，它的过期项这次才清得掉）；
+            // 幽灵记录只是摘记录、不产生删除，所以条数必须是 1 而不是 2
+            check(Ui.toasted("回收站已自动删除 1 项超过 60 天的文件"), "幽灵记录不计入清理条数");
+            check(!ctx.trashStore.containsKey(sdTrashName), "卡回来补清：过期项与记录一并清掉");
         } finally {
             tearDown();
         }

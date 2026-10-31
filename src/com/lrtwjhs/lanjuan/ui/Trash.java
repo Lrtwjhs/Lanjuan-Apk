@@ -780,6 +780,12 @@ public final class Trash {
     /**
      * 清除超过保留期（60 天）的记录与文件，每次进入前台时调用。
      * 只处理有记录、且带合法删除时间的项：孤儿与损坏记录一律跳过，它们不参与自动清除。
+     *
+     * <p>清理走的是与手动彻底删除同一套两段式事务（{@link #deleteForeverTx}）：先把过期的
+     * 全部改名进暂存区，全都搬得动才真删。自动清理同样是批量删除，一次删不完就不该删一半——
+     * 搬不动就整批退回，记录保持原样，下次进前台再试。
+     *
+     * <p>提示只在真的清掉东西时弹一条汇总（用户 2026-10-31 定：清了才弹一条，没清不吵）。
      */
     public static void purgeExpired(final Activity activity) {
         new Thread(new Runnable() {
@@ -787,8 +793,7 @@ public final class Trash {
             public void run() {
                 long deadline = System.currentTimeMillis() - RETAIN_MILLIS;
                 SharedPreferences sp = prefs(activity);
-                SharedPreferences.Editor editor = sp.edit();
-                boolean changed = false;
+                List<Item> expired = new ArrayList<>();
                 for (java.util.Map.Entry<String, ?> e : sp.getAll().entrySet()) {
                     String[] parts = String.valueOf(e.getValue()).split("\t", -1);
                     if (parts.length < 2) {
@@ -796,30 +801,36 @@ public final class Trash {
                         continue;
                     }
                     long at = parse(parts[1], -1L);
-                    if (at < 0) {
+                    if (at < 0 || at >= deadline) {
                         continue;
                     }
-                    if (at >= deadline) {
-                        continue;
-                    }
+                    Item item = new Item(e.getKey(), parts[0], at);
                     // 用原路径定位卷，而不是「文件存在的那个卷」：卷在、文件已被外部清掉时，
                     // 这条记录同样要摘掉，否则永远过期不掉，每次进前台都白扫一遍
-                    File target = new Item(e.getKey(), parts[0], at).trashFile(activity);
-                    if (target == null) {
+                    if (item.trashFile(activity) == null) {
                         // 卷未挂载：保留，等能访问时再清
                         continue;
                     }
-                    if (target.exists()) {
-                        FileOps.deleteTree(target);
-                    }
-                    if (!target.exists()) {
-                        editor.remove(e.getKey());
-                        changed = true;
-                    }
+                    expired.add(item);
                 }
-                if (changed) {
-                    editor.commit();
+                if (expired.isEmpty()) {
+                    return;
                 }
+                final DeleteOutcome outcome = deleteForeverTx(activity, expired, null);
+                android.util.Log.i("LanjuanTrash", "purge expired n=" + expired.size()
+                        + " deleted=" + outcome.deleted
+                        + (outcome.failure != null ? " failure=" + outcome.failure : ""));
+                if (outcome.deleted <= 0) {
+                    // 一条都没删掉（都是幽灵记录，或整批搬不动已退回）：无事可说
+                    return;
+                }
+                final String message = "回收站已自动删除 " + outcome.deleted + " 项超过 60 天的文件";
+                activity.runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        Ui.toast(activity, message);
+                    }
+                });
             }
         }, "lanjuan-trash-purge").start();
     }
