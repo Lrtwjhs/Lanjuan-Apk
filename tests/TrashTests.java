@@ -122,6 +122,7 @@ public final class TrashTests {
         t.group18_nestedPicks();
         t.group19_noMedia();
         t.group20_badRecordName();
+        t.group21_purgeBatchLimit();
 
         System.out.println("======== 揽卷回收站数据层测试 ========");
         System.out.println("通过 " + passed + " 项，失败 " + FAILURES.size() + " 项");
@@ -1237,6 +1238,84 @@ public final class TrashTests {
                 check(victim.exists(), "回收站外的文件没被删");
                 check(Ui.toasted("删除失败"), "如实报失败，不假装删掉了");
             }
+        } finally {
+            tearDown();
+        }
+    }
+
+    /**
+     * 单次自动清理上限（Trash.PURGE_BATCH = 50）：时钟被拨快时把「一次不可逆全灭」
+     * 变成有节奏的分批，剩下的原样留在回收站等下次进前台继续。
+     */
+    private void group21_purgeBatchLimit() throws Exception {
+        nextGroup("自动清理限流：一次最多 50 项，最老先清，剩余留到下次");
+        setUp();
+        try {
+            long now = System.currentTimeMillis();
+            final int total = 60;
+            File tdir = trashDir(internal);
+            //noinspection ResultOfMethodCallIgnored
+            tdir.mkdirs(); // 直接铺文件、不走 moveTo，回收站目录得自己建
+            String[] names = new String[total];
+            for (int i = 0; i < total; i++) {
+                names[i] = (now - 300000L + i) + "_T_batch" + i + ".txt";
+                fileWrite(new File(tdir, names[i]));
+                // deletedAt 随 i 递增：i 越小越老，i 越大越新
+                ctx.trashStore.put(names[i],
+                        new File(internal, "T_batch" + i + ".txt").getAbsolutePath()
+                                + "\t" + (now - 61L * 86400000L + i));
+            }
+            eq(total, realItems(trashDir(internal)), "限流用例：回收站内 60 项过期文件");
+
+            Ui.resetToasts();
+            CountDownLatch first = new CountDownLatch(1);
+            Trash.purgeExpired(ctx, new Trash.Done() {
+                @Override
+                public void onDone() {
+                    first.countDown();
+                }
+            });
+            await(first, "首轮清理");
+
+            eq(10, realItems(trashDir(internal)), "首轮只清 50 项，剩 10 项");
+            eq(10, ctx.trashStore.size(), "首轮只摘 50 条记录");
+            boolean oldestGone = true;
+            for (int i = 0; i < 50; i++) {
+                if (new File(trashDir(internal), names[i]).exists()) {
+                    oldestGone = false;
+                }
+            }
+            check(oldestGone, "最老先清：前 50 项已删除");
+            boolean newestKept = true;
+            for (int i = 50; i < total; i++) {
+                if (!new File(trashDir(internal), names[i]).exists()) {
+                    newestKept = false;
+                }
+            }
+            check(newestKept, "最老先清：留下的恰是最新 10 项");
+            checkToast("回收站已自动删除 50 项超过 60 天的文件，另有 10 项将于下次自动清理",
+                    "首轮汇总提示带上剩余项数");
+
+            // 第二轮：剩下的 10 项清完，提示不再说「另有」
+            Ui.resetToasts();
+            CountDownLatch second = new CountDownLatch(1);
+            Trash.purgeExpired(ctx, new Trash.Done() {
+                @Override
+                public void onDone() {
+                    second.countDown();
+                }
+            });
+            await(second, "次轮清理");
+            eq(0, realItems(trashDir(internal)), "次轮把剩下 10 项清完");
+            eq(0, ctx.trashStore.size(), "记录全部摘掉");
+            checkToast("回收站已自动删除 10 项超过 60 天的文件", "次轮汇总提示");
+            boolean saidAgain = false;
+            for (String text : Ui.TOASTS) {
+                if (text != null && text.contains("另有")) {
+                    saidAgain = true;
+                }
+            }
+            check(!saidAgain, "已清完的一轮不再提「另有」");
         } finally {
             tearDown();
         }
