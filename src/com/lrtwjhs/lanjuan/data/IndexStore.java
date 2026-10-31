@@ -999,6 +999,28 @@ public final class IndexStore implements IndexWatcher.Host {
         }
     }
 
+    /**
+     * 批量摘除（一次替换，供事务级批量删除收尾用）。
+     *
+     * <p>逐条调 {@link #removePath} 每条都要整表拷一遍，N 项就是 N 次全表复制；
+     * 这里合成一批走 {@link IndexBatch#apply}，且与批量文件操作「一起成功」对应——
+     * 只在整个事务提交后才动索引。
+     */
+    public void removeAll(java.util.Collection<String> paths) {
+        if (paths == null || paths.isEmpty()) {
+            return;
+        }
+        synchronized (this) {
+            List<FileEntry> updated = IndexBatch.apply(entries, new HashSet<>(paths), null,
+                    FileIndexer.MAX_ENTRIES);
+            if (updated != null) {
+                entries = updated;
+                statsSource = null;
+                statsCache = null;
+            }
+        }
+    }
+
     /** 复制或新建成功后把新的子树补录进索引，规则与全盘扫描保持一致 */
     public void addSubtree(File root) {
         if (root == null || !root.exists()) {
@@ -1055,24 +1077,59 @@ public final class IndexStore implements IndexWatcher.Host {
             return;
         }
         synchronized (this) {
-            List<FileEntry> merged = new ArrayList<>(entries.size() + added.size());
-            Set<String> existing = new HashSet<>();
-            for (FileEntry entry : entries) {
-                existing.add(entry.path);
+            mergeAdded(added);
+        }
+    }
+
+    /**
+     * 批量补录多棵子树：整批只做一次合并、一次引用替换。
+     *
+     * <p>逐棵调 {@link #addSubtree} 会成为「一棵一次整表合并」，放回 200 项就是 200 次
+     * 全表扫描；批量放回走这里。
+     */
+    public void addSubtrees(java.util.List<File> roots) {
+        if (roots == null || roots.isEmpty()) {
+            return;
+        }
+        List<FileEntry> collected = new ArrayList<>();
+        for (File root : roots) {
+            if (root == null || !root.exists()) {
+                continue;
+            }
+            if (isDirectory(root)) {
+                // 单棵读不动就少补这棵，剩下的是磁盘上真实存在的文件，不会制造幽灵条目
+                collectSubtree(root, collected);
+            } else {
+                collected.add(entryOf(root, false));
+            }
+        }
+        if (collected.isEmpty()) {
+            return;
+        }
+        synchronized (this) {
+            mergeAdded(collected);
+        }
+    }
+
+    /** 合并新增条目（调用方须持锁）：同路径以新条目为准，条数不变时保持原引用不动 */
+    private void mergeAdded(List<FileEntry> added) {
+        List<FileEntry> merged = new ArrayList<>(entries.size() + added.size());
+        Set<String> existing = new HashSet<>();
+        for (FileEntry entry : entries) {
+            existing.add(entry.path);
+            merged.add(entry);
+        }
+        for (FileEntry entry : added) {
+            if (existing.add(entry.path)) {
                 merged.add(entry);
             }
-            for (FileEntry entry : added) {
-                if (existing.add(entry.path)) {
-                    merged.add(entry);
-                }
-            }
-            if (merged.size() == entries.size()) {
-                return;
-            }
-            entries = merged;
-            statsSource = null;
-            statsCache = null;
         }
+        if (merged.size() == entries.size()) {
+            return;
+        }
+        entries = merged;
+        statsSource = null;
+        statsCache = null;
     }
 
     private static FileEntry entryOf(File file, boolean directory) {

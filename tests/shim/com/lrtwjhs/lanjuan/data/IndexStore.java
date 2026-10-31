@@ -38,6 +38,26 @@ public final class IndexStore {
         addedSubtrees.add(dir.getAbsolutePath());
     }
 
+    /** 批量删除：与逐条 removePath 记到同一份清单，断言不用区分调用方式 */
+    public void removeAll(java.util.Collection<String> paths) {
+        if (paths == null) {
+            return;
+        }
+        for (String path : paths) {
+            removedPaths.add(path);
+        }
+    }
+
+    /** 批量补录：与逐棵 addSubtree 记到同一份清单 */
+    public void addSubtrees(java.util.List<File> dirs) {
+        if (dirs == null) {
+            return;
+        }
+        for (File dir : dirs) {
+            addedSubtrees.add(dir.getAbsolutePath());
+        }
+    }
+
     public void persist() {
         persistCount++;
     }
