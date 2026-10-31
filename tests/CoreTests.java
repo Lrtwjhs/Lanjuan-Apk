@@ -5,6 +5,7 @@ import com.lrtwjhs.lanjuan.core.FileKind;
 import com.lrtwjhs.lanjuan.core.IndexBatch;
 import com.lrtwjhs.lanjuan.core.WatchBudget;
 import com.lrtwjhs.lanjuan.core.WatchOps;
+import com.lrtwjhs.lanjuan.core.WatchPlan;
 import com.lrtwjhs.lanjuan.core.MediaDiff;
 import com.lrtwjhs.lanjuan.core.MoveRestore;
 import com.lrtwjhs.lanjuan.core.NameLimit;
@@ -70,6 +71,7 @@ public class CoreTests {
         testSearchToken();
         testAccessLog();
         testWatchBudget();
+        testWatchPlan();
         testMediaDiff();
         testStreamingSearch();
         testPinyinFull();
@@ -1547,6 +1549,52 @@ public class CoreTests {
 
         budget.clear();
         eq("clear 后为空", 0, budget.size());
+    }
+
+    /**
+     * 监听深度口径：挂到二级目录（DCIM/Camera 这一层）才看得见相机、下载器落到子文件夹的文件，
+     * 但一次解压能造出成千上万个深层目录，来者皆挂会把热目录挤出预算。
+     */
+    private static void testWatchPlan() {
+        eq("常驻深度上限为二级", 2, WatchPlan.MAX_DEPTH);
+
+        // 值得挂：一级与二级热目录
+        check("一级目录可挂", WatchPlan.accept("/storage/emulated/0/DCIM"));
+        check("二级目录可挂", WatchPlan.accept("/storage/emulated/0/DCIM/Camera"));
+        // 不像隐藏段那样被误伤：名字里带点但段首不是点
+        check("段内含点不算隐藏", WatchPlan.accept("/storage/emulated/0/Download/我的.data"));
+        check("Android 下非私有目录可挂", WatchPlan.accept("/storage/emulated/0/Android/database"));
+
+        // 不值得挂：私有、隐藏、内部、根
+        check("Android/data 不挂", !WatchPlan.accept("/storage/emulated/0/Android/data"));
+        check("Android/data 子目录不挂",
+                !WatchPlan.accept("/storage/emulated/0/Android/data/com.tencent.mm"));
+        check("Android/obb 不挂", !WatchPlan.accept("/storage/emulated/0/Android/obb"));
+        check("隐藏目录不挂", !WatchPlan.accept("/storage/emulated/0/DCIM/.thumbnails"));
+        check("内部回收站不挂", !WatchPlan.accept("/storage/emulated/0/.lanjuan_trash"));
+        check("内部暂存区不挂", !WatchPlan.accept("/storage/emulated/0/DCIM/.lanjuan_txn"));
+        check("根路径不挂", !WatchPlan.accept("/"));
+        check("空路径不挂", !WatchPlan.accept(""));
+        check("null 不挂", !WatchPlan.accept(null));
+        // 段边界：/Android/dataX 不是 /Android/data
+        check("私有前缀不误伤", WatchPlan.accept("/storage/emulated/0/Android/dataX"));
+
+        List<String> roots = new ArrayList<>();
+        roots.add("/storage/emulated/0");
+        eq("根自身深度 0", 0, WatchPlan.depthOf("/storage/emulated/0", roots));
+        eq("一级深度 1", 1, WatchPlan.depthOf("/storage/emulated/0/DCIM", roots));
+        eq("二级深度 2", 2, WatchPlan.depthOf("/storage/emulated/0/DCIM/Camera", roots));
+        eq("三级深度 3", 3, WatchPlan.depthOf("/storage/emulated/0/DCIM/Camera/Raw", roots));
+        eq("末尾斜杠不额外计段", 1, WatchPlan.depthOf("/storage/emulated/0/DCIM/", roots));
+        eq("不在根下返回 -1", -1, WatchPlan.depthOf("/data/local/tmp", roots));
+        eq("目录边界不同名不误判", -1, WatchPlan.depthOf("/storage/emulated/0x/DCIM", roots));
+
+        // 多根：外置卡是另一条路径，各自从自己的根算深度
+        roots.add("/storage/ABCD-1234");
+        eq("外置卡一级深度 1", 1, WatchPlan.depthOf("/storage/ABCD-1234/Music", roots));
+        eq("内置根不受外置卡影响", 2,
+                WatchPlan.depthOf("/storage/emulated/0/DCIM/Camera", roots));
+        eq("空根列表返回 -1", -1, WatchPlan.depthOf("/storage/emulated/0/DCIM", new ArrayList<String>()));
     }
 
     /** 旧实现语义的逐条模拟：removePath 级联 + addSingle 同路径替换与上限 */
