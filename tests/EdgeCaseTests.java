@@ -28,6 +28,7 @@ public class EdgeCaseTests {
     public static void main(String[] args) {
         testFold();
         testFoldMapping();
+        testCjkFastPath();
         testUnicodeMatch();
         testHighlightBounds();
         testWildcardGuard();
@@ -99,6 +100,21 @@ public class EdgeCaseTests {
         eq("ß 首字符回映", 4, sharp.mapStart(4));
         eq("ß 次字符回映同一簇", 4, sharp.mapStart(5));
         eq("ß 簇终点", 5, sharp.mapEnd(4));
+    }
+
+    /** 快路径：中文名原样保留、下标一一对应；混入需要折叠的字符时仍走慢路径 */
+    private static void testCjkFastPath() {
+        SearchFold cjk = SearchFold.of("照片_001.JPG");
+        eq("中文名只小写扩展名", "照片_001.jpg", cjk.text);
+        eq("中文名起点一致", 3, cjk.mapStart(3));
+        eq("中文名终点一致", 4, cjk.mapEnd(3));
+
+        eq("中文 + 全角仍折叠", "照片abc.jpg", SearchFold.fold("照片ＡＢＣ.jpg"));
+        eq("中文 + ß 仍折叠", "照片strasse.jpg", SearchFold.fold("照片Straße.jpg"));
+        eq("中文 + NFD 仍合成", "照片é.jpg", SearchFold.fold("照片e\u0301.jpg"));
+        eq("中文 + emoji 原样", "照片😀.jpg", SearchFold.fold("照片😀.jpg"));
+        check("中文名可被半角扩展名命中", hit("照片_001.jpg", "jpg", SearchQuery.Mode.CONTAINS));
+        check("中文名可被大写查询命中", hit("照片_001.jpg", "JPG", SearchQuery.Mode.CONTAINS));
     }
 
     // ---------------- 搜索命中 ----------------
