@@ -472,6 +472,10 @@ public final class Trash {
      */
     public static void restoreAll(final Activity activity, final List<Item> items,
                                   final List<Orphan> orphans, final Done done) {
+        // 放回是整项 renameTo，一项就是一步，所以数字行按顶层项数、用「项」
+        final TransferProgress progress =
+                new TransferProgress(activity, "正在放回原处", false, false);
+        progress.show();
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -479,22 +483,30 @@ public final class Trash {
                 List<File> targets = new ArrayList<>();
                 List<String> dropRecords = new ArrayList<>();
                 String failure = null;
+                final int total = (items == null ? 0 : items.size())
+                        + (orphans == null ? 0 : orphans.size());
+                int processed = 0;
                 if (items != null) {
                     for (Item item : items) {
+                        progress.update(nameOf(item.originalPath), processed, total);
                         failure = restoreOne(activity, item, tx, targets, dropRecords);
                         if (failure != null) {
                             break;
                         }
+                        processed++;
                     }
                 }
                 if (failure == null && orphans != null) {
                     for (Orphan orphan : orphans) {
+                        progress.update(orphan.originalName, processed, total);
                         failure = restoreOrphanNow(orphan, tx, targets);
                         if (failure != null) {
                             break;
                         }
+                        processed++;
                     }
                 }
+                progress.closeOnUi();
                 if (failure != null) {
                     boolean restored = tx.rollback();
                     finish(activity, done, "放回失败：" + failure
@@ -517,6 +529,15 @@ public final class Trash {
                 finish(activity, done, "已放回 " + targets.size() + " 项");
             }
         }, "lanjuan-trash-restore").start();
+    }
+
+    /** 取路径最后一段当显示名：进度框里的「当前项」用它，不带回收站的时间前缀 */
+    private static String nameOf(String path) {
+        if (path == null) {
+            return "";
+        }
+        int cut = path.lastIndexOf('/');
+        return cut >= 0 && cut + 1 < path.length() ? path.substring(cut + 1) : path;
     }
 
     /** @return null 表示成功；否则是失败原因 */

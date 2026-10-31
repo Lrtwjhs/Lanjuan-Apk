@@ -937,6 +937,7 @@ public final class TrashTests {
             check(!c.exists() && !d.exists(), "两项都已离开原位");
             Ui.resetToasts();
             IndexStore.reset();
+            TransferProgress.reset();
             restoreAllAsync(Trash.items(ctx), new ArrayList<Trash.Orphan>(),
                     new CountDownLatch(1), "restoreAll 2 项");
             check(c.exists() && d.exists(), "两项都回到原位");
@@ -944,6 +945,10 @@ public final class TrashTests {
             check(Ui.toasted("已放回 2 项"), "提示汇总放回 2 项");
             eq(Ui.TOASTS.size(), 1, "批量放回只发一条提示");
             eq(IndexStore.get(ctx).addedSubtrees.size(), 2, "索引批量补录 2 条");
+            check(TransferProgress.EVENTS.contains("正在放回原处"), "放回有进度框");
+            check(TransferProgress.lastUpdate() != null, "进度框收到刷新");
+            check(TransferProgress.lastUpdate().endsWith("/2"),
+                    "放回按顶层项数计数（总数 2，不是把子项铺开）");
         } finally {
             tearDown();
         }
