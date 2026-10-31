@@ -63,6 +63,22 @@ public final class IndexStore implements IndexWatcher.Host {
     /** 单棵子树补录的目录数上限，超了同样不硬吃，交给重扫 */
     private static final int MAX_SUBTREE_DIRS = 2000;
 
+    /**
+     * 检索侧的存活校验：索引里可能残留已删条目——常驻监听只到深度 2，更深的目录被外部
+     * 删除时收不到事件；重扫窗口内的事件还可能被 {@code refresh()} 丢掉。
+     * 出结果前对命中的候选逐条 stat 一次，判死的摘掉，脏数据留在索引里等重扫收敛。
+     *
+     * <p>为什么不在 {@link #statistics()} 里也这么做：统计是<b>全库</b>遍历且跑在主线程上，
+     * 几万条逐条 stat 会把首屏拖住；而统计只出数字、不出路径，残留一两条的偏差由重扫收敛，
+     * 不值得为它付全库 stat 的代价。
+     */
+    private static final SearchEngine.Live LIVE = new SearchEngine.Live() {
+        @Override
+        public boolean alive(FileEntry entry) {
+            return new File(entry.path).exists();
+        }
+    };
+
     private static volatile IndexStore instance;
     private static volatile android.content.Context appContext;
 
@@ -940,13 +956,15 @@ public final class IndexStore implements IndexWatcher.Host {
 
     public List<SearchHit> search(SearchQuery query, FileFilterSpec filter, SortSpec sort,
                                   boolean relevanceFirst, int limit) {
-        return SearchEngine.search(entries, query, filter, sort, relevanceFirst, limit);
+        return SearchEngine.search(entries, query, filter, sort, relevanceFirst, limit,
+                null, null, null, LIVE);
     }
 
     /** 流式检索：sink 在执行线程上回调磁盘序快照，最终返回值仍是排序限量后的全量结果 */
     public List<SearchHit> search(SearchQuery query, FileFilterSpec filter, SortSpec sort,
                                   boolean relevanceFirst, int limit, SearchEngine.StreamSink sink) {
-        return SearchEngine.search(entries, query, filter, sort, relevanceFirst, limit, sink);
+        return SearchEngine.search(entries, query, filter, sort, relevanceFirst, limit,
+                sink, null, null, LIVE);
     }
 
     /**
@@ -956,7 +974,8 @@ public final class IndexStore implements IndexWatcher.Host {
     public List<SearchHit> search(SearchQuery query, FileFilterSpec filter, SortSpec sort,
                                   boolean relevanceFirst, int limit, SearchEngine.StreamSink sink,
                                   SearchToken token) {
-        return SearchEngine.search(entries, query, filter, sort, relevanceFirst, limit, sink, token, null);
+        return SearchEngine.search(entries, query, filter, sort, relevanceFirst, limit,
+                sink, token, null, LIVE);
     }
 
     /** 追加常开权重：只参与相关度同分时的先后，不并入分数 */
@@ -964,7 +983,7 @@ public final class IndexStore implements IndexWatcher.Host {
                                   boolean relevanceFirst, int limit, SearchEngine.StreamSink sink,
                                   SearchToken token, SearchEngine.Boost boost) {
         return SearchEngine.search(entries, query, filter, sort, relevanceFirst, limit,
-                sink, token, boost);
+                sink, token, boost, LIVE);
     }
 
     public List<FileEntry> byKind(FileKind kind, FileFilterSpec filter, SortSpec sort, int limit) {
@@ -973,23 +992,17 @@ public final class IndexStore implements IndexWatcher.Host {
         if (kind != null) {
             spec.kinds.add(kind);
         }
-        List<FileEntry> result = SearchEngine.filterAndSort(entries, spec, sort);
-        if (limit > 0 && result.size() > limit) {
-            return new ArrayList<>(result.subList(0, limit));
-        }
-        return result;
+        // 存活校验与限量一起交给引擎：它在排序后按需确认，攒够 limit 条就停，
+        // stat 次数只与「要展示的条数」成正比，不会因为图库大而线性变慢
+        return SearchEngine.filterAndSort(entries, spec, sort, LIVE, limit);
     }
 
     public List<FileEntry> recentFiles(int limit, long since) {
         FileFilterSpec spec = new FileFilterSpec();
         spec.includeDirs = false;
         spec.dateFrom = since;
-        List<FileEntry> all = SearchEngine.filterAndSort(entries, spec,
-                new SortSpec(SortSpec.Field.DATE, false, false));
-        if (limit > 0 && all.size() > limit) {
-            return new ArrayList<>(all.subList(0, limit));
-        }
-        return all;
+        return SearchEngine.filterAndSort(entries, spec,
+                new SortSpec(SortSpec.Field.DATE, false, false), LIVE, limit);
     }
 
     /** 各大类的文件数量与占用空间 */

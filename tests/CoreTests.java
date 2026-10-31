@@ -74,6 +74,7 @@ public class CoreTests {
         testWatchPlan();
         testMediaDiff();
         testStreamingSearch();
+        testLiveFilter();
         testPinyinFull();
         testFolderSize();
         testTx();
@@ -668,6 +669,82 @@ public class CoreTests {
                 });
         eq("无命中终态空", 0, none.size());
         eq("无命中不外抛", 0, calls[0]);
+    }
+
+    /**
+     * 检索侧的存活校验：判死的条目不出现在结果里，且不占 limit 名额。
+     * live 传 null 时行为不变（桌面库原有用例全部走这条路）。
+     */
+    private static void testLiveFilter() {
+        final List<FileEntry> source = new ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            source.add(new FileEntry("残留_" + i + ".txt",
+                    "/sdcard/DCIM/Camera/sub/残留_" + i + ".txt", false, 10, 1000L + i));
+        }
+        SearchQuery query = SearchQuery.of("残留", SearchQuery.Mode.SMART);
+        // 只认下标 2 与 4 还活着
+        SearchEngine.Live live = new SearchEngine.Live() {
+            @Override
+            public boolean alive(FileEntry entry) {
+                return entry.path.endsWith("残留_2.txt") || entry.path.endsWith("残留_4.txt");
+            }
+        };
+
+        List<SearchHit> none = SearchEngine.search(source, query, null, null, true, 0);
+        eq("无校验时全出", 6, none.size());
+
+        List<SearchHit> kept = SearchEngine.search(source, query, null, null, true, 0,
+                null, null, null, live);
+        eq("校验后只剩活的", 2, kept.size());
+        boolean deadGone = true;
+        for (SearchHit hit : kept) {
+            if (hit.entry.path.endsWith("残留_0.txt") || hit.entry.path.endsWith("残留_1.txt")
+                    || hit.entry.path.endsWith("残留_3.txt") || hit.entry.path.endsWith("残留_5.txt")) {
+                deadGone = false;
+            }
+        }
+        check("判死的条目不在结果里", deadGone);
+
+        // limit 名额：先筛后限，死条目不占位
+        List<SearchHit> limited = SearchEngine.search(source, query, null, null, true, 2,
+                null, null, null, live);
+        eq("限额不被死条目占", 2, limited.size());
+        boolean limitedAlive = true;
+        for (SearchHit hit : limited) {
+            if (!live.alive(hit.entry)) {
+                limitedAlive = false;
+            }
+        }
+        check("限额里的都是活的", limitedAlive);
+
+        // 流式外抛的快照里也不能有死条目，否则首屏闪一下又消失
+        final List<String> seenPaths = new ArrayList<>();
+        SearchEngine.search(source, query, null, null, true, 0, new SearchEngine.StreamSink() {
+            @Override
+            public void onPartial(List<SearchHit> snapshot, int total) {
+                for (SearchHit hit : snapshot) {
+                    seenPaths.add(hit.entry.path);
+                }
+            }
+        }, null, null, live);
+        boolean streamClean = true;
+        for (String path : seenPaths) {
+            if (!path.endsWith("残留_2.txt") && !path.endsWith("残留_4.txt")) {
+                streamClean = false;
+            }
+        }
+        check("流式快照不外抛死条目", streamClean);
+
+        // 类型页 / 最近文件同样走校验
+        List<FileEntry> listed = SearchEngine.filterAndSort(source, null, null, live, 0);
+        eq("列表校验后只剩活的", 2, listed.size());
+        List<FileEntry> raw = SearchEngine.filterAndSort(source, null, null);
+        eq("列表无校验时全出", 6, raw.size());
+
+        // 限量在前：排序后按需确认，攒够就走，不让 stat 次数随库大小涨
+        List<FileEntry> capped = SearchEngine.filterAndSort(source, null, null, live, 1);
+        eq("限量后只回一条", 1, capped.size());
+        eq("限量那条是活的", "残留_2.txt", capped.get(0).name);
     }
 
     /** 全拼表：知名字读法、多音字取常用、整串拼接、非汉字返回空 */
