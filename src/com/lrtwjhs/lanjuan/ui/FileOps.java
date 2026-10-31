@@ -787,6 +787,13 @@ public final class FileOps {
         return com.lrtwjhs.lanjuan.core.TreeCopy.copy(source, target, task);
     }
 
+    /**
+     * 目标目录里的空位名：重名时按「名 (1).ext」递增。
+     *
+     * <p>拼接后的整名可能超过单段名上限（255 字节）：源文件名本身就有接近上限的
+     * （电脑拷来、下载的），再加序号就建不出来。所以递增时先按剩余预算压名字，
+     * 否则用户看到的是「复制失败」而不是「复制成 报告 (1).pdf」。
+     */
     private static File uniqueTarget(File dir, String name) {
         File target = new File(dir, name);
         if (!target.exists()) {
@@ -800,12 +807,20 @@ public final class FileOps {
             ext = name.substring(dot);
         }
         for (int i = 1; i < 10000; i++) {
-            File candidate = new File(dir, base + " (" + i + ")" + ext);
+            File candidate = new File(dir,
+                    numberedName(base, ext, " (" + i + ")"));
             if (!candidate.exists()) {
                 return candidate;
             }
         }
-        return new File(dir, base + " (" + System.currentTimeMillis() + ")" + ext);
+        return new File(dir, numberedName(base, ext, " (" + System.currentTimeMillis() + ")"));
+    }
+
+    /** 把序号后缀拼在扩展名之前，并把整名压进单段名上限 */
+    private static String numberedName(String base, String ext, String suffix) {
+        int room = com.lrtwjhs.lanjuan.core.NameLimit.MAX_BYTES
+                - com.lrtwjhs.lanjuan.core.NameLimit.utf8Length(suffix + ext);
+        return com.lrtwjhs.lanjuan.core.NameLimit.fit(base, room) + suffix + ext;
     }
 
     private static String stripExtension(String name) {

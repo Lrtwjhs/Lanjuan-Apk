@@ -120,7 +120,11 @@ public final class IndexBatch {
             }
             slash = path.lastIndexOf('/', slash - 1);
         }
-        return false;
+        // 上溯只走到「第一段之下」，根 "/" 本身永远轮不到——小集合分支靠
+        // isSameOrChild 的「dir 以斜杠结尾」能认出来，这里不补就分叉了：
+        // 同一个删除集合，条目多到 9 个以上时根目录删除会失效。
+        // 现实中删根不常见，但两套实现给出不同答案是更根本的问题。
+        return removes.contains("/") && path.startsWith("/");
     }
 
     /** path 是否等于 dir 或位于 dir 之下；零分配（不拼 dir + "/" 临时串） */

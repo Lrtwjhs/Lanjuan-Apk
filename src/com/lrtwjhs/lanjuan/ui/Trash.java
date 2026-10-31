@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import com.lrtwjhs.lanjuan.core.NameLimit;
 import com.lrtwjhs.lanjuan.core.RestorePlan;
 import com.lrtwjhs.lanjuan.core.SafeRename;
 import com.lrtwjhs.lanjuan.core.TransferPlan;
@@ -398,16 +399,25 @@ public final class Trash {
         return new File(parent, suffixedName(name, directory, (int) (System.currentTimeMillis() % 1000)));
     }
 
+    /**
+     * 还原目标的避让名：后缀插在扩展名之前，且整名必须压进单段名上限。
+     *
+     * <p>不压上限的后果不是「名字难看」而是「恢复失败」：原名本身有接近 255 字节的
+     * （电脑拷来、下载的），再拼「 (恢复)」就建不出来，rename 返回 false，
+     * 用户点了恢复只得到一句「恢复失败」。
+     */
     private static String suffixedName(String name, boolean directory, int index) {
         String tail = index <= 1 ? " (恢复)" : " (恢复 " + index + ")";
         if (directory) {
-            return name + tail;
+            return NameLimit.fit(name, NameLimit.MAX_BYTES - NameLimit.utf8Length(tail)) + tail;
         }
         int dot = name.lastIndexOf('.');
         if (dot <= 0) {
-            return name + tail;
+            return NameLimit.fit(name, NameLimit.MAX_BYTES - NameLimit.utf8Length(tail)) + tail;
         }
-        return name.substring(0, dot) + tail + name.substring(dot);
+        String ext = name.substring(dot);
+        int room = NameLimit.MAX_BYTES - NameLimit.utf8Length(tail) - NameLimit.utf8Length(ext);
+        return NameLimit.fit(name.substring(0, dot), room) + tail + ext;
     }
 
     /**
@@ -1188,11 +1198,21 @@ public final class Trash {
         return null;
     }
 
+    /**
+     * 回收站内的目标名：时间戳前缀防重名。
+     *
+     * <p>必须压到单段名上限（255 字节）以内：前缀本身占 14 字节，而用户存储里
+     * 电脑拷来 / 浏览器下载的文件名动辄两三字节一个字的一百多字，加上前缀就超限，
+     * {@code renameTo} 直接失败——用户看到的是「删不掉」。名字只用于显示与定位，
+     * 原来的完整路径另存在记录里，所以截断名字不影响恢复。
+     */
     private static File uniqueTarget(File dir, String name) {
-        File target = new File(dir, System.currentTimeMillis() + "_" + name);
+        long stamp = System.currentTimeMillis();
+        File target = new File(dir, NameLimit.withPrefix(stamp + "_", name, NameLimit.MAX_BYTES));
         int i = 1;
         while (target.exists()) {
-            target = new File(dir, System.currentTimeMillis() + "_" + i + "_" + name);
+            target = new File(dir,
+                    NameLimit.withPrefix(stamp + "_" + i + "_", name, NameLimit.MAX_BYTES));
             i++;
         }
         return target;
