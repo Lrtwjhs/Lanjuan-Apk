@@ -246,7 +246,11 @@ public final class Trash {
                     }
                     final File source = file;
                     final File target = uniqueTarget(dir, file.getName());
-                    if (!source.renameTo(target)) {
+                    // 避让名是 rename 前一刻算的，两条删除线程同时跑（连点两次删除）可能算出
+                    // 同一个名字，而 POSIX 的 rename 会静默覆盖——后到的把先到的文件吃掉，
+                    // 回收站里只剩一条记录，另一个文件凭空消失。SafeRename 被占即拒绝。
+                    String moveWhy = SafeRename.back(source, target);
+                    if (moveWhy != null) {
                         failure = "「" + source.getName() + "」移动失败";
                         break;
                     }
@@ -324,6 +328,7 @@ public final class Trash {
                 File target = new File(item.originalPath);
                 File parent = target.getParentFile();
                 final boolean sourceMissing = !src.exists();
+                String backWhy = null;
                 boolean ok = false;
                 if (!sourceMissing) {
                     // 原路径不可解析时 parent 为 null：无从还原，保留记录别让文件失联
@@ -331,7 +336,12 @@ public final class Trash {
                         //noinspection ResultOfMethodCallIgnored
                         parent.mkdirs();
                         target = uniqueRestoreTarget(parent, target.getName(), src.isDirectory());
-                        ok = src.renameTo(target);
+                        // 必须走 SafeRename：避让名是「rename 前一刻」算出来的，两条恢复同时进来
+                        // 会算出同一个空位，而 POSIX 的 rename 对已存在的目标是静默覆盖——
+                        // 后到的把先到的文件吃掉，用户只看到「少了一个文件」。
+                        // SafeRename 在目标被占时拒绝并给出原因，宁可报失败也不覆盖。
+                        backWhy = SafeRename.back(src, target);
+                        ok = backWhy == null;
                     }
                 }
                 // 仅「已恢复」或「回收站内本就没有该文件」才删记录。
@@ -339,6 +349,11 @@ public final class Trash {
                 // 自动清理永远扫不到它（孤儿不参与清理），等于永久占用空间。
                 if (ok || sourceMissing) {
                     prefs(activity).edit().remove(item.trashName).commit();
+                } else if (backWhy != null) {
+                    // 界面文案保持原样，原因只进日志：排查「恢复失败」时得知道是
+                    // 原位置被占（别人的文件，不能覆盖）还是改名本身失败
+                    android.util.Log.w("LanjuanTrash", "restore failed: " + backWhy
+                            + " path=" + item.originalPath);
                 }
                 if (ok) {
                     IndexStore index = IndexStore.get(activity);
@@ -409,11 +424,16 @@ public final class Trash {
                 if (!sourceMissing && orphan.rootDir != null) {
                     File target = uniqueRestoreTarget(orphan.rootDir, orphan.originalName,
                             src.isDirectory());
-                    if (src.renameTo(target)) {
+                    // 同 restore：避让名不是原子的，目标这一刻被占就拒绝，不覆盖别人的文件
+                    String why = SafeRename.back(src, target);
+                    if (why == null) {
                         landed = target;
                         IndexStore index = IndexStore.get(activity);
                         index.addSubtree(target);
                         index.persist();
+                    } else {
+                        android.util.Log.w("LanjuanTrash", "restore orphan failed: " + why
+                                + " file=" + orphan.trashName);
                     }
                 }
                 final File restored = landed;

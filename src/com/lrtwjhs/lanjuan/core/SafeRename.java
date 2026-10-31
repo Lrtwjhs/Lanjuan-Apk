@@ -24,6 +24,12 @@ import java.io.File;
  */
 public final class SafeRename {
 
+    /**
+     * 失败原因前缀：目标位置已有别的东西。调用方据此把失败翻译成「重名」而不是
+     * 「无写入权限」，也避免依赖整串文案去比字符串。
+     */
+    public static final String REASON_OCCUPIED = "原位置已被占用";
+
     private SafeRename() {
     }
 
@@ -52,7 +58,7 @@ public final class SafeRename {
         }
         if (to.exists()) {
             // 这里就是「静默覆盖」的闸门：宁可报失败让人去看一眼，也不能吃掉目标
-            return "原位置已被占用：" + to.getAbsolutePath();
+            return REASON_OCCUPIED + "：" + to.getAbsolutePath();
         }
         if (!from.renameTo(to)) {
             return "改名失败：" + from.getAbsolutePath() + " → " + to.getAbsolutePath();

@@ -49,7 +49,10 @@ public final class RestorePlan {
             // 原路径不可解析：restore 同样无从还原，只能落到存储根目录
             return NO_PLACE;
         }
-        if (!parent.exists()) {
+        // 父路径「存在但不是目录」也算重建类：恢复时 mkdirs 必然失败（同名文件占着位置），
+        // 最终 rename 落不下去。旧写法只看 exists()，于是这种项被标成「正常」，
+        // 用户点恢复才发现失败，且事先没有任何提示。
+        if (!parent.exists() || !parent.isDirectory()) {
             return REBUILD;
         }
         return target.exists() ? DUP : NORMAL;
