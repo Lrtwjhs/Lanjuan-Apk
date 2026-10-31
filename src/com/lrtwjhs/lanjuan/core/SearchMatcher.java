@@ -337,6 +337,15 @@ public final class SearchMatcher {
         public CharSequence subSequence(int start, int end) {
             return new DeadlineCharSequence(text.substring(start, end), deadline);
         }
+
+        /**
+         * 必须回真实串：Android 的 Matcher 在 native 层取文本时走 toString()，
+         * 不重写就会拿到「类名@hash」，导致通配与正则在真机上一条也匹配不上。
+         */
+        @Override
+        public String toString() {
+            return text;
+        }
     }
 
     /** 预算耗尽；不填栈帧，抛得再频繁也不产生可观测开销 */
