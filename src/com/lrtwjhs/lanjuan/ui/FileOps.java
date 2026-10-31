@@ -20,6 +20,7 @@ import android.widget.TextView;
 
 import com.lrtwjhs.lanjuan.R;
 import com.lrtwjhs.lanjuan.core.FileEntry;
+import com.lrtwjhs.lanjuan.core.MoveRestore;
 import com.lrtwjhs.lanjuan.core.Tx;
 import com.lrtwjhs.lanjuan.core.TypeRegistry;
 import com.lrtwjhs.lanjuan.data.AccessLogStore;
@@ -652,15 +653,22 @@ public final class FileOps {
         };
     }
 
-    /** 撤销「跨卷移动」：源已被删，先把副本拷回源，再删副本 */
+    /**
+     * 撤销「跨卷移动」：源已被删（<b>可能只删了一半</b>），先清残骸再拷回，成功后才删副本。
+     *
+     * <p>旧写法是 {@code if (!source.exists()) 拷回}：源被删掉一部分时 {@code exists()} 为真、
+     * 拷回被跳过，紧接着删掉完整副本——用户只剩半截源。判断「源是否完整」不可靠，
+     * 唯一可靠的做法是无条件重建（见 {@link MoveRestore}）。
+     */
     private static Runnable moveBack(final File dst, final File source) {
         return new Runnable() {
             @Override
             public void run() {
-                if (!source.exists()) {
-                    copyTree(dst, source, Task.quiet());
+                if (!MoveRestore.restore(dst, source)) {
+                    // 恢复不成必须让这笔算作回滚失败：上层据此提示「部分项目请手动核对」。
+                    // 此时副本被刻意留在目标目录里，数据没有丢，用户能自己搬回来。
+                    throw new IllegalStateException("跨卷移动回滚失败：" + source.getAbsolutePath());
                 }
-                deleteTree(dst);
             }
         };
     }
@@ -792,11 +800,6 @@ public final class FileOps {
         Task(Progress progress, int total) {
             this.progress = progress;
             this.total = total;
-        }
-
-        /** 不打进度、不响应取消的静默任务：回滚时的补救拷贝用，不能再去动那个已关掉的进度框 */
-        static Task quiet() {
-            return new Task(null, 1);
         }
 
         boolean cancelled() {

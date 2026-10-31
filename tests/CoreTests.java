@@ -6,6 +6,7 @@ import com.lrtwjhs.lanjuan.core.IndexBatch;
 import com.lrtwjhs.lanjuan.core.WatchBudget;
 import com.lrtwjhs.lanjuan.core.WatchOps;
 import com.lrtwjhs.lanjuan.core.MediaDiff;
+import com.lrtwjhs.lanjuan.core.MoveRestore;
 import com.lrtwjhs.lanjuan.core.SearchEngine;
 import com.lrtwjhs.lanjuan.core.SearchHit;
 import com.lrtwjhs.lanjuan.core.SearchQuery;
@@ -68,6 +69,7 @@ public class CoreTests {
         testPinyinFull();
         testFolderSize();
         testTx();
+        testMoveRestore();
         testPerformance();
 
         System.out.println();
@@ -713,7 +715,108 @@ public class CoreTests {
         return sb.toString();
     }
 
-    private static void testPerformance() {        List<FileEntry> big = new ArrayList<>();
+    /**
+     * 跨卷移动的撤销（铁证用例）：源被删了一半时，绝不能跳过恢复、把完整副本删掉。
+     * 这是 2026-10-31 全局审计发现的真丢文件路径，固化成断言防回归。
+     */
+    private static void testMoveRestore() {
+        File root = null;
+        try {
+            root = File.createTempFile("lanjuan-moverestore", "");
+            root.delete();
+            root.mkdirs();
+
+            // 用例一：源被删了一半（跨卷移动 copyTree 成功后 deleteTree 中途失败）
+            File dst = dir(root, "T_dst");
+            File src = dir(root, "T_src");
+            write(dst, "T_1.txt", 3);
+            write(dst, "T_2.txt", 3);
+            write(dst, "T_3.txt", 3);
+            File sub = dir(dst, "T_sub");
+            write(sub, "T_4.txt", 3);
+            write(src, "T_1.txt", 3);          // 残骸：4 个里只剩 1 个
+            eq("移动撤销：准备态 —— 源目录 + 1 个文件", 2, countNodes(src));
+            check("移动撤销：源半残时仍返回成功", MoveRestore.restore(dst, src));
+            eq("移动撤销：源恢复完整（目录 + 3 文件 + 子目录 + 子文件）", 6, countNodes(src));
+            check("移动撤销：副本已清掉", !dst.exists());
+            check("移动撤销：深层内容真的回来了",
+                    new File(src, "T_sub/T_4.txt").length() == 3);
+
+            // 用例二：源整个不见了（deleteTree 一路删干净后被中断）
+            File dst2 = dir(root, "T_dst2");
+            write(dst2, "T_only.txt", 7);
+            File src2 = new File(root, "T_src2");
+            check("移动撤销：源不存在时也返回成功", MoveRestore.restore(dst2, src2));
+            eq("移动撤销：源重建为目录 + 1 个文件", 2, countNodes(src2));
+            eq("移动撤销：内容按字节还原", 7L, new File(src2, "T_only.txt").length());
+            check("移动撤销：副本已清掉（源不存在时）", !dst2.exists());
+
+            // 用例三：残骸里新旧混在一起 —— 必须先清残骸，只留副本内容
+            File dst3 = dir(root, "T_dst3");
+            write(dst3, "T_same.txt", 20);     // 副本里的新内容 20 字节
+            File src3 = dir(root, "T_src3");
+            write(src3, "T_same.txt", 5);      // 残骸里的半截内容 5 字节
+            write(src3, "T_ghost.txt", 9);     // 残骸里的多余项，副本里没有
+            MoveRestore.restore(dst3, src3);
+            eq("移动撤销：同名文件以副本为准", 20L, new File(src3, "T_same.txt").length());
+            check("移动撤销：残骸多余项被清掉", !new File(src3, "T_ghost.txt").exists());
+
+            // 用例四：副本已不在（被人删了）—— 返回失败，且不误删源
+            File src4 = dir(root, "T_src4");
+            write(src4, "T_keep.txt", 4);
+            check("移动撤销：副本不存在时返回失败",
+                    !MoveRestore.restore(new File(root, "T_nowhere"), src4));
+            check("移动撤销：副本不存在时不误删源", new File(src4, "T_keep.txt").exists());
+
+            // 用例五：回滚失败必须能被 Tx 记成「不干净」，供上层提示「请手动核对」
+            Tx tx = new Tx();
+            final File ghostDst = new File(root, "T_ghost_dst");
+            final File keepSrc = src4;
+            tx.onRollback(new Runnable() {
+                @Override
+                public void run() {
+                    if (!MoveRestore.restore(ghostDst, keepSrc)) {
+                        throw new IllegalStateException("跨卷移动回滚失败");
+                    }
+                }
+            });
+            check("移动撤销：恢复不成时回滚被判为不干净", !tx.rollback());
+            eq("移动撤销：失败计数为 1", 1, tx.failedUndos());
+            check("移动撤销：失败后源仍完好", new File(src4, "T_keep.txt").exists());
+
+            // 用例六：空目录也能还原（目录条目本身不能丢）
+            File dst6 = dir(root, "T_dst6");
+            dir(dst6, "T_emptydir");
+            File src6 = new File(root, "T_src6");
+            check("移动撤销：空目录树还原成功", MoveRestore.restore(dst6, src6));
+            check("移动撤销：空子目录被重建", new File(src6, "T_emptydir").isDirectory());
+        } catch (Exception e) {
+            check("移动撤销：用例抛异常 " + e, false);
+        } finally {
+            if (root != null) {
+                rmTree(root);
+            }
+        }
+    }
+
+    private static int countNodes(File file) {
+        if (file == null || !file.exists()) {
+            return 0;
+        }
+        int count = 1;
+        if (file.isDirectory()) {
+            File[] children = file.listFiles();
+            if (children != null) {
+                for (File child : children) {
+                    count += countNodes(child);
+                }
+            }
+        }
+        return count;
+    }
+
+    private static void testPerformance() {
+        List<FileEntry> big = new ArrayList<>();
         for (int i = 0; i < 30000; i++) {
             big.add(new FileEntry("photo_" + i + ".jpg", "/sdcard/DCIM/photo_" + i + ".jpg",
                     false, i * 100L, 1_700_000_000_000L + i));
