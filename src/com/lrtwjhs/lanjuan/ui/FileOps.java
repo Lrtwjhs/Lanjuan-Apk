@@ -543,7 +543,11 @@ public final class FileOps {
                             cancelled = true;
                             break;
                         }
-                        total += countNodes(source);
+                        total += countNodes(source, progress);
+                        if (progress.cancelled) {
+                            cancelled = true;
+                            break;
+                        }
                     }
                     Task task = new Task(progress, Math.max(1, total));
                     for (File source : work) {
@@ -591,6 +595,7 @@ public final class FileOps {
                     failure = (move ? "移动" : "复制") + "失败：" + e.getMessage();
                 }
                 // 失败或中途取消都整批撤销：不留「一半已搬走」的中间态
+                final boolean anyStep = succeeded > 0;
                 final boolean rollback = failure != null || cancelled;
                 final boolean rollbackOk = rollback && tx.rollback();
                 if (rollback) {
@@ -632,7 +637,9 @@ public final class FileOps {
                         if (failReason != null) {
                             text = failReason + (undone ? "，已全部回滚" : "，部分项目请手动核对");
                         } else if (wasCancelled) {
-                            text = "已取消，" + verb + "已全部回滚";
+                            // 一项都没开始就取消（含统计阶段就点取消）时说「已全部回滚」，
+                            // 会让人以为动过文件又变了回来——那句该留给真的回滚过的情况
+                            text = anyStep ? "已取消，" + verb + "已全部回滚" : "已取消，没有改动任何文件";
                         } else {
                             text = "已" + verb + " " + okCount + " 项";
                         }
@@ -695,7 +702,15 @@ public final class FileOps {
         };
     }
 
-    private static int countNodes(File file) {
+    /**
+     * 统计一棵树的节点数，用于进度条总量。
+     * 递归内部也要查取消：单个目录几万个文件，光统计就要好几秒，
+     * 只在最外层循环查的话，用户点了取消还得等这棵统计完才停。
+     */
+    private static int countNodes(File file, Progress progress) {
+        if (progress != null && progress.cancelled) {
+            return 0;
+        }
         if (!file.isDirectory()) {
             return 1;
         }
@@ -703,7 +718,10 @@ public final class FileOps {
         File[] children = file.listFiles();
         if (children != null) {
             for (File child : children) {
-                count += countNodes(child);
+                if (progress != null && progress.cancelled) {
+                    return count;
+                }
+                count += countNodes(child, progress);
             }
         }
         return count;
