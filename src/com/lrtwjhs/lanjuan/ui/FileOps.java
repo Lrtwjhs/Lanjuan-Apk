@@ -537,11 +537,17 @@ public final class FileOps {
                 try {
                     int total = 0;
                     for (File source : work) {
+                        // 统计阶段也要能取消：几万个文件的目录，光统计就要好几秒，
+                        // 这期间点了取消必须立刻生效，不能等统计跑完
+                        if (progress.cancelled) {
+                            cancelled = true;
+                            break;
+                        }
                         total += countNodes(source);
                     }
                     Task task = new Task(progress, Math.max(1, total));
                     for (File source : work) {
-                        if (progress.cancelled) {
+                        if (cancelled || progress.cancelled) {
                             cancelled = true;
                             break;
                         }
@@ -560,6 +566,12 @@ public final class FileOps {
                         } else {
                             // 本项复制失败可能留下半成品，先清掉再整批回滚
                             deleteTree(dst);
+                            if (progress.cancelled) {
+                                // 用户点的是「取消」，不是失败：别把「我主动停了」
+                                // 报成「复制失败」，那会让人以为出了错
+                                cancelled = true;
+                                break;
+                            }
                             failure = "「" + source.getName() + "」" + (move ? "移动" : "复制")
                                     + "失败";
                             break;
