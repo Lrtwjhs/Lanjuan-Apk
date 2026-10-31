@@ -1,6 +1,7 @@
 package com.lrtwjhs.lanjuan.util;
 
 import java.text.SimpleDateFormat;
+import java.util.Calendar;
 import java.util.Date;
 import java.util.Locale;
 
@@ -54,12 +55,20 @@ public final class Format {
 
     /** 列表里的相对时间：今天 14:20 / 昨天 / 2026-09-01 */
     public static String relativeTime(long millis, long now) {
-        long day = 24L * 60 * 60 * 1000;
-        long startOfToday = now - (now + 8L * 60 * 60 * 1000) % day;
+        // 以设备本地时区的当天零点为界；旧写法写死 UTC+8，出境或改时区后「今天/昨天」会整体错位
+        Calendar calendar = Calendar.getInstance();
+        calendar.setTimeInMillis(now);
+        calendar.set(Calendar.HOUR_OF_DAY, 0);
+        calendar.set(Calendar.MINUTE, 0);
+        calendar.set(Calendar.SECOND, 0);
+        calendar.set(Calendar.MILLISECOND, 0);
+        long startOfToday = calendar.getTimeInMillis();
         if (millis >= startOfToday) {
             return "今天 " + new SimpleDateFormat("HH:mm", Locale.US).format(new Date(millis));
         }
-        if (millis >= startOfToday - day) {
+        // 用日历回退一天而不是减 24 小时：夏令时切换当天仍是「昨天」
+        calendar.add(Calendar.DAY_OF_YEAR, -1);
+        if (millis >= calendar.getTimeInMillis()) {
             return "昨天 " + new SimpleDateFormat("HH:mm", Locale.US).format(new Date(millis));
         }
         return date(millis);
