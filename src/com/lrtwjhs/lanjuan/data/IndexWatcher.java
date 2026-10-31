@@ -66,6 +66,14 @@ final class IndexWatcher {
     private HandlerThread thread;
     private Handler handler;
     private final List<WatchOps.Ev> pending = new ArrayList<>();
+    /**
+     * 本次进程内已经对齐过的目录（仅在它的 watch 还在时常驻）。
+     *
+     * <p>浏览同一个目录往往不止一次（返回上一级再进来、搜索页跳转），每次都对全库求差
+     * 是白费 CPU 与锁；watch 还挂着就说明此后的增删都能收到事件，对齐一次足够。
+     * watch 被 LRU 摘掉时一并清除，下次再进来自动重新对齐。
+     */
+    private final java.util.Set<String> aligned = new java.util.HashSet<>();
     private boolean started;
 
     IndexWatcher(Host host) {
@@ -147,6 +155,7 @@ final class IndexWatcher {
         }
         watches.clear();
         budget.clear();
+        aligned.clear();
         synchronized (pending) {
             pending.clear();
         }
@@ -207,13 +216,19 @@ final class IndexWatcher {
      *
      * <p>只挂 watch 只能看见「之后」的增删，目录里本来就有的文件不会因此进索引；
      * 深层目录又恰好在常驻监听的覆盖范围之外，所以这里顺手与磁盘求一次差，
-     * 让「刚打开过的目录」立刻与索引一致。listFiles 放后台线程，不占主线程。
+     * 让「刚打开过的目录」立刻与索引一致。每个目录在 watch 存活期间只对齐一次，
+     * 来回切目录不再重复全库扫描。listFiles 放后台线程，不占主线程。
      */
     synchronized void browsing(String path) {
         if (path == null || path.isEmpty()) {
             return;
         }
         watchBrowse(path);
+        // watch 还在 + 本进程已对齐过：此后的变化走事件，无需再全库求一次差。
+        // 没挂上（预算满）时不跳过，每次浏览都对齐，免得漏掉未监听期间的改动。
+        if (watches.containsKey(path) && !aligned.add(path)) {
+            return;
+        }
         ensureThread();
         final String target = path;
         handler.post(new Runnable() {
@@ -244,6 +259,8 @@ final class IndexWatcher {
         if (observer != null) {
             observer.stopWatching();
         }
+        // watch 没了就不再「事件兜底」，下次浏览该目录要重新对齐一次
+        aligned.remove(path);
         budget.forget(path);
     }
 

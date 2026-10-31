@@ -438,6 +438,42 @@ public final class IndexStore implements IndexWatcher.Host {
         }
     }
 
+    /**
+     * 浏览对齐触发的落盘合并窗口：连开几个目录、每个都发现差异时，只写一次整份快照。
+     * 快照是整份序列化（几十万条时十几 MB），逐目录各写一次纯属浪费 flash。
+     */
+    private static final long SNAPSHOT_COALESCE_MS = 1000;
+
+    /** 已有一次合并落盘排队中：后续请求直接并入，不再排新的 */
+    private volatile boolean savePending;
+
+    /**
+     * 1 秒内的多次落盘请求合并成一次。
+     *
+     * <p>只用于浏览对齐这类「短时间连续触发」的场景；文件操作后的 {@code persist()}
+     * 仍走 {@link #saveSnapshotInBackground()} 立即写，避免进程被杀时丢最新状态。
+     */
+    private void saveSnapshotSoon() {
+        if (partialIndex) {
+            return;
+        }
+        synchronized (saveLock) {
+            if (savePending) {
+                return;
+            }
+            savePending = true;
+        }
+        main.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                synchronized (saveLock) {
+                    savePending = false;
+                }
+                saveSnapshotInBackground();
+            }
+        }, SNAPSHOT_COALESCE_MS);
+    }
+
     /** 串行落盘当前最新的内存索引，只允许较新的请求覆盖较旧的请求 */
     private void saveSnapshotInBackground() {
         // 部分结果（阶段一热门目录）绝不落盘：它看着「就绪」，实则只有几十条，
@@ -773,23 +809,30 @@ public final class IndexStore implements IndexWatcher.Host {
      * @return 完整计划；任一目录读不动就返回 {@code null}，调用方据此整份作废
      */
     private ReconcilePlan reconcile(Set<String> dirs) {
-        // 索引侧只遍历一遍，按父目录分桶（逐目录 query 会变成 O(目录数 × 全表)）
+        // 索引侧只遍历一遍，按父目录分桶（逐目录 query 会变成 O(目录数 × 全表)）。
+        // entries 只做整份替换、从不原地修改，故读引用放在锁外——一次浏览对齐不该把
+        // 主线程的删除/改名顶住；真正要写的仍然是下面那一小段 synchronized。
         Map<String, Set<String>> indexedFiles = new HashMap<>();
         Map<String, Set<String>> indexedDirs = new HashMap<>();
         try {
-            synchronized (this) {
-                for (FileEntry entry : entries) {
+            List<FileEntry> snapshot = entries;
+            if (dirs.size() == 1) {
+                // 浏览单目录（最常见）：前缀 + 无中间斜杠即可判定直接子项，不必每条 substring 一次
+                String dir = dirs.iterator().next();
+                String prefix = dir + "/";
+                for (FileEntry entry : snapshot) {
+                    if (!directChildOf(entry.path, prefix)) {
+                        continue;
+                    }
+                    bucketAdd(indexedFiles, indexedDirs, dir, entry);
+                }
+            } else {
+                for (FileEntry entry : snapshot) {
                     String parent = parentOf(entry.path);
                     if (parent == null || !dirs.contains(parent)) {
                         continue;
                     }
-                    Map<String, Set<String>> bucket = entry.directory ? indexedDirs : indexedFiles;
-                    Set<String> known = bucket.get(parent);
-                    if (known == null) {
-                        known = new HashSet<>();
-                        bucket.put(parent, known);
-                    }
-                    known.add(entry.path);
+                    bucketAdd(indexedFiles, indexedDirs, parent, entry);
                 }
             }
             Set<String> removes = new HashSet<>();
@@ -850,6 +893,24 @@ public final class IndexStore implements IndexWatcher.Host {
     private static String parentOf(String path) {
         int slash = path.lastIndexOf('/');
         return slash > 0 ? path.substring(0, slash) : null;
+    }
+
+    /** 路径是否是该目录的直接子项：以 {@code dir + "/"} 开头且后面再没有斜杠（零分配） */
+    private static boolean directChildOf(String path, String prefix) {
+        return path.length() > prefix.length()
+                && path.startsWith(prefix)
+                && path.indexOf('/', prefix.length()) < 0;
+    }
+
+    private static void bucketAdd(Map<String, Set<String>> files, Map<String, Set<String>> folders,
+                                  String parent, FileEntry entry) {
+        Map<String, Set<String>> bucket = entry.directory ? folders : files;
+        Set<String> known = bucket.get(parent);
+        if (known == null) {
+            known = new HashSet<>();
+            bucket.put(parent, known);
+        }
+        known.add(entry.path);
     }
 
     /** 目录是否属于「扫描器故意跳过」的那一类（点开头、应用私有目录） */
@@ -964,7 +1025,8 @@ public final class IndexStore implements IndexWatcher.Host {
         }
         if (updated != null) {
             snapshotSavedAt = System.currentTimeMillis();
-            saveSnapshotInBackground();
+            // 浏览是高频动作：1 秒内的多个目录对齐合并成一次整份写盘
+            saveSnapshotSoon();
         }
     }
 
