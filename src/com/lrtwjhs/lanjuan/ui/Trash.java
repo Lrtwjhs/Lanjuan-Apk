@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 import com.lrtwjhs.lanjuan.core.RestorePlan;
+import com.lrtwjhs.lanjuan.core.SafeRename;
 import com.lrtwjhs.lanjuan.core.TransferPlan;
 import com.lrtwjhs.lanjuan.core.Tx;
 import com.lrtwjhs.lanjuan.data.IndexStore;
@@ -238,12 +239,9 @@ public final class Trash {
                     tx.onRollback(new Runnable() {
                         @Override
                         public void run() {
-                            // 抛异常才算失败：Tx 只按异常计数，renameTo 返回 false 会被当成
-                            // 「已还原」，于是界面报「已全部还原」而文件还留在回收站里
-                            if (!target.renameTo(source)) {
-                                throw new IllegalStateException(
-                                        "还原失败：" + source.getAbsolutePath());
-                            }
+                            // 交给 SafeRename：失败抛异常（Tx 只按异常计数，静默返回 false 会被
+                            // 当成「已还原」），原位置被占则拒绝覆盖（POSIX rename 会静默吃掉）
+                            SafeRename.backOrThrow(target, source);
                         }
                     });
                     sources.add(source);
@@ -437,7 +435,8 @@ public final class Trash {
                     @Override
                     public void run() {
                         if (!gone) {
-                            Ui.toast(activity, "删除失败，文件仍保留在回收站");
+                            Ui.toast(activity, "删除失败，文件仍保留在回收站"
+                                    + backFailedTail(outcome));
                         } else {
                             Ui.toast(activity, "已彻底删除「" + orphan.originalName + "」");
                         }
@@ -464,7 +463,8 @@ public final class Trash {
                     @Override
                     public void run() {
                         if (!ok) {
-                            Ui.toast(activity, "删除失败，文件仍保留在回收站");
+                            Ui.toast(activity, "删除失败，文件仍保留在回收站"
+                                    + backFailedTail(outcome));
                         } else if (reallyDeleted) {
                             Ui.toast(activity, "已彻底删除「" + item.trashName + "」");
                         } else {
@@ -614,10 +614,9 @@ public final class Trash {
         tx.onRollback(new Runnable() {
             @Override
             public void run() {
-                // 抛异常才算失败：Tx 只按异常计数（renameTo 静默返回 false 会被误判为已退回）
-                if (!restored.renameTo(source)) {
-                    throw new IllegalStateException("放回项退回失败：" + source.getAbsolutePath());
-                }
+                // 抛异常才算失败：Tx 只按异常计数（renameTo 静默返回 false 会被误判为已退回）；
+                // 回收站里同位置已被占时也不覆盖，宁可报失败让人核对
+                SafeRename.backOrThrow(restored, source);
             }
         });
         targets.add(target);
@@ -643,10 +642,9 @@ public final class Trash {
         tx.onRollback(new Runnable() {
             @Override
             public void run() {
-                // 抛异常才算失败：Tx 只按异常计数（renameTo 静默返回 false 会被误判为已退回）
-                if (!restored.renameTo(source)) {
-                    throw new IllegalStateException("孤儿项退回失败：" + source.getAbsolutePath());
-                }
+                // 抛异常才算失败：Tx 只按异常计数（renameTo 静默返回 false 会被误判为已退回）；
+                // 回收站里同位置已被占时也不覆盖
+                SafeRename.backOrThrow(restored, source);
             }
         });
         targets.add(target);
@@ -693,15 +691,31 @@ public final class Trash {
                     message = "已彻底删除 " + outcome.deleted + " 项";
                 } else if (outcome.deleted == 0) {
                     message = "彻底删除失败：「" + outcome.stuck + "」删不掉，已退回回收站"
-                            + (outcome.stuckPartial ? "（内容可能不完整）" : "");
+                            + (outcome.stuckPartial ? "（内容可能不完整）" : "")
+                            + backFailedTail(outcome);
                 } else {
                     message = "已彻底删除 " + outcome.deleted + " 项；「" + outcome.stuck
                             + "」删不掉，已与其余项目一起退回回收站"
-                            + (outcome.stuckPartial ? "（内容可能不完整）" : "");
+                            + (outcome.stuckPartial ? "（内容可能不完整）" : "")
+                            + backFailedTail(outcome);
                 }
                 finish(activity, done, message);
             }
         }, "lanjuan-trash-del").start();
+    }
+
+    /**
+     * 「退回回收站」没全成时的补充说明。
+     *
+     * <p>没退回的项仍在同卷隐藏暂存区（{@code .lanjuan_txn}）里，记录也还留着，
+     * 下次进前台由 {@link #sweepStagingNow} 搬回面板——所以不是丢数据。
+     * 但当下必须说出来：面板上少的那几项，用户会以为被删掉了。
+     */
+    private static String backFailedTail(DeleteOutcome outcome) {
+        if (outcome.backFailed <= 0) {
+            return "";
+        }
+        return "（另有 " + outcome.backFailed + " 项暂未回到面板，下次启动会自动退回）";
     }
 
     /** 两段式删除的结果 */
@@ -716,6 +730,14 @@ public final class Trash {
         String stuck;
         /** 被退回的那一项是否已经被删掉了一部分（内容不完整） */
         boolean stuckPartial;
+        /**
+         * 退回阶段没能搬回回收站的项数（0 = 全部退回成功）。
+         * 这些项仍在隐藏暂存区里，记录也还在，下次进前台由 sweep 搬回；
+         * 但当下必须如实说，不能让用户以为它们已经在面板上了。
+         */
+        int backFailed;
+        /** 第一条退回失败的原因，用于提示与日志 */
+        String backReason;
     }
 
     /**
@@ -786,8 +808,16 @@ public final class Trash {
                 // 提示里必须说出来，否则用户以为拿回了完整文件
                 stuckPartial = nodeCount(s.staged) < before;
                 for (int j = i; j < staged.size(); j++) {
-                    //noinspection ResultOfMethodCallIgnored
-                    staged.get(j).staged.renameTo(staged.get(j).origin);
+                    // 一项都别落下：这里失败不能中断循环，后面还有本该退回的项。
+                    // 但失败必须记账——旧代码 //noinspection 吞掉返回值，界面照样说
+                    // 「文件仍保留在回收站」，而它其实还藏在 .lanjuan_txn 里。
+                    String why = SafeRename.back(staged.get(j).staged, staged.get(j).origin);
+                    if (why != null) {
+                        result.backFailed++;
+                        if (result.backReason == null) {
+                            result.backReason = why;
+                        }
+                    }
                 }
                 break;
             }
@@ -834,10 +864,9 @@ public final class Trash {
             @Override
             public void run() {
                 // 失败必须抛：Tx 只认异常，renameTo 返回 false 会被当成「撤销成功」，
-                // 于是界面报「已全部还原」而文件其实还留在暂存区（详见 Tx 类注释）
-                if (!staged.renameTo(origin)) {
-                    throw new IllegalStateException("暂存项搬回失败：" + origin.getAbsolutePath());
-                }
+                // 于是界面报「已全部还原」而文件其实还留在暂存区（详见 Tx 类注释）；
+                // 回收站里的原位若已被占，同样不覆盖
+                SafeRename.backOrThrow(staged, origin);
             }
         };
     }
