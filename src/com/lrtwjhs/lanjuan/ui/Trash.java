@@ -104,6 +104,19 @@ public final class Trash {
     private static final long DAY_MILLIS = 24L * 60 * 60 * 1000;
     /** 保留期：60 天 */
     private static final long RETAIN_MILLIS = 60L * DAY_MILLIS;
+    /**
+     * 单次进前台最多自动清理的项数。剩下的留到下次进前台继续，一次不会全没。
+     *
+     * <p>为什么要有这个上限：过期判定是「现在 − 删除时间 &gt; 60 天」。用户为了抢票、或被某个
+     * App 要求，把系统时间拨到下一年，这一条就会一次跨过整个回收站——几百项当场全删，改回时间
+     * 也救不回来。而「时钟被拨快」与「用户两年没打开 App」在数据上完全不可区分（都只是差值很大），
+     * 没有任何时间戳条件能分辨两者，所以只能限制单次规模：让不可逆的一次性全灭变成有节奏、
+     * 看得见、可以中途改回来的分批清理。
+     *
+     * <p>正常使用几乎碰不到这个上限（要 60 天一个都不删才攒得到 50 项）。
+     * 性能上没有额外开销：清理本来就是逐项 deleteTree，截断只是少做事。
+     */
+    private static final int PURGE_BATCH = 50;
     private static final String PREFS = "lanjuan_trash";
     /** 回收站里的媒体屏蔽标记：别让系统媒体库把已删的照片重新扫回相册 */
     private static final String NOMEDIA = ".nomedia";
@@ -995,6 +1008,8 @@ public final class Trash {
      * 搬不动就整批退回，记录保持原样，下次进前台再试。
      *
      * <p>提示只在真的清掉东西时弹一条汇总（用户 2026-10-31 定：清了才弹一条，没清不吵）。
+     * 被单次上限（{@link #PURGE_BATCH}）截下来的那些不算「没清」——它们原样留在回收站，
+     * 只在汇总尾巴上补一句还剩多少，下次进前台接着清。
      */
     public static void purgeExpired(final Activity activity) {
         purgeExpired(activity, null);
@@ -1077,15 +1092,30 @@ public final class Trash {
         if (expired.isEmpty()) {
             return;
         }
-        final DeleteOutcome outcome = deleteForeverTx(activity, expired, null);
+        // 最老的先清。除了语义上最该走的先走，还保证限流后剩下的必然是较新的：
+        // 下次进前台按同一顺序继续推进，不会出现某项因为迭代序漂移被反复跳过。
+        java.util.Collections.sort(expired, new java.util.Comparator<Item>() {
+            @Override
+            public int compare(Item a, Item b) {
+                return a.deletedAt < b.deletedAt ? -1 : (a.deletedAt > b.deletedAt ? 1 : 0);
+            }
+        });
+        // 见 PURGE_BATCH：一次最多 50 项，剩下的下次继续
+        final List<Item> batch = expired.size() > PURGE_BATCH
+                ? new ArrayList<>(expired.subList(0, PURGE_BATCH))
+                : expired;
+        final int remaining = expired.size() - batch.size();
+        final DeleteOutcome outcome = deleteForeverTx(activity, batch, null);
         android.util.Log.i("LanjuanTrash", "purge expired n=" + expired.size()
+                + " batch=" + batch.size() + " remaining=" + remaining
                 + " deleted=" + outcome.deleted
                 + (outcome.failure != null ? " failure=" + outcome.failure : ""));
         if (outcome.deleted <= 0) {
             // 一条都没删掉（都是幽灵记录，或整批搬不动已退回）：无事可说
             return;
         }
-        final String message = "回收站已自动删除 " + outcome.deleted + " 项超过 60 天的文件";
+        final String message = "回收站已自动删除 " + outcome.deleted + " 项超过 60 天的文件"
+                + (remaining > 0 ? "，另有 " + remaining + " 项将于下次自动清理" : "");
         activity.runOnUiThread(new Runnable() {
             @Override
             public void run() {
