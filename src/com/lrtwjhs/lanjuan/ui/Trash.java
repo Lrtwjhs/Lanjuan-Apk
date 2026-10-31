@@ -777,6 +777,83 @@ public final class Trash {
         return new File(dir, name);
     }
 
+    /** 暂存批次超过这个时长还没收尾，就算「上次被中断留下的」：更新的批次可能正在跑，不碰 */
+    private static final long STALE_STAGING_MS = 60_000L;
+
+    /**
+     * 清扫上次中断留下的暂存区（同步执行，调用方负责线程）。
+     *
+     * <p>彻底删除是两段式：先把待删项改名进 {@code <root>/.lanjuan_txn/<stamp>/}，全部到位才真删。
+     * 若进程在「搬完了、还没删完」之间被杀（切后台被系统回收、崩溃、force-stop），文件就滞留在
+     * 暂存区：<b>记录还在</b>，所以回收站列表照常显示这一项，但实体在隐藏目录里——索引不扫、
+     * 列表不列，用户点「彻底删除」只会得到「文件已不在回收站，记录已清理」，记录没了、
+     * 文件从此永久占空间。
+     *
+     * <p>处理方式是<b>搬回</b>而不是删：残留项在 {@code .lanjuan_trash} 里都有同名记录，搬回去
+     * 就恢复成正常项；万一没有记录，它也会以「未登记」的样子出现在回收站里，用户能看见、
+     * 能放回、能删。任何情况下都不静默丢数据。
+     *
+     * <p>只碰创建超过 {@link #STALE_STAGING_MS} 的批次：更新的批次可能正被另一个线程处理，
+     * 动它会和正在进行的删除抢文件。
+     *
+     * @return 搬回回收站的项数
+     */
+    private static int sweepStagingNow(Activity activity) {
+        int back = 0;
+        for (StorageRoots.Root root : StorageRoots.list(activity)) {
+            if (root.dir == null) {
+                continue;
+            }
+            File holder = new File(root.dir, ".lanjuan_txn");
+            File[] batches = holder.listFiles();
+            if (batches == null || batches.length == 0) {
+                //noinspection ResultOfMethodCallIgnored
+                holder.delete();
+                continue;
+            }
+            long now = System.currentTimeMillis();
+            File trash = new File(root.dir, ".lanjuan_trash");
+            for (File batch : batches) {
+                if (!batch.isDirectory()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    batch.delete();
+                    continue;
+                }
+                long stamp = parse(batch.getName(), -1L);
+                if (stamp >= 0 && now - stamp < STALE_STAGING_MS) {
+                    continue;
+                }
+                File[] leftovers = batch.listFiles();
+                if (leftovers != null) {
+                    for (File item : leftovers) {
+                        File restored = new File(trash, item.getName());
+                        if (restored.exists()) {
+                            // 同名已在回收站：两侧都有实体，属异常。不覆盖也不删，
+                            // 留在暂存区并留日志，宁可占一点空间
+                            android.util.Log.w("LanjuanTrash",
+                                    "staging conflict: " + restored.getAbsolutePath());
+                            continue;
+                        }
+                        //noinspection ResultOfMethodCallIgnored
+                        trash.mkdirs();
+                        if (item.renameTo(restored)) {
+                            back++;
+                        }
+                    }
+                }
+                // 空了才删得掉：还有冲突项没搬走的批次会保留到下次
+                //noinspection ResultOfMethodCallIgnored
+                batch.delete();
+            }
+            //noinspection ResultOfMethodCallIgnored
+            holder.delete();
+        }
+        if (back > 0) {
+            android.util.Log.i("LanjuanTrash", "staging swept back n=" + back);
+        }
+        return back;
+    }
+
     /**
      * 清除超过保留期（60 天）的记录与文件，每次进入前台时调用。
      * 只处理有记录、且带合法删除时间的项：孤儿与损坏记录一律跳过，它们不参与自动清除。
@@ -791,6 +868,9 @@ public final class Trash {
         new Thread(new Runnable() {
             @Override
             public void run() {
+                // 先收尾「上次没删完」的残局，再清过期项：两者都要动 .lanjuan_trash，
+                // 放在同一条线程里天然串行，不会互抢（详见 sweepStagingNow）
+                final int back = sweepStagingNow(activity);
                 long deadline = System.currentTimeMillis() - RETAIN_MILLIS;
                 SharedPreferences sp = prefs(activity);
                 List<Item> expired = new ArrayList<>();
@@ -812,6 +892,17 @@ public final class Trash {
                         continue;
                     }
                     expired.add(item);
+                }
+                if (back > 0) {
+                    // 这些是上次「已搬进暂存区、还没删完」就被打断的文件：记录一直在，
+                    // 实体却藏在隐藏目录里，用户点彻底删除只会得到「文件已不在回收站」。
+                    // 搬回回收站后立刻变回一个能看见、能操作的正常项。
+                    activity.runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            Ui.toast(activity, "上次未删完的 " + back + " 项已退回回收站");
+                        }
+                    });
                 }
                 if (expired.isEmpty()) {
                     return;

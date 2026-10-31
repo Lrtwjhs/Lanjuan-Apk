@@ -117,6 +117,7 @@ public final class TrashTests {
         t.group13_daysLeftAndCount();
         t.group14_restorePlan();
         t.group15_batchTransactional();
+        t.group16_stagingSweep();
 
         System.out.println("======== 揽卷回收站数据层测试 ========");
         System.out.println("通过 " + passed + " 项，失败 " + FAILURES.size() + " 项");
@@ -942,6 +943,76 @@ public final class TrashTests {
             check(Ui.toasted("已放回 2 项"), "提示汇总放回 2 项");
             eq(Ui.TOASTS.size(), 1, "批量放回只发一条提示");
             eq(IndexStore.get(ctx).addedSubtrees.size(), 2, "索引批量补录 2 条");
+        } finally {
+            tearDown();
+        }
+    }
+
+    /**
+     * 暂存区清扫：彻底删除是两段式，进程在「已搬进暂存区、还没删完」时被杀，
+     * 文件就滞留在 {@code .lanjuan_txn} 里——记录还在所以回收站照常显示，实体却看不见，
+     * 用户点彻底删除只会被告知「文件已不在回收站，记录已清理」，文件从此永久占空间。
+     */
+    private void group16_stagingSweep() throws Exception {
+        nextGroup("暂存区清扫：被中断的彻底删除，下次进前台退回回收站");
+        setUp();
+        try {
+            // 造出「搬进暂存区、还没删完」的真实中间态
+            File f = fileIn(internal, "被中断.txt");
+            moveToAsync(java.util.Collections.singletonList(f), new CountDownLatch(1), "moveTo 中断用");
+            String key = trashKeyOf(f);
+            File entity = new File(trashDir(internal), key);
+            check(entity.exists(), "中断用例：实体已在回收站");
+            File batch = dirIn(new File(internal, ".lanjuan_txn"),
+                    String.valueOf(System.currentTimeMillis() - 10L * 60 * 1000L)); // 10 分钟前
+            check(entity.renameTo(new File(batch, key)), "中断用例：搬到暂存区");
+            check(!entity.exists(), "中断用例：回收站里暂时没有实体");
+
+            Ui.resetToasts();
+            Trash.purgeExpired(ctx);
+            until("暂存区清扫完成", new Callable<Boolean>() {
+                @Override
+                public Boolean call() {
+                    return !new File(internal, ".lanjuan_txn").exists();
+                }
+            });
+            check(new File(trashDir(internal), key).exists(), "残留已退回回收站");
+            check(ctx.trashStore.containsKey(key), "记录仍在，退回后是正常项");
+            check(Ui.toasted("上次未删完的 1 项已退回回收站"), "退回有提示");
+            check(!Ui.toasted("已自动清理"), "只退回、没清理时不弹清理提示");
+
+            // 退回之后「再点一次彻底删除」真的删得掉（修复前这一步会假成功、文件留在暂存区）
+            Ui.resetToasts();
+            deleteForeverAsync(Trash.items(ctx).get(0), new CountDownLatch(1), "退回后再删");
+            check(!new File(trashDir(internal), key).exists(), "退回后再删：实体真的没了");
+            check(Trash.items(ctx).isEmpty(), "退回后再删：记录已清");
+            check(!new File(internal, ".lanjuan_txn").exists(), "退回后再删：暂存区无残留");
+
+            // 未满 60 秒的批次可能正在跑，一律不碰
+            File fresh = dirIn(new File(internal, ".lanjuan_txn"),
+                    String.valueOf(System.currentTimeMillis()));
+            File running = new File(fresh, "1700000000000_跑批中.txt");
+            fileWrite(running);
+            Trash.purgeExpired(ctx);
+            Thread.sleep(400);
+            check(running.exists(), "未满 60 秒的批次不碰（可能正在删）");
+
+            // 无记录的残留也要退回：它会以「未登记」的样子出现在回收站，用户能看见能删，
+            // 绝不静默删掉——万一记录只是丢了，文件本身还是用户的数据
+            File holder2 = new File(internal, ".lanjuan_txn");
+            File orphanBatch = dirIn(holder2, String.valueOf(System.currentTimeMillis() - 20L * 60 * 1000L));
+            File orphanEntity = new File(orphanBatch, "1600000000000_无主.txt");
+            fileWrite(orphanEntity);
+            Trash.purgeExpired(ctx);
+            until("无主残留退回", new Callable<Boolean>() {
+                @Override
+                public Boolean call() {
+                    return new File(trashDir(internal), "1600000000000_无主.txt").exists();
+                }
+            });
+            check(new File(trashDir(internal), "1600000000000_无主.txt").exists(),
+                    "无记录残留也退回回收站（不静默删）");
+            check(!Trash.orphans(ctx).isEmpty(), "退回来的无主项能被回收站列出来");
         } finally {
             tearDown();
         }
