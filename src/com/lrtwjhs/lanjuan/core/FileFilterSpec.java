@@ -56,6 +56,29 @@ public final class FileFilterSpec {
                 || !includeFiles || showHidden || scopePrefix != null;
     }
 
+    /**
+     * 路径是否真的落在 {@link #scopePrefix} 之内。
+     *
+     * <p>必须按目录边界比：只写 {@code startsWith} 的话，范围是 {@code /a/DC} 时会把
+     * {@code /a/DCIM/...} 也算进来——同名前缀的兄弟目录整片串入，用户看到的是
+     * 「只在这个目录里搜，结果却是别处的文件」。索引侧（removePath/renamePath）一直是
+     * 按边界比的，筛选这一处漏了。
+     */
+    private boolean inScope(String path) {
+        if (scopePrefix.isEmpty()) {
+            return true;
+        }
+        if (!path.startsWith(scopePrefix)) {
+            return false;
+        }
+        if (path.length() == scopePrefix.length()) {
+            return true;
+        }
+        // 调用方自己带了尾斜杠时，前缀命中即算在内
+        return path.charAt(scopePrefix.length()) == '/'
+                || scopePrefix.charAt(scopePrefix.length() - 1) == '/';
+    }
+
     public boolean accept(FileEntry entry) {
         if (entry.directory && !includeDirs) {
             return false;
@@ -66,7 +89,7 @@ public final class FileFilterSpec {
         if (!showHidden && entry.hidden()) {
             return false;
         }
-        if (scopePrefix != null && !entry.path.startsWith(scopePrefix)) {
+        if (scopePrefix != null && !inScope(entry.path)) {
             return false;
         }
         if (!kinds.isEmpty() && !kinds.contains(entry.kind())) {
