@@ -47,6 +47,7 @@ if ($LASTEXITCODE -ne 0) { throw "shim 编译失败" }
 & $Javac -encoding UTF-8 -cp $TrashOut -d $TrashOut `
     (Join-Path $Root "src\com\lrtwjhs\lanjuan\ui\Trash.java") `
     (Join-Path $Root "src\com\lrtwjhs\lanjuan\core\RestorePlan.java") `
+    (Join-Path $Root "src\com\lrtwjhs\lanjuan\core\Tx.java") `
     (Join-Path $Root "src\com\lrtwjhs\lanjuan\data\StorageRoots.java") `
     (Join-Path $Root "tests\TrashTests.java") 2>&1 | ForEach-Object { Write-Host $_ }
 if ($LASTEXITCODE -ne 0) { throw "回收站测试编译失败" }
@@ -59,4 +60,33 @@ $trashReport = Join-Path $ReportDir "trash-tests.txt"
 [IO.File]::WriteAllText($trashReport, "# 揽卷回收站数据层测试报告`n时间：$stamp`n`n$trashLog", (New-Object Text.UTF8Encoding($false)))
 Write-Host "报告：$trashReport" -ForegroundColor Green
 
-if ($code -ne 0 -or $trashCode -ne 0) { exit 1 }
+# ---------- 第三段：新建名递增 + 选目录校验表（真 FileOps / 真 DirPicker，纯逻辑跑在 JVM 上） ----------
+# 这一段要编真 FileOps 与 DirPicker，它们引用 R，所以依赖 build.ps1 生成的 build\gen；
+# 没生成过就跳过并提示，不把整轮测试判失败
+$AndroidHome2 = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { "D:\android-sdk" }
+$AndroidJar = Join-Path $AndroidHome2 "platforms\android-34\android.jar"
+$GenDir = Join-Path $Root "build\gen"
+$nameCode = 0
+if ((Test-Path $GenDir) -and (Test-Path $AndroidJar)) {
+    $NameOut = Join-Path $OutDir "nextname"
+    New-Item -ItemType Directory -Path $NameOut -Force | Out-Null
+    # javac 的「过时 API」提示走 stderr，Stop 策略会把它当致命错误，这一段自己降级
+    $prev3 = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    & $Javac -encoding UTF-8 -nowarn -classpath $AndroidJar `
+        -sourcepath "$(Join-Path $Root 'src');$GenDir" -d $NameOut `
+        (Join-Path $Root "tests\NextNameTests.java") 2>&1 | ForEach-Object { Write-Host $_ }
+    $compileCode = $LASTEXITCODE
+    if ($compileCode -ne 0) { $ErrorActionPreference = $prev3; throw "新建名测试编译失败" }
+    $nameLog = & $Java "-Dfile.encoding=UTF-8" "-Dstdout.encoding=UTF-8" "-cp" "$NameOut;$AndroidJar" com.lrtwjhs.lanjuan.ui.NextNameTests 2>&1 | Out-String
+    $nameCode = $LASTEXITCODE
+    $ErrorActionPreference = $prev3
+    Write-Host $nameLog
+    $nameReport = Join-Path $ReportDir "nextname-tests.txt"
+    [IO.File]::WriteAllText($nameReport, "# 揽卷新建名与选目录校验测试报告`n时间：$stamp`n`n$nameLog", (New-Object Text.UTF8Encoding($false)))
+    Write-Host "报告：$nameReport" -ForegroundColor Green
+} else {
+    Write-Host "跳过第三段：先运行 build.ps1 生成 build\gen\R.java" -ForegroundColor Yellow
+}
+
+if ($code -ne 0 -or $trashCode -ne 0 -or $nameCode -ne 0) { exit 1 }
