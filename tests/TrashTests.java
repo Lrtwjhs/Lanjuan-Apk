@@ -6,6 +6,7 @@ import android.os.Environment;
 import android.os.storage.StorageManager;
 import android.os.storage.StorageVolume;
 
+import com.lrtwjhs.lanjuan.core.NameLimit;
 import com.lrtwjhs.lanjuan.core.RestorePlan;
 import com.lrtwjhs.lanjuan.data.IndexStore;
 import com.lrtwjhs.lanjuan.data.StorageRoots;
@@ -15,6 +16,7 @@ import java.io.FileOutputStream;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -123,6 +125,7 @@ public final class TrashTests {
         t.group19_noMedia();
         t.group20_badRecordName();
         t.group21_purgeBatchLimit();
+        t.group22_longName();
 
         System.out.println("======== 揽卷回收站数据层测试 ========");
         System.out.println("通过 " + passed + " 项，失败 " + FAILURES.size() + " 项");
@@ -1322,6 +1325,56 @@ public final class TrashTests {
                 }
             }
             check(!saidAgain, "已清完的一轮不再提「另有」");
+        } finally {
+            tearDown();
+        }
+    }
+
+    /**
+     * 22. 超长文件名：回收站内的名字要压进单段名上限（255 <b>字节</b>），否则直接删不掉。
+     *
+     * <p>App 自己的新建/改名限制 20 个字符，但用户存储里的名字不一定来自 App——电脑拷来的、
+     * 浏览器下载的、压缩包解开的，八十字很常见。回收站内要存成「13 位时间戳_原名」，
+     * 前缀 14 字节一加就过 255，{@code renameTo} 返回 false，用户点删除只看到「删除失败」。
+     *
+     * <p>Android 的上限是字节，Windows 桌面是 255 个字符，所以这个缺陷在桌面上「删得掉」——
+     * 这里不断言 rename 成败，而是直接断言回收站内名字的字节数，两种平台都能证伪。
+     */
+    private void group22_longName() throws Exception {
+        nextGroup("超长文件名：删除与恢复都不该因为「名字太长」失败");
+        setUp();
+        try {
+            // 81 个汉字 = 243 字节：加 14 字节时间戳前缀后 257，越过 255
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < 81; i++) {
+                sb.append('长');
+            }
+            String longName = sb.toString() + ".txt";
+            File longFile = fileIn(internal, longName);
+            // 名字本身还在 255 以内（Android 上建得出来），但加上「13 位毫秒 + 下划线」的
+            // 回收站前缀就越界了——这才是要验的点，不是样例本身超长
+            check(NameLimit.utf8Length(longName) + 14 > NameLimit.MAX_BYTES,
+                    "样例加上时间戳前缀后会越过 255 字节（实际 "
+                            + (NameLimit.utf8Length(longName) + 14) + "）");
+
+            moveToAsync(Collections.singletonList(longFile), new CountDownLatch(1), "moveTo 超长名");
+            eq(Trash.items(ctx).size(), 1, "超长名也进了回收站（不是「删除失败」）");
+            check(!longFile.exists(), "原位已腾空");
+
+            String trashName = Trash.items(ctx).get(0).trashName;
+            check(NameLimit.utf8Length(trashName) <= NameLimit.MAX_BYTES,
+                    "回收站内名字不超过 255 字节（实际 "
+                            + NameLimit.utf8Length(trashName) + "）");
+            check(new File(trashDir(internal), trashName).exists(),
+                    "回收站内文件确实落地");
+
+            // 恢复：按记录里的原路径放回，名字回到完整的原名，不该被截断连累
+            Ui.resetToasts();
+            IndexStore.reset();
+            restoreAllAsync(Trash.items(ctx), new ArrayList<Trash.Orphan>(),
+                    new CountDownLatch(1), "restoreAll 超长名");
+            check(longFile.exists(), "超长名文件已回到原位");
+            eq(Trash.items(ctx).size(), 0, "恢复后记录清空");
         } finally {
             tearDown();
         }

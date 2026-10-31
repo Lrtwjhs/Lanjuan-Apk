@@ -7,6 +7,7 @@ import com.lrtwjhs.lanjuan.core.WatchBudget;
 import com.lrtwjhs.lanjuan.core.WatchOps;
 import com.lrtwjhs.lanjuan.core.MediaDiff;
 import com.lrtwjhs.lanjuan.core.MoveRestore;
+import com.lrtwjhs.lanjuan.core.NameLimit;
 import com.lrtwjhs.lanjuan.core.SafeRename;
 import com.lrtwjhs.lanjuan.core.SearchEngine;
 import com.lrtwjhs.lanjuan.core.SearchHit;
@@ -76,6 +77,7 @@ public class CoreTests {
         testTx();
         testMoveRestore();
         testTreeCopy();
+        testNameLimit();
         testSafeRename();
         testPerformance();
 
@@ -1009,6 +1011,74 @@ public class CoreTests {
     }
 
     /**
+     * 文件名上限：Android 的单段名上限是 255 <b>字节</b>，不是字符。
+     * 中文一个字 3 字节、emoji 4 字节，所以「按字符截断」根本挡不住；
+     * 截断还必须在完整码点边界上，切一半会留下半个代理对。
+     */
+    private static void testNameLimit() {
+        eq("名字长度：ASCII 一字节", 1, NameLimit.utf8Length("a"));
+        eq("名字长度：中文三字节", 3, NameLimit.utf8Length("中"));
+        eq("名字长度：增补字符四字节", 4, NameLimit.utf8Length("😀"));
+        eq("名字长度：中英混排", 12, NameLimit.utf8Length("报告ab.txt"));
+
+        // 短名字原样返回，一个字符都不动
+        eq("短名字不截断", "报告.txt", NameLimit.fit("报告.txt", NameLimit.MAX_BYTES));
+
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 200; i++) {
+            sb.append('长');
+        }
+        String longName = sb.toString() + ".txt";
+        String fitted = NameLimit.fit(longName, NameLimit.MAX_BYTES);
+        check("超长名字被压到上限内（实际 " + NameLimit.utf8Length(fitted) + "）",
+                NameLimit.utf8Length(fitted) <= NameLimit.MAX_BYTES);
+        check("截断后仍保住扩展名", fitted.endsWith(".txt"));
+        check("截断后还有内容（不是只剩后缀）", fitted.length() > 4);
+
+        // 恰好等于上限：不截、不误伤
+        String exact = repeat('a', NameLimit.MAX_BYTES);
+        eq("正好到上限时不截断", exact, NameLimit.fit(exact, NameLimit.MAX_BYTES));
+        eq("超一字节才截断（截到上限为止）", NameLimit.MAX_BYTES,
+                NameLimit.utf8Length(NameLimit.fit(repeat('a', NameLimit.MAX_BYTES + 1),
+                        NameLimit.MAX_BYTES)));
+
+        // 代理对不能被切一半：切出来的串必须是整数个完整码点。
+        // 注意用 StringBuilder 追加字符串字面量，不能拿 char 去拼增补字符——
+        // char 装不下 U+1F600，拼出来是两个孤立代理，测的就不是同一件事了
+        StringBuilder emojiSb = new StringBuilder();
+        for (int i = 0; i < 100; i++) {
+            emojiSb.append("😀");
+        }
+        String cutEmoji = NameLimit.truncateUtf8(emojiSb.toString(), 10);
+        eq("截断不切半个代理对（10 字节 = 2 个 emoji）", 2,
+                cutEmoji.codePointCount(0, cutEmoji.length()));
+        eq("截断后字节数不超过预算", 8, NameLimit.utf8Length(cutEmoji));
+
+        // 前缀优先：时间戳是防重名的关键，不能被名字挤掉
+        String prefixed = NameLimit.withPrefix("1751000000000_", longName, NameLimit.MAX_BYTES);
+        check("带前缀后仍在字节上限内（实际 " + NameLimit.utf8Length(prefixed) + "）",
+                NameLimit.utf8Length(prefixed) <= NameLimit.MAX_BYTES);
+        check("带前缀后时间戳完整保留", prefixed.startsWith("1751000000000_"));
+        check("带前缀后扩展名仍在末尾", prefixed.endsWith(".txt"));
+
+        // 前缀自己就超预算：退化为截断前缀，不返回空串
+        String hugePrefix = repeat('p', 300);
+        String onlyPrefix = NameLimit.withPrefix(hugePrefix, "a.txt", NameLimit.MAX_BYTES);
+        eq("前缀超预算时截断前缀", NameLimit.MAX_BYTES, NameLimit.utf8Length(onlyPrefix));
+
+        eq("空名字返回空串", "", NameLimit.fit(null, 100));
+        eq("预算为零返回空串", "", NameLimit.fit("a.txt", 0));
+    }
+
+    private static String repeat(char c, int times) {
+        StringBuilder sb = new StringBuilder(times);
+        for (int i = 0; i < times; i++) {
+            sb.append(c);
+        }
+        return sb.toString();
+    }
+
+    /**
      * 撤销方向的改名：{@code renameTo} 的两副面孔——失败只返回 false（被当成撤销成功）、
      * 成功会覆盖已占用的目标（静默吃掉别人的文件）。两者都必须变成可判定的结果。
      */
@@ -1179,6 +1249,24 @@ public class CoreTests {
         check("matches 前缀相似不误伤", !IndexBatch.matches("/ab/c.txt", paths("/a")));
         check("matches 空集合不命中", !IndexBatch.matches("/a", new HashSet<String>()));
 
+        // 9b. 两套匹配实现必须给同一答案：≤8 项逐个前缀比，>8 项改成向上找父路径。
+        //     同一语义两套代码最容易分叉，这里把两条路径钉在同一批断言上。
+        //     实测分叉点：向上的循环停在「第一段之下」，根 "/" 永远轮不到——
+        //     集合里只要有根，小集合分支（靠 dir 以斜杠结尾）能命中，大集合却漏。
+        Set<String> nine = paths("/r0", "/r1", "/r2", "/r3", "/r4", "/r5", "/r6", "/r7", "/r8");
+        eq("大集合规模确实是 9（走 >8 分支）", 9, nine.size());
+        check("大集合：子孙命中", IndexBatch.matches("/r0/x/y.txt", nine));
+        check("大集合：自身命中", IndexBatch.matches("/r3", nine));
+        check("大集合：前缀相似不误伤", !IndexBatch.matches("/r00/x.txt", nine));
+        check("大集合：兄弟目录不串", !IndexBatch.matches("/r/anything.txt", nine));
+        Set<String> nineWithRoot = new HashSet<>(nine);
+        nineWithRoot.add("/");
+        check("大集合：含根时全部命中（与小集合同语义）",
+                IndexBatch.matches("/any/where.txt", nineWithRoot));
+        check("小集合：含根时全部命中",
+                IndexBatch.matches("/any/where.txt", paths("/")));
+        check("小集合：前缀相似不误伤", !IndexBatch.matches("/ab/c.txt", paths("/a")));
+
         // 10. 与旧逐条实现黄金对照（路径集合 + 条目数都必须一致）
         List<FileEntry> big = new ArrayList<>();
         for (int i = 0; i < 2000; i++) {
@@ -1223,10 +1311,17 @@ public class CoreTests {
                 }
             }
             Set<String> fuzzRm = new HashSet<>();
-            int removeCount = fuzzRnd.nextInt(4);
+            // 一半轮次走「大集合」分支（>8 项，逐级上溯父路径），一半走小集合（逐个前缀比）。
+            // 原随机只出 0~3 项，大集合分支从来没被对拍覆盖过，正因如此「根 / 在大集合里
+            // 永远命中不了」这个分叉一直绿着。
+            boolean bigRemove = fuzzRnd.nextBoolean();
+            int removeCount = bigRemove ? 9 + fuzzRnd.nextInt(4) : fuzzRnd.nextInt(4);
             for (int i = 0; i < removeCount; i++) {
                 int d = fuzzRnd.nextInt(dirs);
-                fuzzRm.add(fuzzRnd.nextBoolean()
+                fuzzRm.add(bigRemove && i >= dirs
+                        // 补齐到 9 项以上的噪声路径，保证集合真的超过阈值
+                        ? "/fz/noise" + i + "/z" + fuzzRnd.nextInt(3)
+                        : fuzzRnd.nextBoolean()
                         ? "/fz/d" + d
                         : "/fz/d" + d + "/f" + fuzzRnd.nextInt(8) + ".txt");
             }

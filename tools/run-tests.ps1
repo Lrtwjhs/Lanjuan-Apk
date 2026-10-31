@@ -53,6 +53,7 @@ if ($LASTEXITCODE -ne 0) { throw "shim 编译失败" }
 & $Javac -encoding UTF-8 -cp $TrashOut -d $TrashOut `
     (Join-Path $Root "src\com\lrtwjhs\lanjuan\ui\Trash.java") `
     (Join-Path $Root "src\com\lrtwjhs\lanjuan\core\RestorePlan.java") `
+    (Join-Path $Root "src\com\lrtwjhs\lanjuan\core\NameLimit.java") `
     (Join-Path $Root "src\com\lrtwjhs\lanjuan\core\SafeRename.java") `
     (Join-Path $Root "src\com\lrtwjhs\lanjuan\core\TransferPlan.java") `
     (Join-Path $Root "src\com\lrtwjhs\lanjuan\core\Tx.java") `
