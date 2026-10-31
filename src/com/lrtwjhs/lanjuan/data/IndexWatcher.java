@@ -7,6 +7,7 @@ import android.os.HandlerThread;
 
 import com.lrtwjhs.lanjuan.core.WatchBudget;
 import com.lrtwjhs.lanjuan.core.WatchOps;
+import com.lrtwjhs.lanjuan.core.WatchPlan;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -15,12 +16,15 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 索引实时监听器（索引升级第一期，2026-10-31 定案）。
+ * 索引实时监听器（索引升级第一期，2026-10-31 定案；二期扩到二级目录）。
  *
  * <p>Linux inotify 的硬约束：非递归、每目录一个 watch、每进程约 8192 个上限、事件队列会溢出。
- * 所以本类只监听<b>浅层热目录</b>——各存储根、根的一级子目录（跳过 Android/data 等私有目录），
- * 以及运行期间新出现的一级目录；深层目录仍靠启动校准与手动重扫兜底。watch 总数设上限护栏，
- * 超出不再扩展，宁可漏事件也不拖垮进程。
+ * 所以本类只监听<b>浅层热目录</b>——各存储根、一级子目录、二级子目录（{@link WatchPlan#MAX_DEPTH}），
+ * 以及运行期间新出现的浅层目录；更深的变化靠浏览补挂、启动校准与手动重扫兜底。
+ *
+ * <p>为什么二期要下探到二级：只挂一级时，{@code DCIM/Camera}、{@code Download/微信}
+ * 这类「一级目录的子文件夹」里的外部增删收不到事件——相机拍完的照片、下载器落到子文件夹的任务
+ * 都会在索引里长期留着已删条目。监听到二级才盖住这些最常见的写入路径。
  *
  * <p>事件处理三条纪律（业界共识）：观察者必须被强引用（局部变量会被回收导致静默失效）；
  * {@code onEvent} 里只入队不做任何 I/O；批次在后台线程折叠成增量操作（{@link WatchOps}）
@@ -31,8 +35,13 @@ import java.util.Map;
  */
 final class IndexWatcher {
 
-    /** watch 总数护栏：一级目录集合撑不到几百个，超限说明目录结构异常，停止扩展 */
-    private static final int MAX_WATCHES = 512;
+    /**
+     * watch 总数护栏。
+     *
+     * <p>Android 的 {@code /proc/sys/fs/inotify/max_user_watches} 常见为 8192（新系统 65536），
+     * 2048 给热目录留足余量、又不至于把内核配额吃掉。超出即停止扩展，宁可漏事件也不拖垮进程。
+     */
+    private static final int MAX_WATCHES = 2048;
     /** 批次防抖：事件风暴（解压、批量下载）合并成一次索引更新 */
     private static final long DEBOUNCE_MS = 500;
 
@@ -43,7 +52,9 @@ final class IndexWatcher {
 
     private final Host host;
     private final Map<String, Observer> watches = new LinkedHashMap<>();
-    /** 预算账本：基础集常驻、浏览集 LRU，真正决定 512 个 watch 给谁 */
+    /** 各存储根路径：仅用于算「相对深度」，决定某个目录能不能常驻监听 */
+    private final List<String> rootPaths = new ArrayList<>();
+    /** 预算账本：基础集常驻、浏览集 LRU，真正决定这些 watch 给谁 */
     private final WatchBudget budget = new WatchBudget(MAX_WATCHES);
     private HandlerThread thread;
     private Handler handler;
@@ -54,30 +65,56 @@ final class IndexWatcher {
         this.host = host;
     }
 
-    /** 挂载监听：各存储根本身 + 一级子目录（跳过私有与隐藏目录） */
+    /** 挂载监听：各存储根本身 + 一级子目录 + 二级子目录（跳过私有、隐藏与内部目录） */
     synchronized void start(Context context, List<StorageRoots.Root> roots) {
         ensureThread();
+        rootPaths.clear();
         for (StorageRoots.Root root : roots) {
             if (root.dir == null || !root.dir.exists()) {
                 continue;
             }
-            watchDir(root.dir.getAbsolutePath());
-            File[] children = root.dir.listFiles();
-            if (children == null) {
-                continue;
-            }
-            for (File child : children) {
-                if (child.isDirectory() && !FileIndexer.skipDirectory(child.getAbsolutePath())
-                        && !child.getName().startsWith(".")) {
-                    watchDir(child.getAbsolutePath());
-                }
-            }
+            String rootPath = root.dir.getAbsolutePath();
+            rootPaths.add(rootPath);
+            watchDir(rootPath);
+            watchShallow(root.dir, 1);
         }
         started = true;
     }
 
+    /**
+     * 按深度向下补挂子目录：一级目录把子项挂上后再往里走一层，且不再深入。
+     *
+     * <p>两级就够：inotify 挂一个目录能收到它的直接子项变化，所以挂到二级目录
+     * 就看得见「二级目录里的文件」增删，正好盖住 DCIM/Camera、Download/某应用 这类路径。
+     */
+    private void watchShallow(File dir, int depth) {
+        if (depth > WatchPlan.MAX_DEPTH) {
+            return;
+        }
+        File[] children = dir.listFiles();
+        if (children == null) {
+            return;
+        }
+        for (File child : children) {
+            if (watches.size() >= MAX_WATCHES) {
+                return;
+            }
+            if (!child.isDirectory()) {
+                continue;
+            }
+            String path = child.getAbsolutePath();
+            if (!WatchPlan.accept(path)) {
+                continue;
+            }
+            watchDir(path);
+            watchShallow(child, depth + 1);
+        }
+    }
+
     /** 重扫完成后重建监听集（目录结构可能已变化） */
     synchronized void refresh(Context context, List<StorageRoots.Root> roots) {
+        // 重建要清空 pending，先把攒着的事件落地：重扫期间的增删不能就此丢掉
+        flush();
         stopAll();
         start(context, roots);
     }
@@ -118,6 +155,10 @@ final class IndexWatcher {
             return;
         }
         if (watches.size() >= MAX_WATCHES) {
+            return;
+        }
+        // 深层目录不进常驻集：一次解压就能造出成千上万个，来者皆挂会把热目录挤出去
+        if (WatchPlan.depthOf(path, rootPaths) > WatchPlan.MAX_DEPTH) {
             return;
         }
         watch(path, true);

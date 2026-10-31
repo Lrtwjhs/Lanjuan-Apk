@@ -4,17 +4,17 @@ import java.util.Iterator;
 import java.util.LinkedHashSet;
 
 /**
- * 监听预算（纯 Java，供 JVM 测试）：决定 512 个 inotify watch 该给谁。
+ * 监听预算（纯 Java，供 JVM 测试）：决定有限的 inotify watch 配额该给谁。
  *
  * <p>两类监听：
  * <ul>
- *   <li><b>基础集</b>（存储根 + 一级热目录）——常驻，永不驱逐；</li>
+ *   <li><b>基础集</b>（存储根 + 一级热目录 + 二级目录）——常驻，永不驱逐；</li>
  *   <li><b>浏览集</b>（用户当前打开的目录）——LRU，超预算时淘汰最久没浏览的那个。</li>
  * </ul>
  *
- * <p>只挂「浏览目录本身」不挂子目录：inotify 监听一个目录就能收到<b>其直接子项</b>的
- * 增删改名，而用户在文件页看到的正是当前目录的直接子项——这是唯一能亲眼看见的实时性。
- * 深层变化本来就有启动校准、一级热目录与三天兜底，为它翻倍消耗预算不划算。
+ * <p>基础集只到二级（见 {@link WatchPlan#MAX_DEPTH}）：inotify 监听一个目录就能收到
+ * <b>其直接子项</b>的增删改名，二级目录正好盖住 DCIM/Camera、Download/某应用 这类
+ * 最常见的写入路径。更深的变化不常驻，靠浏览补挂（LRU）与启动校准、重扫兜底。
  *
  * Author: 一苇杭之 · Copyright @Lrtwjhs
  */
