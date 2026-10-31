@@ -853,7 +853,7 @@ public final class DirPicker {
         File target = new File(dir, name);
         if (target.exists()) {
             // 与文件页共用一套提示，两处入口不各说一套
-            return FileOps.nameTakenTip(target, false, false);
+            return FileOps.nameTakenTip(target);
         }
         return null;
     }

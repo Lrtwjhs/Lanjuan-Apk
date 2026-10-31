@@ -147,9 +147,17 @@ public final class NextNameTests {
         check("点开头被拦（列表看不见它）",
                 "以点开头的文件夹不会显示".equals(problem(dir, ".hidden")));
         check("同名文件夹按目录话术",
-                "目录下已存在该名字的文件夹，请重新命名！".equals(problem(dir, "已有文件夹")));
+                "已存在该名字的文件夹，请重新命名！".equals(problem(dir, "已有文件夹")));
         check("同名文件按文件话术",
                 "已存在该名字的文件，请重新命名！".equals(problem(dir, "已有文件.txt")));
+
+        // 重名文案只有两句，重命名 / 落地撞名 / 新建 / 选目录一律共用。
+        // 2026-10-31 收敛：重命名不再单独说「同类型文件」——撞上的东西必然带着目标这个
+        // 完整名字、后缀也必然一致，那三个字恒真且无用，只是让同一件事有两套说法。
+        check("撞文件夹只有一句（不再带「目录下」）", "已存在该名字的文件夹，请重新命名！".equals(
+                FileOps.nameTakenTip(new File(dir, "已有文件夹"))));
+        check("撞文件只有一句（重命名同样走这句）", "已存在该名字的文件，请重新命名！".equals(
+                FileOps.nameTakenTip(new File(dir, "已有文件.txt"))));
         check("正常名放行", problem(dir, "新名字") == null);
         check("带括号的正常名放行", problem(dir, "新建文件夹 (2)") == null);
         check("前后空格不算名字的一部分（空名仍被拦）", "名称不能为空".equals(problem(dir, "   ")));
