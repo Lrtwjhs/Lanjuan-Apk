@@ -22,7 +22,9 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -53,6 +55,13 @@ public final class IndexStore implements IndexWatcher.Host {
      * 小索引可能真的是用户删了大量文件，不该反复重扫。
      */
     private static final int SHRINK_GUARD_MIN = 500;
+    /**
+     * 单批最多对多少个目录做目录级复核。超过就不做「半份复核」，改挂一次重扫收敛——
+     * 一次解压五万个文件会涉及成百上千个目录，逐个 listFiles 会把监听线程拖住。
+     */
+    private static final int MAX_RECONCILE_DIRS = 200;
+    /** 单棵子树补录的目录数上限，超了同样不硬吃，交给重扫 */
+    private static final int MAX_SUBTREE_DIRS = 2000;
 
     private static volatile IndexStore instance;
     private static volatile android.content.Context appContext;
@@ -554,50 +563,82 @@ public final class IndexStore implements IndexWatcher.Host {
     }
 
     /**
-     * 监听器批次落地：整批折叠成「删除集合 + 新增列表」后<b>单趟</b>应用。
+     * 监听器批次落地：<b>先在锁外把整批算成一份计划，再单趟原子替换</b>。
      *
      * <p>旧实现逐条调 {@link #addSingle}/{@link #removePath}，而这两个方法每次都把整张表
      * 拷一遍，N 条事件就是 O(N × 全表)——解压千文件时为 4×10⁸ 级引用搬移，秒级 CPU 加
      * GC 风暴。改由 {@link IndexBatch#apply} 一趟完成，复杂度降到 O(条目 + 操作)。
      *
-     * <p>文件存在性判断与条目构造放在锁外（要 stat，属 I/O），不占索引锁。
+     * <p><b>批次一致性</b>：批次分「计划」与「落地」两段。计划段只读磁盘与索引（listFiles /
+     * stat / 子树遍历），产出一份完整的删除集合与新增列表；任何一步读不动就把这份计划整体作废，
+     * 绝不留半份。落地段只有一次 {@link IndexBatch#apply} 与一次引用替换，落盘再走
+     * 「临时文件 → 改名」的原子换名，因此内存与磁盘都不会出现「只改了一半」的中间态。
+     * 计划作废或触及上限时退回「只按事件落地」，并挂一次延迟重扫收敛。
      */
     @Override
     public void applyWatchOps(List<WatchOps.Op> ops) {
         if (ops == null || ops.isEmpty() || !ready) {
             return;
         }
-        Set<String> removes = null;
-        List<FileEntry> adds = null;
-        List<File> subtrees = null;
+        Set<String> removes = new HashSet<>();
+        List<FileEntry> adds = new ArrayList<>();
+        // 本批涉及的目录：每条操作的父目录 + 整棵进来的目录自身，用于事后目录级复核
+        Set<String> touched = new LinkedHashSet<>();
+        boolean needRescan = false;
         for (WatchOps.Op op : ops) {
+            if (op.path == null) {
+                continue;
+            }
+            String parent = parentOf(op.path);
+            if (parent != null) {
+                touched.add(parent);
+            }
             if (op.op == WatchOps.OP_REMOVE) {
-                if (removes == null) {
-                    removes = new HashSet<>();
-                }
                 removes.add(op.path);
-            } else if (op.path != null) {
-                File file = new File(op.path);
-                if (file.exists()) {
-                    // 整棵目录进来（外部移动/解压文件夹）：必须走子树补录。
-                    // 只补目录条目会让里面的文件全部搜不到——重命名或搬进来一个千文件目录，
-                    // 索引里就只剩那个目录本身，直到下次全盘重扫才恢复。
-                    if (op.op == WatchOps.OP_ADD_SUBTREE && file.isDirectory()) {
-                        if (subtrees == null) {
-                            subtrees = new ArrayList<>();
-                        }
-                        subtrees.add(file);
-                        continue;
-                    }
-                    if (adds == null) {
-                        adds = new ArrayList<>();
-                    }
-                    adds.add(entryOf(file));
+                continue;
+            }
+            File file = new File(op.path);
+            if (!file.exists()) {
+                // 同一批里刚建又被删（解压临时文件），最终态就是不存在，交给复核确认
+                touched.add(op.path);
+                continue;
+            }
+            // 整棵目录进来（外部移动/解压文件夹）：必须整棵收进同一份计划。
+            // 只补目录条目会让里面的文件全部搜不到；逐棵调 addSubtree 则会退化成
+            // 「一棵一棵提交」，中途失败就留下半份子树——这里改成先算完再一起落地。
+            if (op.op == WatchOps.OP_ADD_SUBTREE && isDirectory(file)) {
+                touched.add(op.path);
+                List<FileEntry> subtree = new ArrayList<>();
+                if (!collectSubtree(file, subtree)) {
+                    // 子树读不动或规模超限：整棵丢弃，本批改为靠重扫收敛，不留半棵
+                    needRescan = true;
+                    continue;
+                }
+                adds.addAll(subtree);
+            } else {
+                adds.add(entryOf(file));
+            }
+        }
+        // 目录级复核：把这一批涉及目录的磁盘实况与索引直接对照，补上丢事件漏掉的文件、
+        // 摘掉丢事件没删掉的条目。计划要么整份生效，要么整份作废（返回 null）。
+        if (!touched.isEmpty()) {
+            if (touched.size() > MAX_RECONCILE_DIRS) {
+                android.util.Log.w("LanjuanIndex", "reconcile skipped: dirs=" + touched.size()
+                        + " > " + MAX_RECONCILE_DIRS);
+                needRescan = true;
+            } else {
+                ReconcilePlan plan = reconcile(touched);
+                if (plan == null) {
+                    needRescan = true;
+                } else {
+                    removes.addAll(plan.removes);
+                    adds.addAll(plan.adds);
                 }
             }
         }
         List<FileEntry> updated;
         synchronized (this) {
+            // 单趟落地：一次遍历 + 一次引用替换，要么整批生效要么原样不动
             updated = IndexBatch.apply(entries, removes, adds, FileIndexer.MAX_ENTRIES);
             if (updated != null) {
                 entries = updated;
@@ -605,16 +646,159 @@ public final class IndexStore implements IndexWatcher.Host {
                 statsCache = null;
             }
         }
-        // 子树补录放在批量落地之后：先让目录条目进去，再整棵走一遍 BFS 收子项
-        if (subtrees != null) {
-            for (File dir : subtrees) {
-                addSubtree(dir);
-            }
+        if (needRescan) {
+            scheduleCorrectingRescan();
         }
-        if (updated != null || subtrees != null) {
+        if (updated != null) {
             snapshotSavedAt = System.currentTimeMillis();
             saveSnapshotInBackground();
         }
+    }
+
+    /** 一次复核的成果：要摘掉的条目与要补录的条目，落地时与其他操作合并成同一批 */
+    private static final class ReconcilePlan {
+        final Set<String> removes;
+        final List<FileEntry> adds;
+
+        ReconcilePlan(Set<String> removes, List<FileEntry> adds) {
+            this.removes = removes;
+            this.adds = adds;
+        }
+    }
+
+    /**
+     * 对若干目录做目录级复核：磁盘直接子项 vs 索引直接子项，双侧求差。
+     *
+     * <p>为什么要它：文件系统事件会丢——解压千文件实测只到 932 条，搬进来的目录少收十几个。
+     * 事件丢了索引就永远少那几条，只能等重扫。复核以「磁盘为准」直接对齐，成本只有几个
+     * {@code listFiles}。
+     *
+     * <p>安全边界：只补不删目录。漏建/漏删的<b>文件</b>双向对齐；目录条目只补不删——
+     * 删目录会级联整棵子树，正是索引塌陷的成因，宁可留一个孤儿目录条目等重扫清掉。
+     *
+     * @return 完整计划；任一目录读不动就返回 {@code null}，调用方据此整份作废
+     */
+    private ReconcilePlan reconcile(Set<String> dirs) {
+        // 索引侧只遍历一遍，按父目录分桶（逐目录 query 会变成 O(目录数 × 全表)）
+        Map<String, Set<String>> indexedFiles = new HashMap<>();
+        Map<String, Set<String>> indexedDirs = new HashMap<>();
+        try {
+            synchronized (this) {
+                for (FileEntry entry : entries) {
+                    String parent = parentOf(entry.path);
+                    if (parent == null || !dirs.contains(parent)) {
+                        continue;
+                    }
+                    Map<String, Set<String>> bucket = entry.directory ? indexedDirs : indexedFiles;
+                    Set<String> known = bucket.get(parent);
+                    if (known == null) {
+                        known = new HashSet<>();
+                        bucket.put(parent, known);
+                    }
+                    known.add(entry.path);
+                }
+            }
+            Set<String> removes = new HashSet<>();
+            List<FileEntry> adds = new ArrayList<>();
+            for (String dir : dirs) {
+                File folder = new File(dir);
+                if (!folder.exists()) {
+                    // 目录本身已经没了：它自己的条目交给删除事件级联，这里不猜
+                    continue;
+                }
+                File[] children;
+                try {
+                    children = folder.listFiles();
+                } catch (Exception e) {
+                    return null;
+                }
+                if (children == null) {
+                    // 存在却列不出来（权限/IO 抖动）：整份复核作废，不交半份计划
+                    return null;
+                }
+                Set<String> onDisk = new HashSet<>();
+                for (File child : children) {
+                    String path = child.getAbsolutePath();
+                    boolean dirFlag = isDirectory(child);
+                    // 收录口径必须与全盘扫描严格一致：隐藏目录与 skipDirectory 的目录都不进索引。
+                    // 口径不一致会让复核把扫描器故意跳过的目录补回来，此刻无伤，但每次复核都会
+                    // 累加，索引条数只涨不降，与「磁盘为准」直接矛盾。
+                    if (dirFlag && (child.getName().startsWith(".")
+                            || FileIndexer.skipDirectory(path))) {
+                        continue;
+                    }
+                    if (!dirFlag) {
+                        onDisk.add(path);
+                    }
+                    Map<String, Set<String>> bucket = dirFlag ? indexedDirs : indexedFiles;
+                    Set<String> known = bucket.get(dir);
+                    if (known == null || !known.contains(path)) {
+                        adds.add(entryOf(child, dirFlag));
+                    }
+                }
+                Set<String> knownFiles = indexedFiles.get(dir);
+                if (knownFiles != null) {
+                    for (String path : knownFiles) {
+                        if (!onDisk.contains(path)) {
+                            removes.add(path);
+                        }
+                    }
+                }
+            }
+            return new ReconcilePlan(removes, adds);
+        } catch (Throwable t) {
+            android.util.Log.w("LanjuanIndex", "reconcile aborted: " + t);
+            return null;
+        }
+    }
+
+    /** 目录路径的父路径；根路径与无斜杠的路径返回 null */
+    private static String parentOf(String path) {
+        int slash = path.lastIndexOf('/');
+        return slash > 0 ? path.substring(0, slash) : null;
+    }
+
+    /**
+     * 把一棵目录树收成条目列表（不含锁，纯读磁盘）。
+     *
+     * @return false 表示某层读不动或目录数超限，调用方必须丢弃已收集的部分
+     */
+    private boolean collectSubtree(File root, List<FileEntry> out) {
+        String rootPath = root.getAbsolutePath();
+        if (root.getName().startsWith(".") || FileIndexer.skipDirectory(rootPath)) {
+            return true;
+        }
+        out.add(entryOf(root, true));
+        ArrayDeque<File> queue = new ArrayDeque<>();
+        queue.add(root);
+        int dirs = 0;
+        while (!queue.isEmpty()) {
+            File dir = queue.poll();
+            File[] children;
+            try {
+                children = dir.listFiles();
+            } catch (Exception e) {
+                return false;
+            }
+            if (children == null) {
+                return false;
+            }
+            for (File child : children) {
+                boolean dirFlag = isDirectory(child);
+                if (dirFlag && (child.getName().startsWith(".")
+                        || FileIndexer.skipDirectory(child.getAbsolutePath()))) {
+                    continue;
+                }
+                out.add(entryOf(child, dirFlag));
+                if (dirFlag) {
+                    queue.add(child);
+                }
+            }
+            if (++dirs > MAX_SUBTREE_DIRS) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** 启动/重建实时监听（快照装载或重扫完成后调用） */
