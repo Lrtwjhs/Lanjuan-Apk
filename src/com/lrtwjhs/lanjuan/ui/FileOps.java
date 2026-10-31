@@ -12,6 +12,7 @@ import android.widget.TextView;
 import com.lrtwjhs.lanjuan.R;
 import com.lrtwjhs.lanjuan.core.FileEntry;
 import com.lrtwjhs.lanjuan.core.MoveRestore;
+import com.lrtwjhs.lanjuan.core.SafeRename;
 import com.lrtwjhs.lanjuan.core.Tx;
 import com.lrtwjhs.lanjuan.core.TypeRegistry;
 import com.lrtwjhs.lanjuan.data.AccessLogStore;
@@ -255,7 +256,11 @@ public final class FileOps {
         if (temp.renameTo(target)) {
             return true;
         }
-        temp.renameTo(source);
+        // 改回原名也过同一道闸：失败要留痕，别让「.lanjuan-rename-*」悄悄留在用户目录里
+        String why = SafeRename.back(temp, source);
+        if (why != null) {
+            android.util.Log.w("LanjuanRename", "rename rollback failed: " + why);
+        }
         return false;
     }
 
@@ -693,10 +698,9 @@ public final class FileOps {
             @Override
             public void run() {
                 // 失败必须抛：Tx 只按异常计数，renameTo 返回 false 会被当成撤销成功，
-                // 界面就会报「已全部回滚」而文件其实还留在目标目录（详见 Tx 类注释）
-                if (!dst.renameTo(source)) {
-                    throw new IllegalStateException("移回原位失败：" + source.getAbsolutePath());
-                }
+                // 界面就会报「已全部回滚」而文件其实还留在目标目录（详见 Tx 类注释）；
+                // 原位置在这期间被别人占了也不能覆盖——那是别人的文件
+                SafeRename.backOrThrow(dst, source);
             }
         };
     }
