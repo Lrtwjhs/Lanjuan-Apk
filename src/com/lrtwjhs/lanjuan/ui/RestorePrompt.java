@@ -208,9 +208,11 @@ public final class RestorePrompt {
             card.addView(body, bodyParams);
         }
 
-        // 名单：独立圆角容器，最多可视 5 行，超出内部滑动
+        // 名单：独立圆角容器，最多可视 5 行，超出内部滑动；
+        // 高度按行数自适应，并补上列表自身 3dp 上下内边距，行高才刚好填满、内容居中
         card.addView(buildList(activity, rows), marginTop(activity,
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, Math.min(rows.size(), VISIBLE_ROWS) * ROW_DP),
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(activity, Math.min(rows.size(), VISIBLE_ROWS) * ROW_DP + 6),
                 flagged > 0 ? 12 : 14));
 
         // 按钮：继续 / 跳过 / 取消
@@ -353,6 +355,7 @@ public final class RestorePrompt {
                     line = new LinearLayout(activity);
                     line.setOrientation(LinearLayout.HORIZONTAL);
                     line.setGravity(Gravity.CENTER_VERTICAL);
+                    line.setMinimumHeight(dp(activity, ROW_DP));
                     line.setPadding(dp(activity, 10), 0, dp(activity, 12), 0);
 
                     FrameLayout badge = badgeHost(activity);
