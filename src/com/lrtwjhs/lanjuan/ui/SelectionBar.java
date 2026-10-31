@@ -117,9 +117,9 @@ public final class SelectionBar {
             chip.setTextSize(12);
             chip.setSingleLine(true);
             chip.setGravity(Gravity.CENTER);
-            // 内边距 8dp（原 12dp）：八枚芯片要在一屏 1080px 内排完
-            chip.setPadding(Ui.dp(activity, 8), Ui.dp(activity, 6),
-                    Ui.dp(activity, 8), Ui.dp(activity, 6));
+            // 内边距 7dp（原 12dp）：最宽态「取消全选」时八枚芯片也要在一屏 1080px 内排完
+            chip.setPadding(Ui.dp(activity, 7), Ui.dp(activity, 6),
+                    Ui.dp(activity, 7), Ui.dp(activity, 6));
             Ui.styleChip(chip, false);
             if (action == ACTION_DELETE) {
                 chip.setTextColor(color(R.color.vermilion));
@@ -156,8 +156,8 @@ public final class SelectionBar {
         selectAll.setText("全选");
         selectAll.setTextSize(12);
         selectAll.setGravity(Gravity.CENTER);
-        selectAll.setPadding(Ui.dp(activity, 8), Ui.dp(activity, 6),
-                Ui.dp(activity, 8), Ui.dp(activity, 6));
+        selectAll.setPadding(Ui.dp(activity, 7), Ui.dp(activity, 6),
+                Ui.dp(activity, 7), Ui.dp(activity, 6));
         // 初始态是「未全选」，所以不带激活底色；全选后才点亮
         Ui.styleChip(selectAll, false);
         selectAll.setOnClickListener(new View.OnClickListener() {
