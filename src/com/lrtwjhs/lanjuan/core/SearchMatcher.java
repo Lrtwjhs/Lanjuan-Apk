@@ -4,7 +4,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Locale;
 import java.util.regex.Matcher;
 
 /**
@@ -18,6 +17,9 @@ public final class SearchMatcher {
 
     private SearchMatcher() {
     }
+
+    /** 单条候选的正则/通配匹配预算：超过即视为该表达式有问题，整次检索收手 */
+    private static final long MATCH_BUDGET_NANOS = 15L * 1000 * 1000;
 
     /** 未命中返回 null */
     public static SearchHit match(SearchQuery query, FileEntry entry) {
@@ -45,6 +47,7 @@ public final class SearchMatcher {
      */
     private static final class Scan {
         final FileEntry entry;
+        final SearchFold nameFold;
         final String lowerName;
         private String lowerPath;
         private boolean pathReady;
@@ -55,13 +58,14 @@ public final class SearchMatcher {
 
         Scan(FileEntry entry) {
             this.entry = entry;
-            this.lowerName = lowerFast(entry.name);
+            this.nameFold = SearchFold.of(entry.name);
+            this.lowerName = nameFold.text;
         }
 
         /** 路径只在名字与首字母都没命中时才需要，别提前给每条都拷一遍长串 */
         String path() {
             if (!pathReady) {
-                lowerPath = lowerFast(entry.path);
+                lowerPath = SearchFold.fold(entry.path);
                 pathReady = true;
             }
             return lowerPath;
@@ -85,26 +89,15 @@ public final class SearchMatcher {
         }
     }
 
-    /** 不含大写字母时原样返回，省掉一次整串拷贝 */
-    private static String lowerFast(String text) {
-        for (int i = 0; i < text.length(); i++) {
-            if (Character.isUpperCase(text.charAt(i))) {
-                return text.toLowerCase(Locale.ROOT);
-            }
-        }
-        return text;
-    }
-
     private static SearchHit containsMatch(SearchQuery query, FileEntry entry) {
-        String name = entry.name;
-        String lowerName = lowerFast(name);
-        int at = lowerName.indexOf(query.lower);
+        SearchFold fold = SearchFold.of(entry.name);
+        int at = fold.text.indexOf(query.lower);
         if (at < 0) {
             return null;
         }
-        int score = name.length() == query.text.length() ? 100 : (at == 0 ? 85 : 70);
+        int score = fold.text.equals(query.lower) ? 100 : (at == 0 ? 85 : 70);
         List<int[]> ranges = new ArrayList<>();
-        addOccurrences(ranges, lowerName, query.lower);
+        addOccurrences(ranges, fold, query.lower);
         return new SearchHit(entry, score, ranges, false, false);
     }
 
@@ -112,7 +105,11 @@ public final class SearchMatcher {
         if (query.pattern == null) {
             return containsMatch(query, entry);
         }
-        if (!query.pattern.matcher(entry.name).matches()) {
+        if (query.poisoned()) {
+            return null;
+        }
+        SearchFold fold = SearchFold.of(entry.name);
+        if (!matchesWithinBudget(query, fold.text)) {
             return null;
         }
         List<int[]> ranges = new ArrayList<>();
@@ -124,22 +121,51 @@ public final class SearchMatcher {
         if (query.pattern == null) {
             return containsMatch(query, entry);
         }
-        Matcher matcher = query.pattern.matcher(entry.name);
+        if (query.poisoned()) {
+            return null;
+        }
+        SearchFold fold = SearchFold.of(entry.name);
+        Matcher matcher;
+        try {
+            matcher = query.pattern.matcher(new DeadlineCharSequence(fold.text));
+        } catch (MatchTimeout timeout) {
+            return null;
+        }
         List<int[]> ranges = new ArrayList<>();
         // 命中判定与高亮范围要分开看：`^`、`\b`、`(?=a)` 这类零长度模式确实匹配，
         // 但匹配区间是空的。旧写法只把「非空区间」当成命中，于是用户搜 `^` 得到「无结果」，
         // 明明每一条都该命中。空区间不算高亮，但必须算命中。
         boolean found = false;
-        while (matcher.find() && ranges.size() < 8) {
-            found = true;
-            if (matcher.end() > matcher.start()) {
-                ranges.add(new int[]{matcher.start(), matcher.end()});
+        try {
+            while (matcher.find() && ranges.size() < 8) {
+                found = true;
+                if (matcher.end() > matcher.start()) {
+                    ranges.add(originalRange(fold, matcher.start(), matcher.end()));
+                }
             }
+        } catch (MatchTimeout timeout) {
+            query.poison();
+            return null;
         }
         if (!found) {
             return null;
         }
         return new SearchHit(entry, 88, ranges, false, false);
+    }
+
+    /** 通配与正则统一走预算包装；超时就把表达式标记为有问题，后续候选直接跳过 */
+    private static boolean matchesWithinBudget(SearchQuery query, String text) {
+        try {
+            return query.pattern.matcher(new DeadlineCharSequence(text)).matches();
+        } catch (MatchTimeout timeout) {
+            query.poison();
+            return false;
+        }
+    }
+
+    /** 折叠串上的区间回映到原文：按簇边界向外取，避免把一个字符高亮成半截 */
+    private static int[] originalRange(SearchFold fold, int start, int end) {
+        return new int[]{fold.mapStart(start), fold.mapEnd(end - 1)};
     }
 
     private static SearchHit pinyinMatch(SearchQuery query, FileEntry entry) {
@@ -187,7 +213,7 @@ public final class SearchMatcher {
             }
             total += score;
             if (lowerName.contains(token)) {
-                addOccurrences(ranges, lowerName, token);
+                addOccurrences(ranges, scan.nameFold, token);
             } else {
                 String initials = scan.initials();
                 if (!initials.isEmpty() && initials.contains(token)) {
@@ -262,18 +288,56 @@ public final class SearchMatcher {
         return scoreToken(new Scan(entry), token);
     }
 
-    private static void addOccurrences(List<int[]> ranges, String lowerName, String token) {
+    private static void addOccurrences(List<int[]> ranges, SearchFold fold, String token) {
         if (token.isEmpty() || ranges.size() >= 8) {
             return;
         }
+        String lowerName = fold.text;
         int from = 0;
         while (from <= lowerName.length() - token.length() && ranges.size() < 8) {
             int at = lowerName.indexOf(token, from);
             if (at < 0) {
                 return;
             }
-            ranges.add(new int[]{at, at + token.length()});
+            ranges.add(originalRange(fold, at, at + token.length()));
             from = at + token.length();
+        }
+    }
+
+    /** 带预算的字符序列：正则回溯时 charAt 会被高频调用，超时立刻抛异常中止 */
+    private static final class DeadlineCharSequence implements CharSequence {
+        private final String text;
+        private final long deadline;
+        private int calls;
+
+        DeadlineCharSequence(String text) {
+            this.text = text;
+            this.deadline = System.nanoTime() + MATCH_BUDGET_NANOS;
+        }
+
+        @Override
+        public int length() {
+            return text.length();
+        }
+
+        @Override
+        public char charAt(int index) {
+            if ((++calls & 31) == 0 && System.nanoTime() > deadline) {
+                throw new MatchTimeout();
+            }
+            return text.charAt(index);
+        }
+
+        @Override
+        public CharSequence subSequence(int start, int end) {
+            return text.subSequence(start, end);
+        }
+    }
+
+    /** 预算耗尽；不填栈帧，抛得再频繁也不产生可观测开销 */
+    private static final class MatchTimeout extends RuntimeException {
+        MatchTimeout() {
+            super(null, null, false, false);
         }
     }
 

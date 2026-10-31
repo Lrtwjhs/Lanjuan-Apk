@@ -2,7 +2,6 @@ package com.lrtwjhs.lanjuan.core;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
@@ -28,6 +27,9 @@ public final class SearchQuery {
         }
     }
 
+    /** 正则表达式长度上限：超过视为非法，避免用户在搜索框里贴进一坨递归式把 CPU 打死 */
+    public static final int MAX_REGEX_LEN = 128;
+
     public final Mode mode;
     public final String raw;
     public final String text;
@@ -36,14 +38,16 @@ public final class SearchQuery {
     public final List<String> excluded;
     public final String letters;
     public final Pattern pattern;
-    /** 正则模式下表达式非法（Pattern 编译失败）：UI 据此给明确提示，而非静默按「无结果」处理 */
+    /** 正则模式下表达式非法（编译失败或超长）：UI 据此给明确提示，而非静默按「无结果」处理 */
     public final boolean regexInvalid;
+    /** 该表达式在真实文件上触发过时间预算：整次检索就此收手，不再逐条试错 */
+    private volatile boolean poisoned;
 
     private SearchQuery(Mode mode, String raw) {
         this.mode = mode;
         this.raw = raw == null ? "" : raw;
         this.text = this.raw.trim();
-        this.lower = text.toLowerCase(Locale.ROOT);
+        this.lower = SearchFold.fold(text);
         this.tokens = new ArrayList<>();
         this.excluded = new ArrayList<>();
         tokenize(text, tokens, excluded);
@@ -62,6 +66,14 @@ public final class SearchQuery {
 
     public boolean empty() {
         return text.isEmpty();
+    }
+
+    boolean poisoned() {
+        return poisoned;
+    }
+
+    void poison() {
+        poisoned = true;
     }
 
     /** 双引号包裹的短语整体成为一个词 */
@@ -87,7 +99,7 @@ public final class SearchQuery {
         if (current.length() == 0) {
             return;
         }
-        String token = current.toString().trim().toLowerCase(Locale.ROOT);
+        String token = SearchFold.fold(current.toString().trim());
         current.setLength(0);
         if (token.isEmpty()) {
             return;
@@ -102,10 +114,14 @@ public final class SearchQuery {
     private static Pattern compilePattern(Mode mode, String text) {
         try {
             if (mode == Mode.WILDCARD) {
-                return Pattern.compile(globToRegex(text), Pattern.CASE_INSENSITIVE);
+                return Pattern.compile(globToRegex(SearchFold.fold(text)),
+                        Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
             }
             if (mode == Mode.REGEX && !text.isEmpty()) {
-                return Pattern.compile(text, Pattern.CASE_INSENSITIVE);
+                if (text.length() > MAX_REGEX_LEN) {
+                    return null;
+                }
+                return Pattern.compile(text, Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
             }
         } catch (PatternSyntaxException ignored) {
             // 非法表达式视为不匹配，由匹配器回退到字面包含
@@ -113,16 +129,29 @@ public final class SearchQuery {
         return null;
     }
 
+    /**
+     * 通配转正则：连续 {@code *} 先合并成一个。
+     *
+     * <p>每个 {@code *} 都会转成一段 {@code .*}，连续多个会叠出经典的灾难性回溯
+     * （实测 8 个星号匹配 25 字符文件名已要 300ms+）；连续星号语义本来就等价于一个。
+     */
     private static String globToRegex(String glob) {
         StringBuilder sb = new StringBuilder("^");
+        boolean star = false;
         for (int i = 0; i < glob.length(); i++) {
             char c = glob.charAt(i);
             if (c == '*') {
-                sb.append(".*");
-            } else if (c == '?') {
-                sb.append('.');
+                if (!star) {
+                    sb.append(".*");
+                    star = true;
+                }
             } else {
-                sb.append(Pattern.quote(String.valueOf(c)));
+                star = false;
+                if (c == '?') {
+                    sb.append('.');
+                } else {
+                    sb.append(Pattern.quote(String.valueOf(c)));
+                }
             }
         }
         return sb.append('$').toString();
