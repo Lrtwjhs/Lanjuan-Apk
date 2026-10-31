@@ -49,6 +49,11 @@ public final class LocalBrowser {
         result.readable = true;
         List<FileEntry> entries = new ArrayList<>(children.length);
         for (File child : children) {
+            // 回收站与暂存区是应用内部目录：开了「显示隐藏文件」也不展示。
+            // 进去删改会让回收站记录与实际脱节（见 AppDirs 的说明）。
+            if (child.isDirectory() && AppDirs.isInternal(child.getName())) {
+                continue;
+            }
             entries.add(toEntry(child));
         }
         result.entries = SearchEngine.filterAndSort(entries, filter, sort);
