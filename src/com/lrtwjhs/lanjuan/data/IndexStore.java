@@ -103,6 +103,28 @@ public final class IndexStore implements IndexWatcher.Host {
     /** 骤减保护是否已经重扫过一次：只重试一次，避免「每次骤减都重扫」的死循环 */
     private boolean shrinkRetryDone = false;
     private volatile boolean loading = false;
+    /**
+     * 整份替换期间的增量操作缓冲：扫描或快照装载会把 {@code entries} 整体换掉，
+     * 换掉那一刻之前做的增删改全部作废。
+     *
+     * <p>这是真实可复现的：冷启动后索引还在后台扫描（{@code onPartial} 一到 ready 就为真，
+     * 界面已经允许删除），用户这时在搜索页删掉一个位于深层目录（未被 inotify 监听的
+     * {@code DCIM/Camera} 之类）的文件——{@code removeAll} 摘掉的是当时那份内存索引，
+     * 而扫描结果是「删除之前」的磁盘快照，{@code onFinished} 一覆盖，被删文件就回来了：
+     * 搜索得到它、分类统计还算它、点开提示「没有可打开此程序的程序」。
+     * 重命名同理，会留下旧名字。
+     *
+     * <p>所以整份替换期间发生的操作一律记在这里，替换完成后按发生顺序重放一遍。
+     * 元素结构 {@code {类型, 参数1, 参数2}}，类型见 {@code PENDING_*}。
+     */
+    private final List<Object[]> pendingOps = new ArrayList<>();
+    /** 正在重放：此时不再往 pendingOps 里追加，否则自己写的自己记，永不收敛 */
+    private boolean replaying = false;
+    private static final int PENDING_REMOVE = 1;
+    private static final int PENDING_RENAME = 2;
+    private static final int PENDING_ADD = 3;
+    /** 缓冲上限：超过说明扫描异常漫长或事件风暴，丢弃并交给重扫收敛，不让它无限吃内存 */
+    private static final int MAX_PENDING = 4096;
     private volatile int scanGeneration = 0;
     private volatile boolean rescanQueued = false;
     private volatile List<FileEntry> statsSource;
@@ -191,6 +213,8 @@ public final class IndexStore implements IndexWatcher.Host {
                         ready = true;
                         loading = false;
                         ensureWatcher(context);
+                        // 装载期间发生的增删改同样要在快照落地后重放（快照最多 6 小时旧）
+                        replayAsync();
                         // 自愈：历史版本曾把「阶段一热门目录」的部分结果落盘成快照，
                         // 表现为几十条却显示「就绪」、搜什么都是空。这种快照先上屏不耽误
                         // 用户点击，随后静默重扫一次换成完整结果。
@@ -356,6 +380,9 @@ public final class IndexStore implements IndexWatcher.Host {
                     IndexStore.this.truncated = truncated;
                     persist();
                     ensureWatcher(context);
+                    // 扫描期间发生的增删改必须在这个「整份替换」之后重放一遍，
+                    // 否则它们会被这份「删除之前拍下的」扫描结果冲掉（详见 pendingOps 注释）
+                    replayAsync();
                 }
                 if (rescanQueued) {
                     rescanQueued = false;
@@ -535,7 +562,11 @@ public final class IndexStore implements IndexWatcher.Host {
 
     /** 监听增量：单条目写入（幂等，已存在同路径则刷新元数据；触顶后不再新增） */
     public void addSingle(java.io.File file) {
-        if (file == null || !ready) {
+        if (file == null) {
+            return;
+        }
+        recordPending(PENDING_ADD, file.getAbsolutePath(), null);
+        if (!ready) {
             return;
         }
         FileEntry entry = entryOf(file);
@@ -577,7 +608,54 @@ public final class IndexStore implements IndexWatcher.Host {
      */
     @Override
     public void applyWatchOps(List<WatchOps.Op> ops) {
-        if (ops == null || ops.isEmpty() || !ready) {
+        if (ops == null || ops.isEmpty()) {
+            return;
+        }
+        // 收录口径必须与全盘扫描一致：隐藏目录、Android/data|obb、回收站与暂存区都不进索引。
+        // 监听器只挂了存储根与一级目录，正常收不到这些路径；但口径要由数据层自己守住——
+        // 一旦有人给隐藏目录补挂监听（noteBrowsing 是照单全挂的），索引就会被塞进
+        // 用户根本不该在搜索结果里看到的东西，而 reconcile 那边却是按口径跳过的。
+        List<WatchOps.Op> accepted = new ArrayList<>(ops.size());
+        for (WatchOps.Op op : ops) {
+            if (op == null || op.path == null) {
+                continue;
+            }
+            if (AppDirs.isInternalPath(op.path)) {
+                continue;
+            }
+            if (op.dir && excludedDir(op.path)) {
+                continue;
+            }
+            accepted.add(op);
+        }
+        if (accepted.isEmpty()) {
+            return;
+        }
+        ops = accepted;
+        // 扫描/装载期间：这批事件此刻落地也会被随后的整份替换冲掉，转成待重放操作。
+        // 不做目录级复核——复核读的是磁盘，此刻与扫描线程抢 IO 不划算，重放已能补齐绝大多数。
+        if (!replaying && (loading || indexer.running())) {
+            List<String> removes = new ArrayList<>();
+            List<String> adds = new ArrayList<>();
+            for (WatchOps.Op op : ops) {
+                if (op == null || op.path == null) {
+                    continue;
+                }
+                if (op.op == WatchOps.OP_REMOVE) {
+                    removes.add(op.path);
+                } else {
+                    adds.add(op.path);
+                }
+            }
+            if (!removes.isEmpty()) {
+                recordPending(PENDING_REMOVE, removes, null);
+            }
+            for (String path : adds) {
+                recordPending(PENDING_ADD, path, null);
+            }
+            return;
+        }
+        if (!ready) {
             return;
         }
         Set<String> removes = new HashSet<>();
@@ -756,6 +834,13 @@ public final class IndexStore implements IndexWatcher.Host {
     private static String parentOf(String path) {
         int slash = path.lastIndexOf('/');
         return slash > 0 ? path.substring(0, slash) : null;
+    }
+
+    /** 目录是否属于「扫描器故意跳过」的那一类（点开头、应用私有目录） */
+    private static boolean excludedDir(String path) {
+        int cut = path.lastIndexOf('/');
+        String name = cut < 0 ? path : path.substring(cut + 1);
+        return name.startsWith(".") || FileIndexer.skipDirectory(path);
     }
 
     /**
@@ -938,31 +1023,37 @@ public final class IndexStore implements IndexWatcher.Host {
         if (oldPath == null || newPath == null || oldPath.equals(newPath)) {
             return;
         }
+        recordPending(PENDING_RENAME, oldPath, newPath);
         synchronized (this) {
-            List<FileEntry> source = entries;
-            if (source.isEmpty()) {
-                return;
+            applyRename(oldPath, newPath);
+        }
+    }
+
+    /** 改名落地（调用方持锁，纯内存：重放时会再走一遍） */
+    private void applyRename(String oldPath, String newPath) {
+        List<FileEntry> source = entries;
+        if (source.isEmpty()) {
+            return;
+        }
+        List<FileEntry> updated = new ArrayList<>(source.size());
+        boolean changed = false;
+        for (FileEntry entry : source) {
+            String path = entry.path;
+            if (path.equals(oldPath) || path.startsWith(oldPath + "/")) {
+                String replaced = newPath + path.substring(oldPath.length());
+                int cut = replaced.lastIndexOf('/');
+                String name = cut < 0 ? replaced : replaced.substring(cut + 1);
+                updated.add(new FileEntry(name, replaced, entry.directory,
+                        entry.size, entry.modified));
+                changed = true;
+            } else {
+                updated.add(entry);
             }
-            List<FileEntry> updated = new ArrayList<>(source.size());
-            boolean changed = false;
-            for (FileEntry entry : source) {
-                String path = entry.path;
-                if (path.equals(oldPath) || path.startsWith(oldPath + "/")) {
-                    String replaced = newPath + path.substring(oldPath.length());
-                    int cut = replaced.lastIndexOf('/');
-                    String name = cut < 0 ? replaced : replaced.substring(cut + 1);
-                    updated.add(new FileEntry(name, replaced, entry.directory,
-                            entry.size, entry.modified));
-                    changed = true;
-                } else {
-                    updated.add(entry);
-                }
-            }
-            if (changed) {
-                entries = updated;
-                statsSource = null;
-                statsCache = null;
-            }
+        }
+        if (changed) {
+            entries = updated;
+            statsSource = null;
+            statsCache = null;
         }
     }
 
@@ -971,32 +1062,31 @@ public final class IndexStore implements IndexWatcher.Host {
         if (path == null || path.isEmpty()) {
             return;
         }
+        recordPending(PENDING_REMOVE, Collections.singletonList(path), null);
         synchronized (this) {
-            List<FileEntry> source = entries;
-            if (source.isEmpty()) {
-                return;
-            }
-            List<FileEntry> updated = new ArrayList<>(source.size());
-            boolean changed = false;
-            for (FileEntry entry : source) {
-                if (entry.path.equals(path) || entry.path.startsWith(path + "/")) {
-                    changed = true;
-                } else {
-                    updated.add(entry);
-                }
-            }
-            if (changed) {
-                // 单次删除吃掉一大片必属异常（目录整棵被误判）：正常删文件只会掉几条
-                int dropped = source.size() - updated.size();
-                if (dropped > 100) {
-                    android.util.Log.w("LanjuanIndex", "removePath dropped " + dropped
-                            + " entries at " + path);
-                }
-                entries = updated;
-                statsSource = null;
-                statsCache = null;
-            }
+            applyRemove(Collections.singleton(path));
         }
+    }
+
+    /** 摘除落地（调用方持锁，纯内存）：按路径级联，目录会带走整棵子树 */
+    private void applyRemove(Set<String> paths) {
+        if (paths == null || paths.isEmpty()) {
+            return;
+        }
+        List<FileEntry> before = entries;
+        List<FileEntry> updated = IndexBatch.apply(before, paths, null, FileIndexer.MAX_ENTRIES);
+        if (updated == null) {
+            return;
+        }
+        int dropped = before.size() - updated.size();
+        // 单次删除吃掉一大片必属异常（目录整棵被误判）：正常删文件只会掉几条
+        if (dropped > 100) {
+            android.util.Log.w("LanjuanIndex", "remove dropped " + dropped
+                    + " entries, at " + paths.iterator().next());
+        }
+        entries = updated;
+        statsSource = null;
+        statsCache = null;
     }
 
     /**
@@ -1010,29 +1100,31 @@ public final class IndexStore implements IndexWatcher.Host {
         if (paths == null || paths.isEmpty()) {
             return;
         }
+        List<String> copy = new ArrayList<>(paths);
+        recordPending(PENDING_REMOVE, copy, null);
         synchronized (this) {
-            List<FileEntry> updated = IndexBatch.apply(entries, new HashSet<>(paths), null,
-                    FileIndexer.MAX_ENTRIES);
-            if (updated != null) {
-                entries = updated;
-                statsSource = null;
-                statsCache = null;
-            }
+            applyRemove(new HashSet<>(copy));
         }
     }
 
     /** 复制或新建成功后把新的子树补录进索引，规则与全盘扫描保持一致 */
     public void addSubtree(File root) {
+        if (root == null) {
+            return;
+        }
+        recordPending(PENDING_ADD, root.getAbsolutePath(), null);
+        addSubtreeNow(root);
+    }
+
+    /** 补录落地：读磁盘收条目再合并（重放时会再走一遍，因此不在这里记缓冲） */
+    private void addSubtreeNow(File root) {
         if (root == null || !root.exists()) {
             return;
         }
         List<FileEntry> added = new ArrayList<>();
+        // 只在本棵内去重。索引里已有的同路径条目<b>也要</b>交给 mergeAdded 走「新条目为准」，
+        // 旧实现在这里先把它们过滤掉，于是同一路径的内容/时间变了永远刷新不到索引。
         Set<String> seen = new HashSet<>();
-        synchronized (this) {
-            for (FileEntry entry : entries) {
-                seen.add(entry.path);
-            }
-        }
         if (isDirectory(root)) {
             String rootPath = root.getAbsolutePath();
             if (root.getName().startsWith(".") || FileIndexer.skipDirectory(rootPath)) {
@@ -1091,6 +1183,11 @@ public final class IndexStore implements IndexWatcher.Host {
         if (roots == null || roots.isEmpty()) {
             return;
         }
+        for (File root : roots) {
+            if (root != null) {
+                recordPending(PENDING_ADD, root.getAbsolutePath(), null);
+            }
+        }
         List<FileEntry> collected = new ArrayList<>();
         for (File root : roots) {
             if (root == null || !root.exists()) {
@@ -1111,25 +1208,138 @@ public final class IndexStore implements IndexWatcher.Host {
         }
     }
 
-    /** 合并新增条目（调用方须持锁）：同路径以新条目为准，条数不变时保持原引用不动 */
+    /**
+     * 合并新增条目（调用方须持锁）：<b>同路径以新条目为准</b>——旧实现写反了，
+     * 同路径时保留旧条目、丢掉新条目，于是「复制/新建覆盖了同路径文件」这类情形下
+     * size 与修改时间永远停在旧值（注释写着以新条目为准，代码反着来）。
+     * 条数受 {@link FileIndexer#MAX_ENTRIES} 约束，与全盘扫描一致。
+     */
     private void mergeAdded(List<FileEntry> added) {
-        List<FileEntry> merged = new ArrayList<>(entries.size() + added.size());
-        Set<String> existing = new HashSet<>();
-        for (FileEntry entry : entries) {
-            existing.add(entry.path);
-            merged.add(entry);
-        }
+        java.util.LinkedHashMap<String, FileEntry> fresh = new java.util.LinkedHashMap<>();
         for (FileEntry entry : added) {
-            if (existing.add(entry.path)) {
+            if (entry != null && entry.path != null) {
+                fresh.put(entry.path, entry);
+            }
+        }
+        if (fresh.isEmpty()) {
+            return;
+        }
+        int before = entries.size();
+        List<FileEntry> merged = new ArrayList<>(before + fresh.size());
+        boolean changed = false;
+        for (FileEntry entry : entries) {
+            FileEntry replaced = fresh.remove(entry.path);
+            if (replaced != null) {
+                changed = true;
+                merged.add(replaced);
+            } else {
                 merged.add(entry);
             }
         }
-        if (merged.size() == entries.size()) {
+        int room = FileIndexer.MAX_ENTRIES - merged.size();
+        for (FileEntry entry : fresh.values()) {
+            if (room <= 0) {
+                break;
+            }
+            merged.add(entry);
+            room--;
+            changed = true;
+        }
+        if (!changed) {
             return;
         }
         entries = merged;
         statsSource = null;
         statsCache = null;
+    }
+
+    /**
+     * 整份替换期间把增量操作记进缓冲；稳定态不记，避免常驻会话里无限累积。
+     *
+     * <p>只在「扫描中 / 快照装载中」记录：从未扫过（{@code ready} 为假、也没在扫）时
+     * 不必记——之后那次扫描读的是当时最新的磁盘，本来就不含已删项。
+     */
+    private void recordPending(int type, Object a, Object b) {
+        if (replaying) {
+            return;
+        }
+        if (!loading && !indexer.running()) {
+            return;
+        }
+        synchronized (this) {
+            if (replaying) {
+                return;
+            }
+            if (pendingOps.size() >= MAX_PENDING) {
+                pendingOps.clear();
+                android.util.Log.w("LanjuanIndex", "pending overflow, dropped; rescan to converge");
+                scheduleCorrectingRescan();
+                return;
+            }
+            pendingOps.add(new Object[]{Integer.valueOf(type), a, b});
+        }
+    }
+
+    /** 后台线程重放：补录要读磁盘，不能在主线程做 */
+    private void replayAsync() {
+        synchronized (this) {
+            if (pendingOps.isEmpty() || replaying) {
+                return;
+            }
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                replayPending();
+            }
+        }, "lanjuan-index-replay").start();
+    }
+
+    /**
+     * 重放整份替换期间攒下的增量：先摘除与改名（纯内存、一趟持锁），再补录（读磁盘，放锁外）。
+     * 最多三轮——重放期间扫描可能又启动、又攒了新操作，留给下一次替换即可，不要在这里死循环。
+     */
+    private void replayPending() {
+        for (int round = 0; round < 3; round++) {
+            final List<Object[]> batch;
+            synchronized (this) {
+                if (replaying || pendingOps.isEmpty()) {
+                    return;
+                }
+                batch = new ArrayList<>(pendingOps);
+                pendingOps.clear();
+                replaying = true;
+            }
+            try {
+                List<String> adds = new ArrayList<>();
+                synchronized (this) {
+                    for (Object[] op : batch) {
+                        int type = (Integer) op[0];
+                        if (type == PENDING_REMOVE) {
+                            @SuppressWarnings("unchecked")
+                            java.util.Collection<String> paths =
+                                    (java.util.Collection<String>) op[1];
+                            applyRemove(new HashSet<>(paths));
+                        } else if (type == PENDING_RENAME) {
+                            applyRename((String) op[1], (String) op[2]);
+                        } else if (type == PENDING_ADD) {
+                            adds.add((String) op[1]);
+                        }
+                    }
+                }
+                for (String path : adds) {
+                    addSubtreeNow(new File(path));
+                }
+                android.util.Log.i("LanjuanIndex", "replayed ops=" + batch.size()
+                        + " adds=" + adds.size() + " total=" + entries.size());
+            } finally {
+                synchronized (this) {
+                    replaying = false;
+                }
+            }
+        }
+        // 重放后的状态要落盘，否则下次冷启动又读到「删除之前」的快照
+        persist();
     }
 
     private static FileEntry entryOf(File file, boolean directory) {
