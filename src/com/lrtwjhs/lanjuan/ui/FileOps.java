@@ -80,6 +80,13 @@ public final class FileOps {
     }
 
     public static void open(Activity activity, File file) {
+        if (file == null || !file.exists()) {
+            // 搜索结果来自索引快照（最长 6 小时），文件可能已被外部删掉或搬走。
+            // 不先看存在性就会一路走到 startActivity，用户收到的是「没有可打开此程序的程序」，
+            // 真实原因（文件没了）完全看不出来。
+            Ui.toast(activity, "文件已不存在，可能已被移动或删除");
+            return;
+        }
         // 记一笔常开：检索同分时让刚打开过的靠前（不参与相关度分数）
         AccessLogStore.get(activity).note(file.getAbsolutePath());
         Intent intent = new Intent(Intent.ACTION_VIEW);
