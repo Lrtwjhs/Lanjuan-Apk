@@ -288,6 +288,30 @@ public final class TrashTests {
         FAILURES.add(label + "：条件 5 秒未达成");
     }
 
+    /**
+     * 等 toast 出现再断言。
+     *
+     * <p>自动清理是「先落盘、后弹提示」：{@code purgeNow} 里先删文件写记录，之后才
+     * {@code Ui.toast}。用例只等到「记录已摘掉」就立刻查提示，正好撞上中间那段窗口期——
+     * 本机 2026-10-31 就因此偶发失败过一次。这里给提示留出独立的等待时间。
+     */
+    private static void checkToast(String fragment, String label) {
+        long end = System.currentTimeMillis() + 2000;
+        while (System.currentTimeMillis() < end && !Ui.toasted(fragment)) {
+            try {
+                Thread.sleep(10);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        if (Ui.toasted(fragment)) {
+            check(true, label);
+        } else {
+            FAILURES.add(label + "（期望含「" + fragment + "」，实际提示 " + Ui.TOASTS + "）");
+        }
+    }
+
     private static void check(boolean cond, String label) {
         if (cond) {
             passed++;
@@ -791,7 +815,7 @@ public final class TrashTests {
             check(new File(trashDir(internal), freshKey).exists(), "未过期文件保留在回收站");
             check(ctx.trashStore.containsKey("broken"), "损坏记录保留");
             check(orphan.exists(), "孤儿不动（无记录不参与清理）");
-            check(Ui.toasted("回收站已自动删除 1 项超过 60 天的文件"), "自动清理后一条汇总提示");
+            checkToast("回收站已自动删除 1 项超过 60 天的文件", "自动清理后一条汇总提示");
             check(!new File(internal, ".lanjuan_txn").exists(), "清理后暂存区不残留");
 
             // 卷拔出的过期记录保留
@@ -829,7 +853,7 @@ public final class TrashTests {
             check(!ctx.trashStore.containsKey(ghostKey), "卷在但文件没了：过期记录也要摘掉");
             // 这一轮真正被删的文件只有「卡上.txt」那一个（卡回来了，它的过期项这次才清得掉）；
             // 幽灵记录只是摘记录、不产生删除，所以条数必须是 1 而不是 2
-            check(Ui.toasted("回收站已自动删除 1 项超过 60 天的文件"), "幽灵记录不计入清理条数");
+            checkToast("回收站已自动删除 1 项超过 60 天的文件", "幽灵记录不计入清理条数");
             check(!ctx.trashStore.containsKey(sdTrashName), "卡回来补清：过期项与记录一并清掉");
         } finally {
             tearDown();
@@ -984,7 +1008,7 @@ public final class TrashTests {
             });
             check(new File(trashDir(internal), key).exists(), "残留已退回回收站");
             check(ctx.trashStore.containsKey(key), "记录仍在，退回后是正常项");
-            check(Ui.toasted("上次未删完的 1 项已退回回收站"), "退回有提示");
+            checkToast("上次未删完的 1 项已退回回收站", "退回有提示");
             check(!Ui.toasted("已自动清理"), "只退回、没清理时不弹清理提示");
 
             // 退回之后「再点一次彻底删除」真的删得掉（修复前这一步会假成功、文件留在暂存区）
@@ -1064,7 +1088,7 @@ public final class TrashTests {
             eq(calls.get(), 1, "重入闸：第二次调用被挡下，回调只发生一次");
             eq(Trash.items(ctx).size(), 0, "过期项已全部清掉");
             eq(trashDir(internal).listFiles().length, 0, "回收站目录已空");
-            check(Ui.toasted("回收站已自动删除 " + total + " 项超过 60 天的文件"),
+            checkToast("回收站已自动删除 " + total + " 项超过 60 天的文件",
                     "一次清理只弹一条汇总");
             eq(Ui.TOASTS.size(), 1, "两次调用合计只弹一条提示");
 
