@@ -261,8 +261,33 @@ public final class FileOps {
 
     // ---------------- 新建文件夹 ----------------
 
+    /**
+     * 新文件夹的默认名：从「新建文件夹」起找第一个空位，序号从 2 起。
+     *
+     * <p>后缀格式沿用 {@link #uniqueTarget} 的 {@code base + " (" + i + ")"}（半角括号带空格），
+     * 与「复制时自动改名」的产物长得一样，用户不会看到两套编号风格。
+     * 文件页与选目录弹窗（{@code DirPicker}）共用这一套，两个入口的默认名才一致。
+     */
+    public static String nextFolderName(File dir) {
+        String base = "新建文件夹";
+        if (dir == null) {
+            return base;
+        }
+        if (!new File(dir, base).exists()) {
+            return base;
+        }
+        for (int i = 2; i < 10000; i++) {
+            String candidate = base + " (" + i + ")";
+            if (!new File(dir, candidate).exists()) {
+                return candidate;
+            }
+        }
+        return base + " (" + System.currentTimeMillis() + ")";
+    }
+
     public static void newFolder(final Activity activity, final File parent, final Done done) {
-        Dialogs.input(activity, "新建文件夹", "新建文件夹", "文件夹名称", NAME_MAX,
+        // 预填按空位递增的名字：撞名时用户只需点确定，不用自己数到几了
+        Dialogs.input(activity, "新建文件夹", nextFolderName(parent), "文件夹名称", NAME_MAX,
                 new Dialogs.InputHandler() {
                     @Override
                     public boolean onInput(String text) {
