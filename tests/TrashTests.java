@@ -119,6 +119,9 @@ public final class TrashTests {
         t.group15_batchTransactional();
         t.group16_stagingSweep();
         t.group17_purgeGuard();
+        t.group18_nestedPicks();
+        t.group19_noMedia();
+        t.group20_badRecordName();
 
         System.out.println("======== 揽卷回收站数据层测试 ========");
         System.out.println("通过 " + passed + " 项，失败 " + FAILURES.size() + " 项");
@@ -387,11 +390,9 @@ public final class TrashTests {
             moveToAsync(java.util.Collections.singletonList(src), new CountDownLatch(1), "moveTo 单文件");
 
             check(!src.exists(), "原文件已离开原位");
-            File[] trashed = trashDir(internal).listFiles();
-            eq(trashed == null ? 0 : trashed.length, 1, "回收站目录有 1 个文件");
-            if (trashed != null && trashed.length == 1) {
-                check(trashed[0].getName().endsWith("_报告.docx"), "回收站名带时间戳前缀");
-            }
+            File[] trashed = realList(trashDir(internal));
+            eq(trashed.length, 1, "回收站目录有 1 个文件");
+            check(trashed[0].getName().endsWith("_报告.docx"), "回收站名带时间戳前缀");
             eq(ctx.trashStore.size(), 1, "prefs 里 1 条记录");
             String value = ctx.trashStore.values().iterator().next();
             check(value.startsWith(src.getAbsolutePath() + "\t"), "记录值=原路径+Tab+时间戳");
@@ -418,18 +419,16 @@ public final class TrashTests {
             File b = fileIn(internal, "Docs/a.txt"); // 同名新文件
             moveToAsync(java.util.Collections.singletonList(b), new CountDownLatch(1), "moveTo 第二次");
 
-            File[] trashed = trashDir(internal).listFiles();
-            eq(trashed == null ? 0 : trashed.length, 2, "回收站里两个文件");
+            File[] trashed = realList(trashDir(internal));
+            eq(trashed.length, 2, "回收站里两个文件");
             eq(ctx.trashStore.size(), 2, "两条记录");
-            if (trashed != null) {
-                boolean bothRecorded = true;
-                for (File f : trashed) {
-                    if (!ctx.trashStore.containsKey(f.getName())) {
-                        bothRecorded = false;
-                    }
+            boolean bothRecorded = true;
+            for (File f : trashed) {
+                if (!ctx.trashStore.containsKey(f.getName())) {
+                    bothRecorded = false;
                 }
-                check(bothRecorded, "每个回收站文件都有对应记录（uniqueTarget 防覆盖）");
             }
+            check(bothRecorded, "每个回收站文件都有对应记录（uniqueTarget 防覆盖）");
         } finally {
             tearDown();
         }
@@ -445,7 +444,7 @@ public final class TrashTests {
             moveToAsync(java.util.Collections.singletonList(dir), new CountDownLatch(1), "moveTo 目录");
 
             check(!dir.exists(), "原目录已离开");
-            File trashed = trashDir(internal).listFiles()[0];
+            File trashed = realList(trashDir(internal))[0];
             check(trashed.isDirectory(), "回收站里是目录");
             eq(new File(trashed, "b.txt").exists(), true, "子文件跟着进来了");
             eq(Trash.items(ctx).size(), 1, "一条记录");
@@ -509,10 +508,10 @@ public final class TrashTests {
             files.add(inB);
             moveToAsync(files, new CountDownLatch(1), "moveTo 双卷");
 
-            eq(trashDir(internal).listFiles().length, 1, "内部存储回收站 1 个");
-            eq(trashDir(sd).listFiles().length, 1, "存储卡回收站 1 个");
+            eq(realItems(trashDir(internal)), 1, "内部存储回收站 1 个");
+            eq(realItems(trashDir(sd)), 1, "存储卡回收站 1 个");
             eq(ctx.trashStore.size(), 2, "两条记录");
-            File sdTrashed = trashDir(sd).listFiles()[0];
+            File sdTrashed = realList(trashDir(sd))[0];
             check(ctx.trashStore.get(sdTrashed.getName())
                     .startsWith(inB.getAbsolutePath() + "\t"), "SD 文件的记录指向 SD 原路径");
         } finally {
@@ -609,7 +608,7 @@ public final class TrashTests {
 
             // 孤儿只读不写：扫描前后回收站目录内容一致
             // （目录里 6 个文件：5 个孤儿 + 1 个已登记）
-            eq(trashDir(internal).listFiles().length, 6, "扫描不动文件");
+            eq(realItems(trashDir(internal)), 6, "扫描不动文件");
         } finally {
             tearDown();
         }
@@ -661,7 +660,7 @@ public final class TrashTests {
             setRoots(true, true);
             File sdFile = fileIn(sd, "卡/照片.jpg");
             moveToAsync(java.util.Collections.singletonList(sdFile), new CountDownLatch(1), "moveTo SD");
-            eq(trashDir(sd).listFiles().length, 1, "SD 文件已移入");
+            eq(realItems(trashDir(sd)), 1, "SD 文件已移入");
             setRoots(true, false); // 拔卡
             Trash.Item item5 = null;
             for (Trash.Item it : Trash.items(ctx)) {
@@ -788,7 +787,7 @@ public final class TrashTests {
             long now = System.currentTimeMillis();
             File old = fileIn(internal, "旧文件.txt");
             moveToAsync(java.util.Collections.singletonList(old), new CountDownLatch(1), "moveTo 过期用");
-            String oldName = trashDir(internal).listFiles()[0].getName();
+            String oldName = realList(trashDir(internal))[0].getName();
             // 改成 61 天前
             ctx.trashStore.put(oldName, old.getAbsolutePath() + "\t" + (now - 61L * 86400000L));
 
@@ -822,7 +821,7 @@ public final class TrashTests {
             setRoots(true, true);
             File sdFile = fileIn(sd, "卡上.txt");
             moveToAsync(java.util.Collections.singletonList(sdFile), new CountDownLatch(1), "moveTo SD 过期用");
-            String sdTrashName = trashDir(sd).listFiles()[0].getName();
+            String sdTrashName = realList(trashDir(sd))[0].getName();
             ctx.trashStore.put(sdTrashName, sdFile.getAbsolutePath() + "\t"
                     + (now - 61L * 86400000L));
             setRoots(true, false); // 拔卡
@@ -945,7 +944,7 @@ public final class TrashTests {
             deleteAllAsync(Trash.items(ctx), new ArrayList<Trash.Orphan>(),
                     new CountDownLatch(1), "deleteAll 3 项");
             eq(Trash.items(ctx).size(), 0, "批量彻底删除后无记录");
-            eq(trashDir(internal).listFiles().length, 0, "回收站目录已空");
+            eq(realItems(trashDir(internal)), 0, "回收站目录已空");
             check(!new File(internal, ".lanjuan_txn").exists(), "暂存目录不留空壳");
             check(Ui.toasted("已彻底删除 3 项"), "提示汇总删除 3 项");
             eq(Ui.TOASTS.size(), 1, "批量彻底删除只发一条提示");
@@ -1087,7 +1086,7 @@ public final class TrashTests {
             Thread.sleep(300);   // 给可能被放行的第二趟一点时间，若它真的跑了会露出来
             eq(calls.get(), 1, "重入闸：第二次调用被挡下，回调只发生一次");
             eq(Trash.items(ctx).size(), 0, "过期项已全部清掉");
-            eq(trashDir(internal).listFiles().length, 0, "回收站目录已空");
+            eq(realItems(trashDir(internal)), 0, "回收站目录已空");
             checkToast("回收站已自动删除 " + total + " 项超过 60 天的文件",
                     "一次清理只弹一条汇总");
             eq(Ui.TOASTS.size(), 1, "两次调用合计只弹一条提示");
@@ -1112,5 +1111,153 @@ public final class TrashTests {
         } finally {
             tearDown();
         }
+    }
+
+    /**
+     * 父子同选：一次多选里既勾了父目录、又勾了它里面的子目录。
+     *
+     * <p>删除侧必须先剔掉被祖先覆盖的子项——父目录先搬走之后子项源路径已不存在，
+     * 搬它必然失败并让整批回滚（实测提示「删除失败：「b」移动失败，已全部还原」）。
+     *
+     * <p>放回侧必须按路径深度浅先——回收站是扁平的（父子是两条独立记录），
+     * 若子目录先回，它的父目录会被 mkdirs 凭空造出来，真正的父目录回来时只能改名成
+     * 「a (恢复)」，一棵树被打散成两棵。
+     */
+    private void group18_nestedPicks() throws Exception {
+        nextGroup("父子同选：删除只算父目录、放回不打散结构");
+
+        // ---- 删除侧：两种勾选顺序都只搬父目录、只留一条记录 ----
+        for (int order = 0; order < 2; order++) {
+            setUp();
+            try {
+                File a = dirIn(internal, "a");
+                File b = dirIn(internal, "a/b");
+                fileWrite(new File(b, "c.txt"));
+                fileWrite(new File(a, "x.txt"));
+                List<File> picked = new ArrayList<>();
+                if (order == 0) {
+                    picked.add(a);
+                    picked.add(b);
+                } else {
+                    picked.add(b);
+                    picked.add(a);
+                }
+                String tag = order == 0 ? "父先" : "子先";
+                moveToAsync(picked, new CountDownLatch(1), tag + " 删除父子同选");
+                eq(Trash.items(ctx).size(), 1, tag + "：只产生一条记录");
+                check(Ui.toasted("已移入回收站 1 项"), tag + "：提示只算一项");
+                check(!a.exists(), tag + "：父目录整体离开原位");
+                eq(realItems(trashDir(internal)), 1, tag + "：回收站里只有一个实体");
+            } finally {
+                tearDown();
+            }
+        }
+
+        // ---- 放回侧：记录顺序是「子先父后」也要还原成一棵树 ----
+        setUp();
+        try {
+            File a = dirIn(internal, "a");
+            File b = dirIn(internal, "a/b");
+            fileWrite(new File(b, "c.txt"));
+            fileWrite(new File(a, "x.txt"));
+
+            // 分两次删，制造两条独立记录：先删子目录，再删剩下的父目录
+            List<File> justB = new ArrayList<>();
+            justB.add(b);
+            moveToAsync(justB, new CountDownLatch(1), "先删子目录");
+            List<File> justA = new ArrayList<>();
+            justA.add(a);
+            moveToAsync(justA, new CountDownLatch(1), "再删父目录");
+            eq(Trash.items(ctx).size(), 2, "父子各一条记录");
+
+            // 故意按「深→浅」传进去：restoreAll 内部应自行重排成浅先
+            List<Trash.Item> items = new ArrayList<>(Trash.items(ctx));
+            java.util.Collections.sort(items, new java.util.Comparator<Trash.Item>() {
+                @Override
+                public int compare(Trash.Item x, Trash.Item y) {
+                    return RestorePlan.compareByDepth(y.originalPath, x.originalPath);
+                }
+            });
+            restoreAllAsync(items, new ArrayList<Trash.Orphan>(), new CountDownLatch(1),
+                    "整批放回父子两项");
+            check(new File(a, "x.txt").exists(), "父目录下的文件回到原位");
+            check(new File(b, "c.txt").exists(), "子目录下的文件回到同一棵树");
+            check(!new File(internal, "a (恢复)").exists(), "没有多出「a (恢复)」目录");
+            eq(Trash.items(ctx).size(), 0, "放回后记录清空");
+        } finally {
+            tearDown();
+        }
+    }
+
+    /** 回收站自带 .nomedia：别让系统媒体库把已删的照片扫回相册，且它不能被算成未登记项 */
+    private void group19_noMedia() throws Exception {
+        nextGroup("回收站自带 .nomedia，且不算未登记项");
+        setUp();
+        try {
+            File f = fileIn(internal, "photo.jpg");
+            List<File> one = new ArrayList<>();
+            one.add(f);
+            moveToAsync(one, new CountDownLatch(1), "删除一张照片");
+            check(new File(trashDir(internal), ".nomedia").exists(), "回收站目录里有 .nomedia");
+            eq(Trash.orphans(ctx).size(), 0, ".nomedia 不被算成未登记项");
+            eq(Trash.count(ctx), 1, "总数仍只算真实记录");
+        } finally {
+            tearDown();
+        }
+    }
+
+    /**
+     * 记录名污染：SharedPreferences 里的 key 直接被当文件名拼路径。
+     * 若记录损坏或被篡改带 {@code ../}，彻底删除就可能指到回收站之外。
+     * 约定：名字不是纯文件名一律当「卷未就绪」原地不动，宁可留着也不越界删。
+     */
+    private void group20_badRecordName() throws Exception {
+        nextGroup("记录名含 ../ 时不动手（防越界删除）");
+        setUp();
+        try {
+            File victim = new File(tmp, "victim.txt");
+            fileWrite(victim);
+            String evilName = "../victim.txt";
+            ctx.trashStore.put(evilName,
+                    new File(internal, "x.txt").getAbsolutePath() + "\t"
+                            + System.currentTimeMillis());
+
+            Trash.Item bad = null;
+            for (Trash.Item it : Trash.items(ctx)) {
+                if (evilName.equals(it.trashName)) {
+                    bad = it;
+                }
+            }
+            check(bad != null, "损坏记录仍然列出来（不藏起来）");
+            check(bad != null && bad.trashFile(ctx) == null, "含 ../ 的名字不给出路径");
+
+            if (bad != null) {
+                deleteAllAsync(java.util.Collections.singletonList(bad),
+                        new ArrayList<Trash.Orphan>(), new CountDownLatch(1), "彻底删除损坏记录");
+                check(victim.exists(), "回收站外的文件没被删");
+                check(Ui.toasted("删除失败"), "如实报失败，不假装删掉了");
+            }
+        } finally {
+            tearDown();
+        }
+    }
+
+    /** 回收站目录里的真实项：跳过 .nomedia 这类自家标记（它不该被当成删除项） */
+    private static File[] realList(File dir) {
+        File[] files = dir == null ? null : dir.listFiles();
+        if (files == null) {
+            return new File[0];
+        }
+        List<File> out = new ArrayList<>();
+        for (File f : files) {
+            if (!".nomedia".equals(f.getName())) {
+                out.add(f);
+            }
+        }
+        return out.toArray(new File[0]);
+    }
+
+    private static int realItems(File dir) {
+        return realList(dir).length;
     }
 }
