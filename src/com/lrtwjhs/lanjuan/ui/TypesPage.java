@@ -1239,8 +1239,9 @@ public final class TypesPage {
             });
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            params.setMarginStart(dp(index == 0 ? 14 : 7));
-            params.setMarginEnd(dp(index == DATE_LABELS.length - 1 ? 14 : 0));
+            // 首末各留 18dp（原 14dp），与下方卡片、标题的 18dp 左基准对齐
+            params.setMarginStart(dp(index == 0 ? 18 : 7));
+            params.setMarginEnd(dp(index == DATE_LABELS.length - 1 ? 18 : 0));
             row.addView(chip, params);
         }
         HorizontalScrollView scroll = new HorizontalScrollView(activity);

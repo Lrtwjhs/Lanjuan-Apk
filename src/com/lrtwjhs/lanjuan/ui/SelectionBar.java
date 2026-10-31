@@ -103,11 +103,13 @@ public final class SelectionBar {
                 Ui.dp(activity, 12));
 
         boolean selectAllInserted = false;
+        int chipIndex = 0;
         for (int k = 0; k < ORDER.length; k++) {
             final int action = ORDER[k];
             // 「全选」固定在「打开」之后、「重命名」之前插入（即第 2 个芯片位）
             if (!selectAllInserted && action == 2) {
                 addSelectAllChip(row, true);
+                chipIndex++;
                 selectAllInserted = true;
             }
             TextView chip = new TextView(activity);
@@ -115,8 +117,9 @@ public final class SelectionBar {
             chip.setTextSize(12);
             chip.setSingleLine(true);
             chip.setGravity(Gravity.CENTER);
-            chip.setPadding(Ui.dp(activity, 12), Ui.dp(activity, 6),
-                    Ui.dp(activity, 12), Ui.dp(activity, 6));
+            // 内边距 8dp（原 12dp）：八枚芯片要在一屏 1080px 内排完
+            chip.setPadding(Ui.dp(activity, 8), Ui.dp(activity, 6),
+                    Ui.dp(activity, 8), Ui.dp(activity, 6));
             Ui.styleChip(chip, false);
             if (action == ACTION_DELETE) {
                 chip.setTextColor(color(R.color.vermilion));
@@ -130,8 +133,10 @@ public final class SelectionBar {
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT);
-            params.setMarginStart(Ui.dp(activity, 6));
+            // 芯片间距 4dp（原 6dp），首枚留 6dp 起头，与页面 18dp 的左基准对齐
+            params.setMarginStart(Ui.dp(activity, chipIndex == 0 ? 6 : 4));
             row.addView(chip, params);
+            chipIndex++;
         }
         if (!selectAllInserted) {
             addSelectAllChip(row, false);
@@ -151,8 +156,8 @@ public final class SelectionBar {
         selectAll.setText("全选");
         selectAll.setTextSize(12);
         selectAll.setGravity(Gravity.CENTER);
-        selectAll.setPadding(Ui.dp(activity, 12), Ui.dp(activity, 6),
-                Ui.dp(activity, 12), Ui.dp(activity, 6));
+        selectAll.setPadding(Ui.dp(activity, 8), Ui.dp(activity, 6),
+                Ui.dp(activity, 8), Ui.dp(activity, 6));
         // 初始态是「未全选」，所以不带激活底色；全选后才点亮
         Ui.styleChip(selectAll, false);
         selectAll.setOnClickListener(new View.OnClickListener() {
@@ -164,7 +169,7 @@ public final class SelectionBar {
         LinearLayout.LayoutParams allParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         if (leading) {
-            allParams.setMarginStart(Ui.dp(activity, 6));
+            allParams.setMarginStart(Ui.dp(activity, 4));
         }
         row.addView(selectAll, allParams);
     }
