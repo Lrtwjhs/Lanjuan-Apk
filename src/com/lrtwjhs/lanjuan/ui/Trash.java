@@ -865,66 +865,106 @@ public final class Trash {
      * <p>提示只在真的清掉东西时弹一条汇总（用户 2026-10-31 定：清了才弹一条，没清不吵）。
      */
     public static void purgeExpired(final Activity activity) {
+        purgeExpired(activity, null);
+    }
+
+    /**
+     * 同上，并在这一趟跑完后回调一次（回调在 UI 线程）。
+     *
+     * <p>为什么要回调：{@code onResume} 里这边起的是后台线程，紧接着的 {@code trashPage.reload()}
+     * 是同步读——读到的是清理前的列表；清理完成又没人告诉页面，用户就会看到「刚被自动删掉的
+     * 条目还列在回收站里」，点一下才知道已经不在。
+     *
+     * <p>重入闸：{@code onResume} 每次都会调，快速切前后台会叠出多条线程各自扫同一份记录——
+     * A 把某项搬进暂存区、B 见状当成幽灵记录删掉记录、A 再回滚搬回，文件就成了无主的孤儿。
+     * 同一时刻只允许一条在跑，跑完再放行。
+     */
+    public static void purgeExpired(final Activity activity, final Done onChange) {
+        if (!purging.compareAndSet(false, true)) {
+            return;
+        }
         new Thread(new Runnable() {
             @Override
             public void run() {
-                // 先收尾「上次没删完」的残局，再清过期项：两者都要动 .lanjuan_trash，
-                // 放在同一条线程里天然串行，不会互抢（详见 sweepStagingNow）
-                final int back = sweepStagingNow(activity);
-                long deadline = System.currentTimeMillis() - RETAIN_MILLIS;
-                SharedPreferences sp = prefs(activity);
-                List<Item> expired = new ArrayList<>();
-                for (java.util.Map.Entry<String, ?> e : sp.getAll().entrySet()) {
-                    String[] parts = String.valueOf(e.getValue()).split("\t", -1);
-                    if (parts.length < 2) {
-                        // 记录损坏：宁可留着让人看见，也不能当成「早已过期」删文件
-                        continue;
+                try {
+                    purgeNow(activity);
+                } finally {
+                    // 无论中途是否异常都要放行，否则一次异常就把自动清理永久卡死
+                    purging.set(false);
+                    if (onChange != null) {
+                        activity.runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                onChange.onDone();
+                            }
+                        });
                     }
-                    long at = parse(parts[1], -1L);
-                    if (at < 0 || at >= deadline) {
-                        continue;
-                    }
-                    Item item = new Item(e.getKey(), parts[0], at);
-                    // 用原路径定位卷，而不是「文件存在的那个卷」：卷在、文件已被外部清掉时，
-                    // 这条记录同样要摘掉，否则永远过期不掉，每次进前台都白扫一遍
-                    if (item.trashFile(activity) == null) {
-                        // 卷未挂载：保留，等能访问时再清
-                        continue;
-                    }
-                    expired.add(item);
                 }
-                if (back > 0) {
-                    // 这些是上次「已搬进暂存区、还没删完」就被打断的文件：记录一直在，
-                    // 实体却藏在隐藏目录里，用户点彻底删除只会得到「文件已不在回收站」。
-                    // 搬回回收站后立刻变回一个能看见、能操作的正常项。
-                    activity.runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            Ui.toast(activity, "上次未删完的 " + back + " 项已退回回收站");
-                        }
-                    });
-                }
-                if (expired.isEmpty()) {
-                    return;
-                }
-                final DeleteOutcome outcome = deleteForeverTx(activity, expired, null);
-                android.util.Log.i("LanjuanTrash", "purge expired n=" + expired.size()
-                        + " deleted=" + outcome.deleted
-                        + (outcome.failure != null ? " failure=" + outcome.failure : ""));
-                if (outcome.deleted <= 0) {
-                    // 一条都没删掉（都是幽灵记录，或整批搬不动已退回）：无事可说
-                    return;
-                }
-                final String message = "回收站已自动删除 " + outcome.deleted + " 项超过 60 天的文件";
-                activity.runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        Ui.toast(activity, message);
-                    }
-                });
             }
         }, "lanjuan-trash-purge").start();
     }
+
+    /** 进前台这一趟的实际内容（同步执行，调用方负责线程与重入） */
+    private static void purgeNow(Activity activity) {
+        // 先收尾「上次没删完」的残局，再清过期项：两者都要动 .lanjuan_trash，
+        // 放在同一条线程里天然串行，不会互抢（详见 sweepStagingNow）
+        final int back = sweepStagingNow(activity);
+        long deadline = System.currentTimeMillis() - RETAIN_MILLIS;
+        SharedPreferences sp = prefs(activity);
+        List<Item> expired = new ArrayList<>();
+        for (java.util.Map.Entry<String, ?> e : sp.getAll().entrySet()) {
+            String[] parts = String.valueOf(e.getValue()).split("\t", -1);
+            if (parts.length < 2) {
+                // 记录损坏：宁可留着让人看见，也不能当成「早已过期」删文件
+                continue;
+            }
+            long at = parse(parts[1], -1L);
+            if (at < 0 || at >= deadline) {
+                continue;
+            }
+            Item item = new Item(e.getKey(), parts[0], at);
+            // 用原路径定位卷，而不是「文件存在的那个卷」：卷在、文件已被外部清掉时，
+            // 这条记录同样要摘掉，否则永远过期不掉，每次进前台都白扫一遍
+            if (item.trashFile(activity) == null) {
+                // 卷未挂载：保留，等能访问时再清
+                continue;
+            }
+            expired.add(item);
+        }
+        if (back > 0) {
+            // 这些是上次「已搬进暂存区、还没删完」就被打断的文件：记录一直在，
+            // 实体却藏在隐藏目录里，用户点彻底删除只会得到「文件已不在回收站」。
+            // 搬回回收站后立刻变回一个能看见、能操作的正常项。
+            activity.runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    Ui.toast(activity, "上次未删完的 " + back + " 项已退回回收站");
+                }
+            });
+        }
+        if (expired.isEmpty()) {
+            return;
+        }
+        final DeleteOutcome outcome = deleteForeverTx(activity, expired, null);
+        android.util.Log.i("LanjuanTrash", "purge expired n=" + expired.size()
+                + " deleted=" + outcome.deleted
+                + (outcome.failure != null ? " failure=" + outcome.failure : ""));
+        if (outcome.deleted <= 0) {
+            // 一条都没删掉（都是幽灵记录，或整批搬不动已退回）：无事可说
+            return;
+        }
+        final String message = "回收站已自动删除 " + outcome.deleted + " 项超过 60 天的文件";
+        activity.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                Ui.toast(activity, message);
+            }
+        });
+    }
+
+    /** 自动清理的重入闸：同一时刻只允许一条在跑 */
+    private static final java.util.concurrent.atomic.AtomicBoolean purging =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
 
     // ---------------- 内部 ----------------
 

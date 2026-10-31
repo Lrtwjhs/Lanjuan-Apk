@@ -118,6 +118,7 @@ public final class TrashTests {
         t.group14_restorePlan();
         t.group15_batchTransactional();
         t.group16_stagingSweep();
+        t.group17_purgeGuard();
 
         System.out.println("======== 揽卷回收站数据层测试 ========");
         System.out.println("通过 " + passed + " 项，失败 " + FAILURES.size() + " 项");
@@ -1013,6 +1014,72 @@ public final class TrashTests {
             check(new File(trashDir(internal), "1600000000000_无主.txt").exists(),
                     "无记录残留也退回回收站（不静默删）");
             check(!Trash.orphans(ctx).isEmpty(), "退回来的无主项能被回收站列出来");
+        } finally {
+            tearDown();
+        }
+    }
+
+    /**
+     * 自动清理的重入闸与完成后回调：onResume 每次都调，快速切前后台会叠出多条线程
+     * 各自扫同一份记录；跑完还必须回头让回收站页重读，否则列表停在清理前。
+     */
+    private void group17_purgeGuard() throws Exception {
+        nextGroup("自动清理：只跑一条、只弹一条、跑完回调刷新");
+        setUp();
+        try {
+            long now = System.currentTimeMillis();
+            int total = 40;
+            for (int i = 0; i < total; i++) {
+                File f = fileIn(internal, "过期" + i + ".txt");
+                moveToAsync(java.util.Collections.singletonList(f),
+                        new CountDownLatch(1), "moveTo 过期" + i);
+                String key = trashKeyOf(f);
+                ctx.trashStore.put(key, f.getAbsolutePath() + "\t" + (now - 61L * 86400000L));
+            }
+
+            final java.util.concurrent.atomic.AtomicInteger calls =
+                    new java.util.concurrent.atomic.AtomicInteger(0);
+            Trash.Done done = new Trash.Done() {
+                @Override
+                public void onDone() {
+                    calls.incrementAndGet();
+                }
+            };
+            Ui.resetToasts();
+            // 连调两次：第二次撞上闸门，应当直接返回、既不重复清理也不重复回调
+            Trash.purgeExpired(ctx, done);
+            Trash.purgeExpired(ctx, done);
+            until("两轮清理收尾", new Callable<Boolean>() {
+                @Override
+                public Boolean call() {
+                    return calls.get() > 0 && Trash.items(ctx).isEmpty();
+                }
+            });
+            Thread.sleep(300);   // 给可能被放行的第二趟一点时间，若它真的跑了会露出来
+            eq(calls.get(), 1, "重入闸：第二次调用被挡下，回调只发生一次");
+            eq(Trash.items(ctx).size(), 0, "过期项已全部清掉");
+            eq(trashDir(internal).listFiles().length, 0, "回收站目录已空");
+            check(Ui.toasted("回收站已自动删除 " + total + " 项超过 60 天的文件"),
+                    "一次清理只弹一条汇总");
+            eq(Ui.TOASTS.size(), 1, "两次调用合计只弹一条提示");
+
+            // 没有过期项时也回调：页面需要知道「这一趟跑完了」
+            final java.util.concurrent.atomic.AtomicInteger again =
+                    new java.util.concurrent.atomic.AtomicInteger(0);
+            Trash.purgeExpired(ctx, new Trash.Done() {
+                @Override
+                public void onDone() {
+                    again.incrementAndGet();
+                }
+            });
+            until("空跑也回调", new Callable<Boolean>() {
+                @Override
+                public Boolean call() {
+                    return again.get() > 0;
+                }
+            });
+            eq(again.get(), 1, "没有过期项也回调一次（页面据此重读）");
+            check(!Ui.toasted("已自动清理"), "空跑不弹提示");
         } finally {
             tearDown();
         }

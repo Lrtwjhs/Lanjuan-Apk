@@ -305,7 +305,16 @@ public class MainActivity extends Activity {
         if (granted) {
             // 回收站过期清理（60 天）：每回到前台扫一次，不只在冷启动时扫——
             // 长期不退出 App 的用户，否则永远等不到清理。
-            Trash.purgeExpired(this);
+            // 清理在后台线程跑，跑完必须回头让回收站页重读：否则页面上还列着
+            // 刚被自动删掉的条目，用户点一下才知道已经不在。
+            Trash.purgeExpired(this, new Trash.Done() {
+                @Override
+                public void onDone() {
+                    if (trashPage != null && trashPage.isVisible()) {
+                        trashPage.reload();
+                    }
+                }
+            });
         }
         if (granted && currentTab == TAB_FILES) {
             // 后台期间文件可能被外部增删，回前台按磁盘重列当前目录
