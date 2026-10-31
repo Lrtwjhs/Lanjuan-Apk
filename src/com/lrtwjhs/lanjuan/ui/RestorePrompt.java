@@ -258,7 +258,7 @@ public final class RestorePrompt {
         int vermilion = color(activity, R.color.vermilion);
         if (dup > 0) {
             sb.colored(String.valueOf(dup), vermilion).plain(" 项已有重名，")
-                    .colored("继续", jade).plain("将按 (1)、(2) 递增命名，不会覆盖已有文件。\n");
+                    .colored("继续", jade).plain("将按「(恢复)」自动改名，不会覆盖已有文件。\n");
         }
         if (rebuild > 0) {
             sb.colored(String.valueOf(rebuild), vermilion).plain(" 项原目录结构已不存在，")
