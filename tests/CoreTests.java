@@ -7,6 +7,7 @@ import com.lrtwjhs.lanjuan.core.WatchBudget;
 import com.lrtwjhs.lanjuan.core.WatchOps;
 import com.lrtwjhs.lanjuan.core.MediaDiff;
 import com.lrtwjhs.lanjuan.core.MoveRestore;
+import com.lrtwjhs.lanjuan.core.SafeRename;
 import com.lrtwjhs.lanjuan.core.SearchEngine;
 import com.lrtwjhs.lanjuan.core.SearchHit;
 import com.lrtwjhs.lanjuan.core.SearchQuery;
@@ -70,6 +71,7 @@ public class CoreTests {
         testFolderSize();
         testTx();
         testMoveRestore();
+        testSafeRename();
         testPerformance();
 
         System.out.println();
@@ -796,6 +798,77 @@ public class CoreTests {
             if (root != null) {
                 rmTree(root);
             }
+        }
+    }
+
+    /**
+     * 撤销方向的改名：{@code renameTo} 的两副面孔——失败只返回 false（被当成撤销成功）、
+     * 成功会覆盖已占用的目标（静默吃掉别人的文件）。两者都必须变成可判定的结果。
+     */
+    private static void testSafeRename() {
+        File root = null;
+        try {
+            root = File.createTempFile("lanjuan-saferename", "");
+            root.delete();
+            root.mkdirs();
+
+            // 一、正常放回：搬到原位，来源腾空
+            File back = write(root, "T_a-moved.txt", 12);
+            File origin = new File(root, "T_a.txt");
+            eq("安全改名：正常放回返回 null", null, SafeRename.back(back, origin));
+            check("安全改名：文件已到原位置", origin.isFile());
+            check("安全改名：来源已腾空", !back.exists());
+            eq("安全改名：内容未受影响", 12L, origin.length());
+
+            // 二、原位置已被占用：绝不覆盖，两边都留着
+            File incoming = write(root, "T_keep-moved.txt", 30);
+            File occupied = write(root, "T_keep.txt", 7);   // 占位者：7 字节
+            String why = SafeRename.back(incoming, occupied);
+            // 必须报「占用」而不是「改名失败」：Windows 的 renameTo 对已存在目标返回 false，
+            // 看起来也能拦住，但 Linux（Android 真机）上是静默覆盖。断言卡在原因文本上，
+            // 才能在下一次有人删掉这道 exists 闸时立刻变红——否则这个缺陷在桌面上永远测不出来。
+            check("安全改名：目标被占时明确报占用（而非改名失败）",
+                    why != null && why.contains("已被占用"));
+            eq("安全改名：被占的位置没被覆盖", 7L, occupied.length());
+            eq("安全改名：待放回的项原样留在原处", 30L, incoming.length());
+
+            // 三、来源已不在（被别人搬走/删掉）：不能假装成功
+            String ghostWhy = SafeRename.back(new File(root, "T_ghost.txt"),
+                    new File(root, "T_g2.txt"));
+            check("安全改名：来源不存在时报「已不在」（而非改名失败）",
+                    ghostWhy != null && ghostWhy.contains("已不在"));
+
+            // 四、同一路径：本身就是目标状态，不算失败
+            eq("安全改名：同一路径返回 null", null, SafeRename.back(origin, origin));
+
+            // 五、空参数
+            check("安全改名：来源为空返回失败", SafeRename.back(null, origin) != null);
+            check("安全改名：目标为空返回失败", SafeRename.back(origin, null) != null);
+
+            // 六、严格版：失败必抛（Tx 只按异常计数），且抛了也没覆盖
+            boolean threw = false;
+            try {
+                SafeRename.backOrThrow(incoming, occupied);
+            } catch (IllegalStateException e) {
+                threw = true;
+            }
+            check("安全改名：backOrThrow 失败必抛", threw);
+            eq("安全改名：抛异常时目标仍未被覆盖", 7L, occupied.length());
+
+            File okFile = write(root, "T_ok-moved.txt", 4);
+            boolean threwOnOk = false;
+            try {
+                SafeRename.backOrThrow(okFile, new File(root, "T_ok.txt"));
+            } catch (IllegalStateException e) {
+                threwOnOk = true;
+            }
+            check("安全改名：backOrThrow 成功不抛", !threwOnOk);
+            check("安全改名：严格版成功后文件已到位",
+                    new File(root, "T_ok.txt").isFile());
+        } catch (Exception e) {
+            check("安全改名：用例抛异常 " + e, false);
+        } finally {
+            rmTree(root);
         }
     }
 
