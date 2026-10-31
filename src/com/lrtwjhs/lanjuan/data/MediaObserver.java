@@ -132,12 +132,16 @@ final class MediaObserver {
             } catch (Exception e) {
                 continue;
             }
+            if (children == null) {
+                // 目录存在却列不出来（权限抖动、系统正在做媒体扫描）：这一轮对它一字节都不改。
+                // 旧实现把 null 当成「空目录」，disk 集为空 → 该目录下所有媒体条目全进 removes，
+                // 一次抖动就能把整目录的图片/视频从索引里抹掉（文件还在，但搜不到、统计不算）。
+                continue;
+            }
             Set<String> disk = new HashSet<>();
-            if (children != null) {
-                for (File child : children) {
-                    if (!child.isDirectory()) {
-                        disk.add(child.getAbsolutePath());
-                    }
+            for (File child : children) {
+                if (!child.isDirectory()) {
+                    disk.add(child.getAbsolutePath());
                 }
             }
             Set<String> indexed = store.filesUnder(dir);
@@ -148,7 +152,8 @@ final class MediaObserver {
             for (String path : plan.removes) {
                 // 保险：对照侧只收文件，正常不会出现目录；万一哪天口径又改歪了，
                 // 也绝不能把仍存在于磁盘上的目录摘掉——removePath 会连整棵子树一起删。
-                if (new File(path).isDirectory()) {
+                File doomed = new File(path);
+                if (doomed.isDirectory() || doomed.exists()) {
                     continue;
                 }
                 store.removePath(path);
