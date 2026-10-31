@@ -910,6 +910,12 @@ public final class TrashTests {
             eq(RestorePlan.classify(false, new File(internal, "DCIM/Camera/IMG_2.jpg")),
                     RestorePlan.NORMAL, "父目录在且无同名→正常");
 
+            // 父路径存在但不是目录：恢复时 mkdirs 建不出来、rename 也落不下去。
+            // 旧判定只看 exists()，会把这种项标成「正常」，用户点恢复才发现失败
+            fileIn(internal, "占位文件");
+            eq(RestorePlan.classify(false, new File(internal, "占位文件/报告.docx")),
+                    RestorePlan.REBUILD, "父路径是文件→不算正常");
+
             // 置顶排序键：重 < 创 < 无原位置 < 正常；flagged 求和
             check(RestorePlan.DUP < RestorePlan.REBUILD, "排序：重<创");
             check(RestorePlan.REBUILD < RestorePlan.NO_PLACE, "排序：创<无原位置");

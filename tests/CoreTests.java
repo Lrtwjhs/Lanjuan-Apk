@@ -22,6 +22,7 @@ import com.lrtwjhs.lanjuan.core.SortSpec;
 import com.lrtwjhs.lanjuan.core.TypeRegistry;
 import com.lrtwjhs.lanjuan.core.TransferPlan;
 import com.lrtwjhs.lanjuan.core.Tx;
+import com.lrtwjhs.lanjuan.core.TreeCopy;
 import com.lrtwjhs.lanjuan.data.AppDirs;
 import com.lrtwjhs.lanjuan.data.LocalBrowser;
 import com.lrtwjhs.lanjuan.util.Format;
@@ -74,6 +75,7 @@ public class CoreTests {
         testFolderSize();
         testTx();
         testMoveRestore();
+        testTreeCopy();
         testSafeRename();
         testPerformance();
 
@@ -352,6 +354,18 @@ public class CoreTests {
                 list.get(0)) == null);
         check("非法正则不崩溃", SearchMatcher.match(SearchQuery.of("([a", SearchQuery.Mode.REGEX),
                 list.get(0)) == null);
+        // 零长度匹配：模式确实匹配，只是命中区间是空的。`^`、`\b`、`(?=x)` 都属这类，
+        // 用户搜 `^` 的本意是「全部文件」，旧实现按「没有高亮区间」判成未命中 → 显示无结果
+        SearchHit anchored = SearchMatcher.match(
+                SearchQuery.of("^", SearchQuery.Mode.REGEX), list.get(0));
+        check("正则零长度匹配（^）算命中", anchored != null);
+        check("正则零长度匹配不给高亮区间（区间为空）",
+                anchored != null && anchored.ranges.isEmpty());
+        check("正则零长度匹配（\\b）算命中", SearchMatcher.match(
+                SearchQuery.of("\\b", SearchQuery.Mode.REGEX), list.get(0)) != null);
+        // 合法但真的不匹配，仍要判未命中，别把「空区间」当万能通行证
+        check("正则合法但不匹配仍为未命中", SearchMatcher.match(
+                SearchQuery.of("^zzz$", SearchQuery.Mode.REGEX), list.get(0)) == null);
     }
 
     private static void testSearchPinyin() {
@@ -879,6 +893,114 @@ public class CoreTests {
             check("移动撤销：空子目录被重建", new File(src6, "T_emptydir").isDirectory());
         } catch (Exception e) {
             check("移动撤销：用例抛异常 " + e, false);
+        } finally {
+            if (root != null) {
+                rmTree(root);
+            }
+        }
+    }
+
+    /**
+     * 递归复制（复制 / 移动 / 跨卷撤销三处共用一份实现）。
+     *
+     * <p>重点不是「能拷过去」，而是<b>拷不全时会不会说实话</b>。目录读不出子项时
+     * {@code listFiles()} 返回 null（真正的空目录返回的是长度 0 的数组），
+     * 旧实现把 null 当空目录：复制场景照报「已复制 1 项」、目标是个空壳；
+     * 撤销场景更糟——判成功之后把目标上的完整副本删掉，两边都不完整。
+     * 这里用匿名 File 子类把 {@code listFiles()} 钉成 null，直接打这个分支。
+     */
+    private static void testTreeCopy() {
+        File root = null;
+        try {
+            root = File.createTempFile("lanjuan-treecopy", "");
+            root.delete();
+            root.mkdirs();
+
+            // 一、正常树：文件 + 子目录 + 空目录都要到位
+            File src = dir(root, "T_src");
+            write(src, "T_1.txt", 5);
+            dir(src, "T_sub");
+            write(new File(src, "T_sub"), "T_2.txt", 7);
+            dir(src, "T_empty");
+            File dst = new File(root, "T_dst");
+            check("递归复制：正常树返回成功", TreeCopy.copy(src, dst, null));
+            eq("递归复制：节点数一致（2 目录 + 2 文件 + 空目录）", countNodes(src), countNodes(dst));
+            eq("递归复制：深层文件按字节还原", 7L, new File(dst, "T_sub/T_2.txt").length());
+            check("递归复制：空目录也被重建", new File(dst, "T_empty").isDirectory());
+
+            // 二、0 字节文件：长度比对 0==0，不能因为「看起来没写东西」而判失败
+            File zero = write(src, "T_zero.txt", 0);
+            File zeroDst = new File(root, "T_zero_out.txt");
+            check("递归复制：0 字节文件算成功", TreeCopy.copy(zero, zeroDst, null));
+            check("递归复制：0 字节文件确实落地", zeroDst.isFile());
+
+            // 三、源目录读不出子项：必须失败，且目标不能被当成「已拷全」
+            final File unreadable = new File(dir(root, "T_unreadable").getAbsolutePath()) {
+                @Override
+                public File[] listFiles() {
+                    return null;
+                }
+            };
+            File blindDst = new File(root, "T_blind_dst");
+            check("递归复制：源目录读不出子项时返回失败", !TreeCopy.copy(unreadable, blindDst, null));
+
+            // 四、跨卷撤销时副本读不出：必须失败，且副本要留着（旧实现会删掉它）
+            File realDst = dir(root, "T_real_dst");
+            write(realDst, "T_keep.txt", 11);
+            File blindSrc = new File(realDst.getAbsolutePath()) {
+                @Override
+                public File[] listFiles() {
+                    return null;
+                }
+            };
+            File origin = new File(root, "T_origin");
+            check("递归复制：副本读不出时撤销返回失败", !MoveRestore.restore(blindSrc, origin));
+            check("递归复制：撤销失败时副本必须保留（不能删了又没拷回）",
+                    new File(realDst, "T_keep.txt").exists());
+
+            // 五、取消：动手前就取消，一个字节都不落地
+            File cancelSrc = dir(root, "T_cancel_src");
+            write(cancelSrc, "T_c.txt", 3);
+            File cancelDst = new File(root, "T_cancel_dst");
+            check("递归复制：已取消时返回失败", !TreeCopy.copy(cancelSrc, cancelDst,
+                    new TreeCopy.Step() {
+                        @Override
+                        public boolean cancelled() {
+                            return true;
+                        }
+
+                        @Override
+                        public void step(String name) {
+                        }
+                    }));
+            check("递归复制：已取消时目标未创建", !cancelDst.exists());
+
+            // 六、进度回调次数 = 节点数：漏调会让进度条停在 99% 不动
+            final int[] steps = {0};
+            File countSrc = dir(root, "T_count_src");
+            write(countSrc, "T_x.txt", 1);
+            write(countSrc, "T_y.txt", 1);
+            TreeCopy.copy(countSrc, new File(root, "T_count_dst"), new TreeCopy.Step() {
+                @Override
+                public boolean cancelled() {
+                    return false;
+                }
+
+                @Override
+                public void step(String name) {
+                    steps[0]++;
+                }
+            });
+            eq("递归复制：进度回调次数等于节点数", countNodes(countSrc), steps[0]);
+
+            // 七、递归删除的计数：文件 + 目录都要算进去
+            File delSrc = dir(root, "T_del");
+            write(delSrc, "T_d1.txt", 1);
+            write(delSrc, "T_d2.txt", 1);
+            eq("递归删除：返回值等于删掉的条目数", 3, TreeCopy.deleteTree(delSrc));
+            check("递归删除：目录已不存在", !delSrc.exists());
+        } catch (Exception e) {
+            check("递归复制：用例抛异常 " + e, false);
         } finally {
             if (root != null) {
                 rmTree(root);
