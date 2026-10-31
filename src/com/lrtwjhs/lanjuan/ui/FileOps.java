@@ -20,6 +20,7 @@ import android.widget.TextView;
 
 import com.lrtwjhs.lanjuan.R;
 import com.lrtwjhs.lanjuan.core.FileEntry;
+import com.lrtwjhs.lanjuan.core.Tx;
 import com.lrtwjhs.lanjuan.core.TypeRegistry;
 import com.lrtwjhs.lanjuan.data.AccessLogStore;
 import com.lrtwjhs.lanjuan.data.IndexStore;
@@ -524,10 +525,14 @@ public final class FileOps {
             @Override
             public void run() {
                 int succeeded = 0;
-                int failed = 0;
                 List<String[]> moved = new ArrayList<>();
                 List<File> copied = new ArrayList<>();
                 List<File> resync = new ArrayList<>();
+                // 事务记账：每完成一项就登记它的撤销动作，任一项失败整批逆向撤销。
+                // 单选一个文件夹同样走这里——一棵树复制到一半失败，必须整棵清掉。
+                Tx tx = new Tx();
+                String failure = null;
+                boolean cancelled = false;
                 try {
                     int total = 0;
                     for (File source : work) {
@@ -536,78 +541,95 @@ public final class FileOps {
                     Task task = new Task(progress, Math.max(1, total));
                     for (File source : work) {
                         if (progress.cancelled) {
+                            cancelled = true;
                             break;
                         }
-                        File dst = uniqueTarget(targetDir, source.getName());
-                        boolean ok = false;
+                        final File dst = uniqueTarget(targetDir, source.getName());
                         if (move && source.renameTo(dst)) {
                             task.step(source.getName());
-                            ok = true;
+                            tx.onRollback(renameBack(dst, source));
                         } else if (copyTree(source, dst, task)) {
                             if (move) {
+                                // 跨卷移动：先拷后删。撤销要把源还原回去，不能只删副本
                                 deleteTree(source);
-                                if (source.exists()) {
-                                    resync.add(source);
-                                }
-                            }
-                            ok = true;
-                        } else {
-                            // 复制失败可能留下半成品，及时清掉
-                            deleteTree(dst);
-                        }
-                        if (ok) {
-                            succeeded++;
-                            if (move) {
-                                moved.add(new String[]{source.getAbsolutePath(),
-                                        dst.getAbsolutePath()});
+                                tx.onRollback(moveBack(dst, source));
                             } else {
-                                copied.add(dst);
+                                tx.onRollback(deleteLater(dst));
                             }
                         } else {
-                            failed++;
+                            // 本项复制失败可能留下半成品，先清掉再整批回滚
+                            deleteTree(dst);
+                            failure = "「" + source.getName() + "」" + (move ? "移动" : "复制")
+                                    + "失败";
+                            break;
+                        }
+                        succeeded++;
+                        if (move) {
+                            moved.add(new String[]{source.getAbsolutePath(),
+                                    dst.getAbsolutePath()});
+                            if (source.exists()) {
+                                resync.add(source);
+                            }
+                        } else {
+                            copied.add(dst);
                         }
                     }
                 } catch (Exception e) {
-                    failed++;
+                    failure = (move ? "移动" : "复制") + "失败：" + e.getMessage();
                 }
-                IndexStore index = IndexStore.get(activity);
-                boolean indexChanged = false;
-                for (String[] pair : moved) {
-                    index.renamePath(pair[0], pair[1]);
-                    indexChanged = true;
+                // 失败或中途取消都整批撤销：不留「一半已搬走」的中间态
+                final boolean rollback = failure != null || cancelled;
+                final boolean rollbackOk = rollback && tx.rollback();
+                if (rollback) {
+                    succeeded = 0;
+                    moved.clear();
+                    copied.clear();
+                    resync.clear();
                 }
-                for (File dst : copied) {
-                    index.addSubtree(dst);
-                    indexChanged = true;
-                }
-                for (File source : resync) {
-                    index.removePath(source.getAbsolutePath());
-                    index.addSubtree(source);
-                    indexChanged = true;
-                }
-                if (indexChanged) {
-                    index.persist();
+                if (!rollback) {
+                    IndexStore index = IndexStore.get(activity);
+                    boolean indexChanged = false;
+                    for (String[] pair : moved) {
+                        index.renamePath(pair[0], pair[1]);
+                        indexChanged = true;
+                    }
+                    for (File dst : copied) {
+                        index.addSubtree(dst);
+                        indexChanged = true;
+                    }
+                    for (File source : resync) {
+                        index.removePath(source.getAbsolutePath());
+                        index.addSubtree(source);
+                        indexChanged = true;
+                    }
+                    if (indexChanged) {
+                        index.persist();
+                    }
                 }
                 final int okCount = succeeded;
-                final int failCount = failed;
+                final String failReason = failure;
+                final boolean wasCancelled = cancelled;
+                final boolean undone = rollbackOk;
                 final String verb = move ? "移动" : "复制";
                 activity.runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
                         progress.close();
                         String text;
-                        if (progress.cancelled) {
-                            text = "已取消，" + verb + "完成 " + okCount + " 项";
-                        } else if (failCount > 0) {
-                            text = verb + "完成 " + okCount + " 项，失败 " + failCount + " 项";
+                        if (failReason != null) {
+                            text = failReason + (undone ? "，已全部回滚" : "，部分项目请手动核对");
+                        } else if (wasCancelled) {
+                            text = "已取消，" + verb + "已全部回滚";
                         } else {
                             text = "已" + verb + " " + okCount + " 项";
                         }
-                        if (skippedCount > 0) {
-                            text += "，跳过 " + skippedCount + " 项（已在目标目录）";
-                        }
-                        if (invalidCount > 0) {
-                            text += "，跳过 " + invalidCount + " 项（不能放入自身目录）";
+                        if (!wasCancelled && okCount > 0) {
+                            if (skippedCount > 0) {
+                                text += "，跳过 " + skippedCount + " 项（已在目标目录）";
+                            }
+                            if (invalidCount > 0) {
+                                text += "，跳过 " + invalidCount + " 项（不能放入自身目录）";
+                            }
                         }
                         Ui.toast(activity, text);
                         if (okCount > 0 && done != null) {
@@ -617,6 +639,40 @@ public final class FileOps {
                 });
             }
         }, "lanjuan-transfer").start();
+    }
+
+    /** 撤销「同卷移动」：把已搬走的搬回原路径 */
+    private static Runnable renameBack(final File dst, final File source) {
+        return new Runnable() {
+            @Override
+            public void run() {
+                //noinspection ResultOfMethodCallIgnored
+                dst.renameTo(source);
+            }
+        };
+    }
+
+    /** 撤销「跨卷移动」：源已被删，先把副本拷回源，再删副本 */
+    private static Runnable moveBack(final File dst, final File source) {
+        return new Runnable() {
+            @Override
+            public void run() {
+                if (!source.exists()) {
+                    copyTree(dst, source, Task.quiet());
+                }
+                deleteTree(dst);
+            }
+        };
+    }
+
+    /** 撤销「复制」：删掉本批产生的副本（含半成品） */
+    private static Runnable deleteLater(final File dst) {
+        return new Runnable() {
+            @Override
+            public void run() {
+                deleteTree(dst);
+            }
+        };
     }
 
     private static int countNodes(File file) {
@@ -738,12 +794,20 @@ public final class FileOps {
             this.total = total;
         }
 
+        /** 不打进度、不响应取消的静默任务：回滚时的补救拷贝用，不能再去动那个已关掉的进度框 */
+        static Task quiet() {
+            return new Task(null, 1);
+        }
+
         boolean cancelled() {
-            return progress.cancelled;
+            return progress != null && progress.cancelled;
         }
 
         void step(String name) {
             done++;
+            if (progress == null) {
+                return;
+            }
             long now = System.currentTimeMillis();
             if (now - lastUpdate > 90 || done >= total) {
                 lastUpdate = now;
