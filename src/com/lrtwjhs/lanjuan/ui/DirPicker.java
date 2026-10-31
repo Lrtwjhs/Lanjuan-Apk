@@ -72,9 +72,6 @@ public final class DirPicker {
     private static final int EDIT_ROW_DP = 52;
     private static final int EDIT_ROW_ERR_DP = 68;
 
-    /** 新文件夹的默认名前缀。递增后缀沿用 FileOps.uniqueTarget 的格式（半角括号带空格） */
-    private static final String NEW_FOLDER = "新建文件夹";
-
     private DirPicker() {
     }
 
@@ -835,18 +832,13 @@ public final class DirPicker {
         return null;
     }
 
-    /** 默认名：从「新建文件夹」起找第一个空位，序号从 2 起，后缀格式与 FileOps.uniqueTarget 一致 */
+    /**
+     * 默认名：从「新建文件夹」起找第一个空位，序号从 2 起。
+     * 规则放在 {@link FileOps#nextFolderName}，文件页的「新建文件夹」用的是同一份，
+     * 两个入口的默认名不会各说一套。
+     */
     private static String nextFolderName(File dir) {
-        if (!new File(dir, NEW_FOLDER).exists()) {
-            return NEW_FOLDER;
-        }
-        for (int i = 2; i < 10000; i++) {
-            String candidate = NEW_FOLDER + " (" + i + ")";
-            if (!new File(dir, candidate).exists()) {
-                return candidate;
-            }
-        }
-        return NEW_FOLDER + " (" + System.currentTimeMillis() + ")";
+        return FileOps.nextFolderName(dir);
     }
 
     /** 创建成功后才执行的动作 */
@@ -877,6 +869,7 @@ public final class DirPicker {
         private final Activity activity;
         private final Handler handler;
         private final LinearLayout root;
+        private final LinearLayout row;
         private final EditText input;
         private final TextView error;
         private boolean open;
@@ -889,11 +882,14 @@ public final class DirPicker {
             root.setOrientation(LinearLayout.VERTICAL);
             root.setVisibility(View.GONE);
 
-            LinearLayout row = new LinearLayout(activity);
+            row = new LinearLayout(activity);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
             // 左右 14/18dp = 列表的 5/9dp 内边距 + 行的 9/9dp，文件夹图标才能和下面各行对齐
             row.setPadding(dp(activity, 14), dp(activity, 4), dp(activity, 18), dp(activity, 4));
+            // 与普通行同高：内容 51dp + 分隔线 1dp = 52dp。编辑行占掉一行时列表少算一行，
+            // 一加一减正好抵掉，弹窗高度不跳（此前只靠内容自然撑，实际 46dp，会矮 6dp）
+            row.setMinimumHeight(dp(activity, EDIT_ROW_DP - 1));
             root.addView(row, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -1070,6 +1066,8 @@ public final class DirPicker {
         void setError(String message) {
             boolean bad = message != null;
             input.setBackground(roundRect(activity, bad));
+            // 错误态按静态图让出说明行的高度（68dp）；恢复后回到与普通行同高
+            row.setMinimumHeight(dp(activity, (bad ? EDIT_ROW_ERR_DP : EDIT_ROW_DP) - 1));
             if (bad) {
                 error.setText(message);
                 error.setVisibility(View.VISIBLE);
