@@ -647,6 +647,7 @@ public final class DirPicker {
                                     @Override
                                     public void run() {
                                         if (ok) {
+                                            Ui.toast(activity, "已新建「" + target.getName() + "」");
                                             after.run();
                                         } else {
                                             Ui.toast(activity, "新建失败，可能无权限");
