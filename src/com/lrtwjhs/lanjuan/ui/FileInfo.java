@@ -60,17 +60,23 @@ public final class FileInfo {
             fillFolderSize(activity, card, file, dirRows);
             return;
         }
-        // 扩展组后台算、回 UI 线程追加
+        // 扩展组后台算、回 UI 线程追加。全程盯着弹窗是否还开着：用户关掉就立刻收手，
+        // 别把行塞进已销毁的视图树，也别为一个没人看的 MD5 白读几百 MB。
+        final FolderSizeFill.Alive alive = aliveOf(card);
         new Thread(new Runnable() {
             @Override
             public void run() {
-                final List<Row> extra = computeExtra(activity, file);
-                if (extra.isEmpty()) {
+                final List<Row> extra = computeExtra(activity, file, alive);
+                if (extra.isEmpty() || !alive.isOpen()) {
                     return;
                 }
                 activity.runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
+                        // 排队这段时间里用户可能已经关了：投递前再确认一次
+                        if (!alive.isOpen()) {
+                            return;
+                        }
                         card.startGroup();
                         for (Row row : extra) {
                             card.addRow(row.label, row.value, row.mono);
@@ -79,6 +85,16 @@ public final class FileInfo {
                 });
             }
         }, "lanjuan-file-info").start();
+    }
+
+    /** 弹窗是否还开着——判据与文件夹体积统计共用一个口径（{@link FolderSizeFill.Alive}） */
+    private static FolderSizeFill.Alive aliveOf(final Dialogs.InfoCard card) {
+        return new FolderSizeFill.Alive() {
+            @Override
+            public boolean isOpen() {
+                return card.isOpen();
+            }
+        };
     }
 
     /**
@@ -134,12 +150,7 @@ public final class FileInfo {
     /** 文件夹的文件数量与文件大小：两段式节奏统一由 {@link FolderSizeFill} 负责 */
     private static void fillFolderSize(Activity activity, final Dialogs.InfoCard card,
                                        File folder, final DirRows rows) {
-        FolderSizeFill.fill(activity, folder, new FolderSizeFill.Alive() {
-            @Override
-            public boolean isOpen() {
-                return card.isOpen();
-            }
-        }, new FolderSizeFill.Sink() {
+        FolderSizeFill.fill(activity, folder, aliveOf(card), new FolderSizeFill.Sink() {
             @Override
             public void apply(FolderSize.Result result) {
                 applyFolderSize(rows, result);
@@ -158,8 +169,8 @@ public final class FileInfo {
         rows.size.setText(Format.size(result.bytes));
     }
 
-    /** 扩展组（后台线程）：按类型算分辨率 / 时长 / 安装包信息 / MD5 */
-    private static List<Row> computeExtra(Activity activity, File file) {
+    /** 扩展组（后台线程）：按类型算分辨率 / 时长 / 安装包信息 / MD5；alive 关掉后随时收手 */
+    private static List<Row> computeExtra(Activity activity, File file, FolderSizeFill.Alive alive) {
         List<Row> rows = new ArrayList<>();
         FileKind kind = TypeRegistry.kindOfExtension(TypeRegistry.extensionOf(file.getName()));
 
@@ -210,7 +221,7 @@ public final class FileInfo {
         }
 
         if (file.length() <= MD5_LIMIT) {
-            String md5 = md5(file);
+            String md5 = md5(file, alive);
             if (md5 != null) {
                 rows.add(new Row("MD5", md5, true));
             }
@@ -232,7 +243,12 @@ public final class FileInfo {
         return String.format(Locale.US, "%02d:%02d", minutes, seconds);
     }
 
-    private static String md5(File file) {
+    /**
+     * 算 MD5；每读一块问一次弹窗还在不在，关掉就返回 null 立刻收手——
+     * 500 MB 的文件读一遍要好几秒，用户早关了就没必要读完（
+     * 调用方拿到 null 时不会追加 MD5 行，上层还会因 isOpen 为假整组不投递）。
+     */
+    private static String md5(File file, FolderSizeFill.Alive alive) {
         FileInputStream in = null;
         try {
             MessageDigest digest = MessageDigest.getInstance("MD5");
@@ -240,6 +256,9 @@ public final class FileInfo {
             byte[] buffer = new byte[64 * 1024];
             int read;
             while ((read = in.read(buffer)) != -1) {
+                if (!alive.isOpen()) {
+                    return null;
+                }
                 digest.update(buffer, 0, read);
             }
             byte[] result = digest.digest();
