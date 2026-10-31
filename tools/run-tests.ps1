@@ -26,6 +26,8 @@ $Sources = @(
     (Join-Path $Root "src\com\lrtwjhs\lanjuan\data\StorageRoots.java")
     (Join-Path $Root "src\com\lrtwjhs\lanjuan\data\LocalBrowser.java")
     (Join-Path $Root "tests\CoreTests.java")
+    # 边界角度：Unicode 折叠/高亮映射、回溯护栏、相对时间时区、监听深度白名单
+    (Join-Path $Root "tests\EdgeCaseTests.java")
 )
 
 & $Javac -encoding UTF-8 -d $OutDir $Sources 2>&1 | ForEach-Object { Write-Host $_ }
@@ -39,6 +41,14 @@ Write-Host $log
 $report = Join-Path $ReportDir "core-tests.txt"
 [IO.File]::WriteAllText($report, "# 揽卷核心引擎测试报告`n时间：$stamp`n`n$log", (New-Object Text.UTF8Encoding($false)))
 Write-Host "报告：$report" -ForegroundColor Green
+
+# ---------- 第一段补充：边界角度（与核心同一份 classpath，独立进程便于定位） ----------
+$edgeLog = & $Java "-Dfile.encoding=UTF-8" "-Dstdout.encoding=UTF-8" -cp $OutDir EdgeCaseTests 2>&1 | Out-String
+$edgeCode = $LASTEXITCODE
+Write-Host $edgeLog
+$edgeReport = Join-Path $ReportDir "edge-tests.txt"
+[IO.File]::WriteAllText($edgeReport, "# 揽卷边界角度测试报告`n时间：$stamp`n`n$edgeLog", (New-Object Text.UTF8Encoding($false)))
+Write-Host "报告：$edgeReport" -ForegroundColor Green
 
 # ---------- 第二段：回收站数据层（tests/shim 假 Android 层 + 真 Trash/StorageRoots） ----------
 $TrashOut = Join-Path $OutDir "trash"
@@ -99,4 +109,4 @@ if ((Test-Path $GenDir) -and (Test-Path $AndroidJar)) {
     Write-Host "跳过第三段：先运行 build.ps1 生成 build\gen\R.java" -ForegroundColor Yellow
 }
 
-if ($code -ne 0 -or $trashCode -ne 0 -or $nameCode -ne 0) { exit 1 }
+if ($code -ne 0 -or $edgeCode -ne 0 -or $trashCode -ne 0 -or $nameCode -ne 0) { exit 1 }
