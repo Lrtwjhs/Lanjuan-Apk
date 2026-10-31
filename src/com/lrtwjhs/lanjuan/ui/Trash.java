@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import com.lrtwjhs.lanjuan.core.Tx;
 import com.lrtwjhs.lanjuan.data.IndexStore;
 import com.lrtwjhs.lanjuan.data.StorageRoots;
 
@@ -170,6 +171,14 @@ public final class Trash {
      * 删除入口：把文件移入回收站并登记。移动失败（跨卷等）时保留原位并报失败。
      * 迁移在后台线程执行，回调回主线程。
      */
+    /**
+     * 批量移入回收站：<b>事务级</b>——要么整批都进去，要么一个都不动。
+     *
+     * <p>为什么不能「逐项尽力」：选中的是一批目录时，第 17 项失败、前 16 项已经进了回收站，
+     * 用户看到的就是「删了一半」。所以先把能预检的都预检掉（存在性、所在卷可用），
+     * 执行阶段每搬一项就登记撤销动作，任一步失败立刻逆序搬回原处——记录与索引都放在
+     * 全部搬完之后才写，回滚时无需清理，天然不会留下幽灵记录。
+     */
     public static void moveTo(final Activity activity, final List<File> files, final Done done) {
         if (files == null || files.isEmpty()) {
             return;
@@ -177,59 +186,89 @@ public final class Trash {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                int ok = 0;
-                int failed = 0;
-                SharedPreferences sp = prefs(activity);
-                SharedPreferences.Editor editor = sp.edit();
-                IndexStore index = IndexStore.get(activity);
-                boolean indexChanged = false;
+                final List<File> work = new ArrayList<>();
                 for (File file : files) {
-                    if (!file.exists()) {
-                        continue;
+                    if (file != null && file.exists()) {
+                        work.add(file);
                     }
+                }
+                if (work.isEmpty()) {
+                    finish(activity, done, "没有可删除的文件，未做任何改动");
+                    return;
+                }
+                // 预检：不能定位所在卷的项直接挡住整批，别等搬了一半才发现
+                for (File file : work) {
+                    if (dirFor(activity, file.getAbsolutePath()) == null) {
+                        finish(activity, done, "删除失败：所在存储卷未就绪，未做任何改动");
+                        return;
+                    }
+                }
+                Tx tx = new Tx();
+                List<File> sources = new ArrayList<>();
+                List<File> targets = new ArrayList<>();
+                String failure = null;
+                for (File file : work) {
                     File dir = dirFor(activity, file.getAbsolutePath());
-                    if (dir == null) {
-                        failed++;
-                        continue;
-                    }
                     //noinspection ResultOfMethodCallIgnored
                     dir.mkdirs();
-                    File target = uniqueTarget(dir, file.getName());
-                    if (!file.renameTo(target)) {
-                        failed++;
-                        continue;
+                    if (!dir.isDirectory()) {
+                        failure = "无法创建回收站目录";
+                        break;
                     }
-                    editor.putString(target.getName(),
-                            file.getAbsolutePath() + "\t" + System.currentTimeMillis());
-                    index.removePath(file.getAbsolutePath());
-                    indexChanged = true;
-                    ok++;
+                    final File source = file;
+                    final File target = uniqueTarget(dir, file.getName());
+                    if (!source.renameTo(target)) {
+                        failure = "「" + source.getName() + "」移动失败";
+                        break;
+                    }
+                    tx.onRollback(new Runnable() {
+                        @Override
+                        public void run() {
+                            //noinspection ResultOfMethodCallIgnored
+                            target.renameTo(source);
+                        }
+                    });
+                    sources.add(source);
+                    targets.add(target);
                 }
-                if (indexChanged) {
-                    index.persist();
+                if (failure != null) {
+                    boolean restored = tx.rollback();
+                    finish(activity, done, "删除失败：" + failure
+                            + (restored ? "，已全部还原" : "，部分项目请手动核对"));
+                    return;
+                }
+                // 全部搬进去了才写记录：此刻回滚已经不需要，记录不会变成幽灵
+                long now = System.currentTimeMillis();
+                SharedPreferences.Editor editor = prefs(activity).edit();
+                List<String> removedPaths = new ArrayList<>();
+                for (int i = 0; i < sources.size(); i++) {
+                    editor.putString(targets.get(i).getName(),
+                            sources.get(i).getAbsolutePath() + "\t" + now);
+                    removedPaths.add(sources.get(i).getAbsolutePath());
                 }
                 // 用 commit 而非 apply：这一步是「文件已离开原位」之后的登记，
                 // 异步写入遇到进程被杀就会留下无记录的孤儿文件，等于永久占空间。
                 //noinspection ResultOfMethodCallIgnored
                 editor.commit();
-                final int okCount = ok;
-                final int failedCount = failed;
-                activity.runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (failedCount > 0) {
-                            Ui.toast(activity, "已移入回收站 " + okCount + " 项，"
-                                    + failedCount + " 项失败");
-                        } else {
-                            Ui.toast(activity, "已移入回收站 " + okCount + " 项");
-                        }
-                        if (done != null) {
-                            done.onDone();
-                        }
-                    }
-                });
+                IndexStore index = IndexStore.get(activity);
+                index.removeAll(removedPaths);
+                index.persist();
+                finish(activity, done, "已移入回收站 " + sources.size() + " 项");
             }
         }, "lanjuan-trash-in").start();
+    }
+
+    /** 后台线程收尾：回主线程提示一次，再通知调用方刷新 */
+    private static void finish(final Activity activity, final Done done, final String message) {
+        activity.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                Ui.toast(activity, message);
+                if (done != null) {
+                    done.onDone();
+                }
+            }
+        });
     }
 
     /** 恢复到原位置；原路径被占用时改名，后缀插在扩展名之前 */
@@ -368,18 +407,21 @@ public final class Trash {
         }, "lanjuan-trash-restore").start();
     }
 
-    /** 彻底删除未登记项：删不掉就提示，不谎报成功 */
+    /** 彻底删除未登记项：走两段式，删不掉就提示，不谎报成功 */
     public static void deleteOrphan(final Activity activity, final Orphan orphan, final Done done) {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                FileOps.deleteTree(orphan.file);
-                final boolean gone = !orphan.file.exists();
+                DeleteOutcome outcome = deleteForeverTx(activity, null,
+                        java.util.Collections.singletonList(orphan));
+                final boolean gone = outcome.failure == null && outcome.stuck == null;
                 activity.runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
                         if (!gone) {
                             Ui.toast(activity, "删除失败，文件仍保留在回收站");
+                        } else {
+                            Ui.toast(activity, "已彻底删除「" + orphan.originalName + "」");
                         }
                         if (done != null) {
                             done.onDone();
@@ -390,32 +432,25 @@ public final class Trash {
         }, "lanjuan-trash-del").start();
     }
 
-    /** 彻底删除单条：确认文件真的没了才删记录 */
+    /** 彻底删除单条：走两段式（先暂存后真删），确认文件真的没了才删记录 */
     public static void deleteForever(final Activity activity, final Item item, final Done done) {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                final File target = item.trashFile(activity);
-                boolean gone = false;
-                if (target == null) {
-                    // 卷不可用：删不掉，记录必须留着，否则文件永久失联
-                    gone = false;
-                } else if (!target.exists()) {
-                    // 回收站里本就没有（曾被外部清掉），顺手清掉幽灵记录
-                    gone = true;
-                } else {
-                    FileOps.deleteTree(target);
-                    gone = !target.exists();
-                }
-                if (gone) {
-                    prefs(activity).edit().remove(item.trashName).commit();
-                }
-                final boolean ok = gone;
+                DeleteOutcome outcome = deleteForeverTx(activity,
+                        java.util.Collections.singletonList(item), null);
+                // 回收站里本就没有该文件（幽灵记录）时 outcome 也算成功：记录已被清掉
+                final boolean ok = outcome.failure == null && outcome.stuck == null;
+                final boolean reallyDeleted = ok && outcome.deleted > 0;
                 activity.runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
                         if (!ok) {
                             Ui.toast(activity, "删除失败，文件仍保留在回收站");
+                        } else if (reallyDeleted) {
+                            Ui.toast(activity, "已彻底删除「" + item.trashName + "」");
+                        } else {
+                            Ui.toast(activity, "文件已不在回收站，记录已清理");
                         }
                         if (done != null) {
                             done.onDone();
@@ -424,6 +459,322 @@ public final class Trash {
                 });
             }
         }, "lanjuan-trash-del").start();
+    }
+
+    // ---------------- 批量（事务级） ----------------
+
+    /**
+     * 批量放回原处：<b>事务级</b>，串行执行，任一项失败就把已放回的整批挪回回收站。
+     *
+     * <p>旧实现是「N 个后台任务各干各的」：放回 10 项里第 6 项失败，前 5 项已经回到原目录、
+     * 后 4 项还在回收站，用户看到的是「放回了一半」。这里改成一条线程串行做完，
+     * 每成功一项登记撤销动作，失败即整批逆向退回，记录也只在整批成功后才删。
+     */
+    public static void restoreAll(final Activity activity, final List<Item> items,
+                                  final List<Orphan> orphans, final Done done) {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                Tx tx = new Tx();
+                List<File> targets = new ArrayList<>();
+                List<String> dropRecords = new ArrayList<>();
+                String failure = null;
+                if (items != null) {
+                    for (Item item : items) {
+                        failure = restoreOne(activity, item, tx, targets, dropRecords);
+                        if (failure != null) {
+                            break;
+                        }
+                    }
+                }
+                if (failure == null && orphans != null) {
+                    for (Orphan orphan : orphans) {
+                        failure = restoreOrphanNow(orphan, tx, targets);
+                        if (failure != null) {
+                            break;
+                        }
+                    }
+                }
+                if (failure != null) {
+                    boolean restored = tx.rollback();
+                    finish(activity, done, "放回失败：" + failure
+                            + (restored ? "，已全部退回回收站" : "，部分项目请手动核对"));
+                    return;
+                }
+                if (!dropRecords.isEmpty()) {
+                    SharedPreferences.Editor editor = prefs(activity).edit();
+                    for (String name : dropRecords) {
+                        editor.remove(name);
+                    }
+                    //noinspection ResultOfMethodCallIgnored
+                    editor.commit();
+                }
+                if (!targets.isEmpty()) {
+                    IndexStore index = IndexStore.get(activity);
+                    index.addSubtrees(targets);
+                    index.persist();
+                }
+                finish(activity, done, "已放回 " + targets.size() + " 项");
+            }
+        }, "lanjuan-trash-restore").start();
+    }
+
+    /** @return null 表示成功；否则是失败原因 */
+    private static String restoreOne(Activity activity, Item item, Tx tx, List<File> targets,
+                                     List<String> dropRecords) {
+        final File source = item.trashFile(activity);
+        if (source == null) {
+            return "「" + item.trashName + "」所在存储卷未就绪";
+        }
+        if (!source.exists()) {
+            // 回收站里本来就没有（曾被外部清掉）：不算失败，顺手把幽灵记录清掉
+            dropRecords.add(item.trashName);
+            return null;
+        }
+        if (item.originalPath == null || item.originalPath.isEmpty()) {
+            return "「" + item.trashName + "」没有原位置记录";
+        }
+        File target = new File(item.originalPath);
+        File parent = target.getParentFile();
+        if (parent == null) {
+            return "「" + item.trashName + "」原位置不可解析";
+        }
+        //noinspection ResultOfMethodCallIgnored
+        parent.mkdirs();
+        if (!parent.isDirectory()) {
+            return "无法重建原目录 " + parent.getAbsolutePath();
+        }
+        target = uniqueRestoreTarget(parent, target.getName(), source.isDirectory());
+        if (!source.renameTo(target)) {
+            return "「" + source.getName() + "」放回失败";
+        }
+        final File restored = target;
+        tx.onRollback(new Runnable() {
+            @Override
+            public void run() {
+                //noinspection ResultOfMethodCallIgnored
+                restored.renameTo(source);
+            }
+        });
+        targets.add(target);
+        dropRecords.add(item.trashName);
+        return null;
+    }
+
+    /** @return null 表示成功；否则是失败原因 */
+    private static String restoreOrphanNow(Orphan orphan, Tx tx, List<File> targets) {
+        final File source = orphan.file;
+        if (!source.exists()) {
+            return null;
+        }
+        if (orphan.rootDir == null) {
+            return "「" + orphan.trashName + "」所在存储根不可用";
+        }
+        File target = uniqueRestoreTarget(orphan.rootDir, orphan.originalName,
+                source.isDirectory());
+        if (!source.renameTo(target)) {
+            return "「" + orphan.trashName + "」放回失败";
+        }
+        final File restored = target;
+        tx.onRollback(new Runnable() {
+            @Override
+            public void run() {
+                //noinspection ResultOfMethodCallIgnored
+                restored.renameTo(source);
+            }
+        });
+        targets.add(target);
+        return null;
+    }
+
+    /** 暂存区里的一项：暂存位置、回收站里的原位置、所属记录名（孤儿为 null） */
+    private static final class Staged {
+        final File staged;
+        final File origin;
+        final String record;
+
+        Staged(File staged, File origin, String record) {
+            this.staged = staged;
+            this.origin = origin;
+            this.record = record;
+        }
+    }
+
+    /**
+     * 批量彻底删除：<b>两段式</b>——先把待删项全部改名进同卷隐藏暂存区，全部到位后才真删。
+     *
+     * <p>为什么要两段：删除不可逆，一旦「删了 3 项、第 4 项失败」就再也补不回来。改名是元数据
+     * 操作（同卷几乎零成本、不占额外空间），把「能不能全部搬走」先验证完，再动手真删——
+     * 搬的阶段任一步失败，全部改名退回，等于什么都没发生。
+     *
+     * <p>真删阶段仍可能撞上删不动的项（权限、只读挂载）。此时把该项与尚未开删的项一起退回
+     * 回收站，记录保持不动，提示里如实说明「哪一项没删掉、已退回」。
+     *
+     * <p>暂存目录放在各存储根的 {@code .lanjuan_txn} 下：点开头，索引不扫；又在
+     * {@code .lanjuan_trash} 之外，不会在回收站里多出「未登记」条目。
+     */
+    public static void deleteAllForever(final Activity activity, final List<Item> items,
+                                        final List<Orphan> orphans, final Done done) {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                DeleteOutcome outcome = deleteForeverTx(activity, items, orphans);
+                String message;
+                if (outcome.failure != null) {
+                    message = "彻底删除失败：" + outcome.failure
+                            + (outcome.rollbackOk ? "，未做任何改动" : "，部分项目请手动核对");
+                } else if (outcome.stuck == null) {
+                    message = "已彻底删除 " + outcome.deleted + " 项";
+                } else if (outcome.deleted == 0) {
+                    message = "彻底删除失败：「" + outcome.stuck + "」删不掉，已退回回收站";
+                } else {
+                    message = "已彻底删除 " + outcome.deleted + " 项；「" + outcome.stuck
+                            + "」删不掉，已与其余项目一起退回回收站";
+                }
+                finish(activity, done, message);
+            }
+        }, "lanjuan-trash-del").start();
+    }
+
+    /** 两段式删除的结果 */
+    private static final class DeleteOutcome {
+        /** 搬阶段失败原因；非 null 表示一项都没删 */
+        String failure;
+        /** 搬阶段回滚是否全部成功 */
+        boolean rollbackOk;
+        /** 真删成功的项数 */
+        int deleted;
+        /** 真删阶段删不掉的项（已退回回收站）；null 表示全部删净 */
+        String stuck;
+    }
+
+    /**
+     * 两段式删除的同步核心：先把待删项全部改名进同卷暂存区，全部到位后才真删。
+     *
+     * <p>同步执行，调用方负责线程与提示——单项删除与批量删除走同一套逻辑，语义不会分叉。
+     */
+    private static DeleteOutcome deleteForeverTx(Activity activity, List<Item> items,
+                                                 List<Orphan> orphans) {
+        DeleteOutcome result = new DeleteOutcome();
+        Tx tx = new Tx();
+        List<Staged> staged = new ArrayList<>();
+        List<String> ghostRecords = new ArrayList<>();
+        String failure = null;
+        String stamp = String.valueOf(System.currentTimeMillis());
+        if (items != null) {
+            for (Item item : items) {
+                File source = item.trashFile(activity);
+                if (source == null) {
+                    failure = "「" + item.trashName + "」所在存储卷未就绪";
+                    break;
+                }
+                if (!source.exists()) {
+                    ghostRecords.add(item.trashName);
+                    continue;
+                }
+                File dest = stagingFile(source, stamp, item.trashName);
+                if (dest == null || !source.renameTo(dest)) {
+                    failure = "「" + source.getName() + "」暂存失败";
+                    break;
+                }
+                tx.onRollback(stagedBack(dest, source));
+                staged.add(new Staged(dest, source, item.trashName));
+            }
+        }
+        if (failure == null && orphans != null) {
+            for (Orphan orphan : orphans) {
+                File source = orphan.file;
+                if (!source.exists()) {
+                    continue;
+                }
+                File dest = stagingFile(source, stamp, orphan.trashName);
+                if (dest == null || !source.renameTo(dest)) {
+                    failure = "「" + source.getName() + "」暂存失败";
+                    break;
+                }
+                tx.onRollback(stagedBack(dest, source));
+                staged.add(new Staged(dest, source, null));
+            }
+        }
+        if (failure != null) {
+            result.failure = failure;
+            result.rollbackOk = tx.rollback();
+            return result;
+        }
+        // 第二段：真删。删不动就把这一项与后面还没开删的一起退回收站
+        List<String> dropRecords = new ArrayList<>(ghostRecords);
+        int deleted = 0;
+        String stuck = null;
+        for (int i = 0; i < staged.size(); i++) {
+            Staged s = staged.get(i);
+            FileOps.deleteTree(s.staged);
+            if (s.staged.exists()) {
+                stuck = s.staged.getName();
+                for (int j = i; j < staged.size(); j++) {
+                    //noinspection ResultOfMethodCallIgnored
+                    staged.get(j).staged.renameTo(staged.get(j).origin);
+                }
+                break;
+            }
+            deleted++;
+            if (s.record != null) {
+                dropRecords.add(s.record);
+            }
+        }
+        if (!dropRecords.isEmpty()) {
+            SharedPreferences.Editor editor = prefs(activity).edit();
+            for (String name : dropRecords) {
+                editor.remove(name);
+            }
+            //noinspection ResultOfMethodCallIgnored
+            editor.commit();
+        }
+        result.deleted = deleted;
+        result.stuck = stuck;
+        result.rollbackOk = true;
+        // 收尾：暂存目录（含 .lanjuan_txn 本身）能删就删，别在用户存储根上留空壳。
+        // delete() 只在目录为空时成功，被退回的项自然保留它所在的目录。
+        java.util.Set<File> dirs = new java.util.LinkedHashSet<>();
+        for (Staged s : staged) {
+            File dir = s.staged.getParentFile();
+            if (dir != null) {
+                dirs.add(dir);
+            }
+        }
+        for (File dir : dirs) {
+            //noinspection ResultOfMethodCallIgnored
+            dir.delete();
+            File holder = dir.getParentFile();
+            if (holder != null) {
+                //noinspection ResultOfMethodCallIgnored
+                holder.delete();
+            }
+        }
+        return result;
+    }
+
+    private static Runnable stagedBack(final File staged, final File origin) {
+        return new Runnable() {
+            @Override
+            public void run() {
+                //noinspection ResultOfMethodCallIgnored
+                staged.renameTo(origin);
+            }
+        };
+    }
+
+    /** 暂存路径：与源同卷（同一存储根的 .lanjuan_txn 下），点开头不进索引、不进回收站列表 */
+    private static File stagingFile(File source, String stamp, String name) {
+        File trashDir = source.getParentFile();
+        File root = trashDir == null ? null : trashDir.getParentFile();
+        if (root == null) {
+            return null;
+        }
+        File dir = new File(new File(root, ".lanjuan_txn"), stamp);
+        if (!dir.isDirectory() && !dir.mkdirs()) {
+            return null;
+        }
+        return new File(dir, name);
     }
 
     /**

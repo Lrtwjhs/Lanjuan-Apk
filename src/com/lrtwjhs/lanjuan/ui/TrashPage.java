@@ -1451,36 +1451,28 @@ public final class TrashPage {
                 });
     }
 
-    /** 逐项执行（各自在后台线程），全部收尾后统一刷新一次列表 */
+    /**
+     * 批量执行：<b>整批是一个事务</b>——串行做完，失败整批退回，结果只用一条信息条汇报。
+     *
+     * <p>旧实现是「每项各起一个后台任务、各自弹一条 toast」：10 项就弹 10 条，成败还不同步，
+     * 中途失败也没有回退。现在统一交给 {@link Trash#restoreAll} / {@link Trash#deleteAllForever}。
+     */
     private void runBatch(List<Trash.Item> chosen, List<Trash.Orphan> chosenOrphans,
                           final boolean delete) {
-        final int total = chosen.size() + chosenOrphans.size();
-        final AtomicInteger finished = new AtomicInteger(0);
         final Trash.Done done = new Trash.Done() {
             @Override
             public void onDone() {
-                if (finished.incrementAndGet() >= total) {
-                    reload();
-                    // 同 reloadDone：批量收尾后让设置页概览同步新计数
-                    if (host != null) {
-                        host.onHidden();
-                    }
+                reload();
+                // 同 reloadDone：批量收尾后让设置页概览同步新计数
+                if (host != null) {
+                    host.onHidden();
                 }
             }
         };
-        for (Trash.Item item : chosen) {
-            if (delete) {
-                Trash.deleteForever(activity, item, done);
-            } else {
-                Trash.restore(activity, item, done);
-            }
-        }
-        for (Trash.Orphan orphan : chosenOrphans) {
-            if (delete) {
-                Trash.deleteOrphan(activity, orphan, done);
-            } else {
-                Trash.restoreOrphan(activity, orphan, done);
-            }
+        if (delete) {
+            Trash.deleteAllForever(activity, chosen, chosenOrphans, done);
+        } else {
+            Trash.restoreAll(activity, chosen, chosenOrphans, done);
         }
     }
 

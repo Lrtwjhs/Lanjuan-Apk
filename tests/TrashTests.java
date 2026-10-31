@@ -116,6 +116,7 @@ public final class TrashTests {
         t.group12_purgeExpired();
         t.group13_daysLeftAndCount();
         t.group14_restorePlan();
+        t.group15_batchTransactional();
 
         System.out.println("======== 揽卷回收站数据层测试 ========");
         System.out.println("通过 " + passed + " 项，失败 " + FAILURES.size() + " 项");
@@ -227,6 +228,28 @@ public final class TrashTests {
 
     private void deleteOrphanAsync(Trash.Orphan orphan, CountDownLatch done, String label) {
         Trash.deleteOrphan(ctx, orphan, new Trash.Done() {
+            @Override
+            public void onDone() {
+                done.countDown();
+            }
+        });
+        await(done, label);
+    }
+
+    private void restoreAllAsync(List<Trash.Item> items, List<Trash.Orphan> orphans,
+                                 CountDownLatch done, String label) {
+        Trash.restoreAll(ctx, items, orphans, new Trash.Done() {
+            @Override
+            public void onDone() {
+                done.countDown();
+            }
+        });
+        await(done, label);
+    }
+
+    private void deleteAllAsync(List<Trash.Item> items, List<Trash.Orphan> orphans,
+                                CountDownLatch done, String label) {
+        Trash.deleteAllForever(ctx, items, orphans, new Trash.Done() {
             @Override
             public void onDone() {
                 done.countDown();
@@ -422,14 +445,28 @@ public final class TrashTests {
             moveToAsync(ghost, new CountDownLatch(1), "moveTo 幽灵文件");
             eq(ctx.trashStore.size(), 0, "幽灵文件：无记录");
 
-            // 存储根外（tmp 根本身不在任何卷下）：dirFor 返回 null → failed
+            // 存储根外（tmp 根本身不在任何卷下）：dirFor 返回 null → 预检不过，整批不动
             File outside = fileIn(tmp, "outside.txt");
             List<File> out = new ArrayList<>();
             out.add(outside);
             moveToAsync(out, new CountDownLatch(1), "moveTo 根外文件");
             check(outside.exists(), "根外文件保留原位");
             eq(ctx.trashStore.size(), 0, "根外文件：无记录");
-            check(Ui.toasted("1 项失败"), "toast 报告失败 1 项");
+            check(Ui.toasted("删除失败"), "toast 报告删除失败");
+            check(!Ui.toasted("1 项失败"), "不再出现「部分失败」式提示（要么整批成，要么整批不成）");
+
+            // 事务级核心断言：批里混入一个搬不动的项，能搬的那一项也不能动
+            Ui.resetToasts();
+            File good = fileIn(internal, "good.txt");
+            File stuck = fileIn(tmp, "stuck.txt");
+            List<File> mixed = new ArrayList<>();
+            mixed.add(good);
+            mixed.add(stuck);
+            moveToAsync(mixed, new CountDownLatch(1), "moveTo 混合批");
+            check(good.exists(), "混合批：能搬的那项也留在原位（整批回滚）");
+            eq(ctx.trashStore.size(), 0, "混合批：一条记录都不写");
+            eq(Trash.items(ctx).size(), 0, "混合批：回收站列表为空");
+            check(Ui.toasted("删除失败"), "混合批：提示删除失败");
         } finally {
             tearDown();
         }
@@ -845,6 +882,59 @@ public final class TrashTests {
             check(RestorePlan.REBUILD < RestorePlan.NO_PLACE, "排序：创<无原位置");
             check(RestorePlan.NO_PLACE < RestorePlan.NORMAL, "排序：无原位置<正常");
             eq(RestorePlan.flagged(2, 3, 4), 9, "flagged 求和");
+        } finally {
+            tearDown();
+        }
+    }
+
+    /** 15. 批量操作的事务性：整批成功/整批退回，结果只发一条提示 */
+    private void group15_batchTransactional() throws Exception {
+        nextGroup("批量：整批提交、暂存区不残留、一条提示");
+        setUp();
+        try {
+            // 批量移入 3 项（含一个目录）：三条记录、一条提示
+            File a = fileIn(internal, "a.txt");
+            File b = fileIn(internal, "b.txt");
+            File dir = dirIn(internal, "归档");
+            fileWrite(new File(dir, "inner.txt"));
+            List<File> files = new ArrayList<>();
+            files.add(a);
+            files.add(b);
+            files.add(dir);
+            moveToAsync(files, new CountDownLatch(1), "moveTo 批量 3 项");
+            eq(Trash.items(ctx).size(), 3, "三条记录");
+            check(Ui.toasted("已移入回收站 3 项"), "提示汇总 3 项");
+            eq(Ui.TOASTS.size(), 1, "批量移入只发一条提示");
+            eq(IndexStore.get(ctx).removedPaths.size(), 3, "索引批量摘除 3 条");
+
+            // 批量彻底删除：走两段式，删净 + 记录清空 + 暂存区不留空壳
+            Ui.resetToasts();
+            deleteAllAsync(Trash.items(ctx), new ArrayList<Trash.Orphan>(),
+                    new CountDownLatch(1), "deleteAll 3 项");
+            eq(Trash.items(ctx).size(), 0, "批量彻底删除后无记录");
+            eq(trashDir(internal).listFiles().length, 0, "回收站目录已空");
+            check(!new File(internal, ".lanjuan_txn").exists(), "暂存目录不留空壳");
+            check(Ui.toasted("已彻底删除 3 项"), "提示汇总删除 3 项");
+            eq(Ui.TOASTS.size(), 1, "批量彻底删除只发一条提示");
+
+            // 批量放回 2 项：都回原位、记录清空、一条提示
+            Ui.resetToasts();
+            File c = fileIn(internal, "c.txt");
+            File d = fileIn(internal, "d.txt");
+            List<File> two = new ArrayList<>();
+            two.add(c);
+            two.add(d);
+            moveToAsync(two, new CountDownLatch(1), "moveTo 批量 2 项");
+            check(!c.exists() && !d.exists(), "两项都已离开原位");
+            Ui.resetToasts();
+            IndexStore.reset();
+            restoreAllAsync(Trash.items(ctx), new ArrayList<Trash.Orphan>(),
+                    new CountDownLatch(1), "restoreAll 2 项");
+            check(c.exists() && d.exists(), "两项都回到原位");
+            eq(Trash.items(ctx).size(), 0, "放回后记录清空");
+            check(Ui.toasted("已放回 2 项"), "提示汇总放回 2 项");
+            eq(Ui.TOASTS.size(), 1, "批量放回只发一条提示");
+            eq(IndexStore.get(ctx).addedSubtrees.size(), 2, "索引批量补录 2 条");
         } finally {
             tearDown();
         }
