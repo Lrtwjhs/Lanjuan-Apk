@@ -127,11 +127,11 @@ public final class RestorePrompt {
         dialog.setContentView(card, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // 标题：「N 项放回原处」——N 置灰，其余墨色
+        // 标题：「N 项放回原处」——只把数字改成墨色，其余保持原样
         TextView heading = new TextView(activity);
         String num = String.valueOf(total);
         SpannableString title = new SpannableString(num + " 项放回原处");
-        title.setSpan(new ForegroundColorSpan(color(activity, R.color.ink3)), 0, num.length(),
+        title.setSpan(new ForegroundColorSpan(color(activity, R.color.ink)), 0, num.length(),
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         heading.setText(title);
         heading.setTextSize(20);
