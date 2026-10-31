@@ -22,6 +22,8 @@ import com.lrtwjhs.lanjuan.core.SortSpec;
 import com.lrtwjhs.lanjuan.core.TypeRegistry;
 import com.lrtwjhs.lanjuan.core.TransferPlan;
 import com.lrtwjhs.lanjuan.core.Tx;
+import com.lrtwjhs.lanjuan.data.AppDirs;
+import com.lrtwjhs.lanjuan.data.LocalBrowser;
 import com.lrtwjhs.lanjuan.util.Format;
 
 import java.io.File;
@@ -51,6 +53,7 @@ public class CoreTests {
         testNaturalSort();
         testSortSpec();
         testFilter();
+        testInternalDirs();
         testSearchContains();
         testSearchWildcard();
         testSearchRegex();
@@ -228,12 +231,94 @@ public class CoreTests {
         scope.scopePrefix = "/sdcard/DCIM";
         check("目录范围限制", scope.accept(scoped) && !scope.accept(image));
 
+        // 范围前缀必须按目录边界比：只写 startsWith 的话 /sdcard/DC 会把 /sdcard/DCIM 也收进来，
+        // 用户看到的是「只在这个目录里搜，结果却是别处的文件」
+        FileFilterSpec nearMiss = new FileFilterSpec();
+        nearMiss.scopePrefix = "/sdcard/DC";
+        check("范围前缀不串同前缀兄弟目录", !nearMiss.accept(scoped));
+        FileFilterSpec trailing = new FileFilterSpec();
+        trailing.scopePrefix = "/sdcard/DCIM/";
+        check("范围允许写成带尾斜杠", trailing.accept(scoped));
+        FileFilterSpec self = new FileFilterSpec();
+        self.scopePrefix = "/sdcard/DCIM/c.png";
+        check("范围命中自身路径", self.accept(scoped));
+
         FileFilterSpec noDir = new FileFilterSpec();
         noDir.includeDirs = false;
         check("排除文件夹", !noDir.accept(folder));
 
         check("默认不过滤文件夹", new FileFilterSpec().accept(folder));
         check("copy 独立", hiddenSpec.copy().showHidden);
+    }
+
+    /**
+     * 内部目录（回收站 / 暂存区）不出现在浏览列表——即使开了「显示隐藏文件」。
+     * 用户进得去就能在里面删改，回收站记录随即与实际脱节：条目还在，
+     * 放回时却只会得到「文件已不在回收站」。
+     */
+    private static void testInternalDirs() {
+        check("回收站名算内部目录", AppDirs.isInternal(AppDirs.TRASH));
+        check("暂存区名算内部目录", AppDirs.isInternal(AppDirs.STAGING));
+        check("普通目录不算内部", !AppDirs.isInternal("Download"));
+        check("同前缀目录不误判", !AppDirs.isInternalPath("/s/.lanjuan_trashy/a"));
+        check("回收站内的文件算内部", AppDirs.isInternalPath("/s/.lanjuan_trash/1_a.txt"));
+        check("暂存区的时间戳子目录算内部",
+                AppDirs.isInternalPath("/s/.lanjuan_txn/1700000000000"));
+
+        File root = null;
+        try {
+            root = File.createTempFile("lanjuan-dirs", "");
+            //noinspection ResultOfMethodCallIgnored
+            root.delete();
+            //noinspection ResultOfMethodCallIgnored
+            root.mkdirs();
+            file(root, "T_可见.txt");
+            dir(root, AppDirs.TRASH);
+            dir(root, AppDirs.STAGING);
+            dir(root, ".git");
+
+            FileFilterSpec all = new FileFilterSpec();
+            all.showHidden = true;   // 开了显示隐藏，内部目录也不该出现
+            List<FileEntry> shown = LocalBrowser.list(root, all, SortSpec.DEFAULT).entries;
+            boolean trash = false;
+            boolean txn = false;
+            boolean git = false;
+            boolean visible = false;
+            for (FileEntry entry : shown) {
+                if (entry.name.equals(AppDirs.TRASH)) {
+                    trash = true;
+                }
+                if (entry.name.equals(AppDirs.STAGING)) {
+                    txn = true;
+                }
+                if (entry.name.equals(".git")) {
+                    git = true;
+                }
+                if (entry.name.equals("T_可见.txt")) {
+                    visible = true;
+                }
+            }
+            check("浏览列表不列回收站目录", !trash);
+            check("浏览列表不列暂存区目录", !txn);
+            check("别的隐藏目录照常列出（只挡自家的）", git);
+            check("普通文件照常列出", visible);
+
+            List<FileEntry> plain =
+                    LocalBrowser.list(root, new FileFilterSpec(), SortSpec.DEFAULT).entries;
+            boolean gitInPlain = false;
+            for (FileEntry entry : plain) {
+                if (entry.name.equals(".git")) {
+                    gitInPlain = true;
+                }
+            }
+            check("默认不显示隐藏目录", !gitInPlain);
+        } catch (Exception e) {
+            check("内部目录用例未抛异常", false);
+        } finally {
+            if (root != null) {
+                rmTree(root);
+            }
+        }
     }
 
     private static void testSearchContains() {

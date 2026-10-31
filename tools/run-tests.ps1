@@ -19,6 +19,12 @@ $stamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
 $Sources = @(
     Get-ChildItem (Join-Path $Root "src\com\lrtwjhs\lanjuan\core") -Filter *.java | ForEach-Object { $_.FullName }
     Get-ChildItem (Join-Path $Root "src\com\lrtwjhs\lanjuan\util") -Filter *.java | ForEach-Object { $_.FullName }
+    # 内部目录常量的单一来源，以及只依赖 core 的目录浏览（用它验证「内部目录不进列表」）。
+    # LocalBrowser.parent 的签名带 StorageRoots.Root，故一并编进来，只需 android.* 这层桩。
+    Get-ChildItem (Join-Path $Root "tests\shim\android") -Recurse -Filter *.java | ForEach-Object { $_.FullName }
+    (Join-Path $Root "src\com\lrtwjhs\lanjuan\data\AppDirs.java")
+    (Join-Path $Root "src\com\lrtwjhs\lanjuan\data\StorageRoots.java")
+    (Join-Path $Root "src\com\lrtwjhs\lanjuan\data\LocalBrowser.java")
     (Join-Path $Root "tests\CoreTests.java")
 )
 
@@ -50,6 +56,7 @@ if ($LASTEXITCODE -ne 0) { throw "shim 编译失败" }
     (Join-Path $Root "src\com\lrtwjhs\lanjuan\core\SafeRename.java") `
     (Join-Path $Root "src\com\lrtwjhs\lanjuan\core\TransferPlan.java") `
     (Join-Path $Root "src\com\lrtwjhs\lanjuan\core\Tx.java") `
+    (Join-Path $Root "src\com\lrtwjhs\lanjuan\data\AppDirs.java") `
     (Join-Path $Root "src\com\lrtwjhs\lanjuan\data\StorageRoots.java") `
     (Join-Path $Root "tests\TrashTests.java") 2>&1 | ForEach-Object { Write-Host $_ }
 if ($LASTEXITCODE -ne 0) { throw "回收站测试编译失败" }
