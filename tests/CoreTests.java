@@ -19,6 +19,7 @@ import com.lrtwjhs.lanjuan.core.SearchMatcher;
 import com.lrtwjhs.lanjuan.core.SortSpec;
 import com.lrtwjhs.lanjuan.core.TypeRegistry;
 import com.lrtwjhs.lanjuan.core.TransferPlan;
+import com.lrtwjhs.lanjuan.core.Tx;
 import com.lrtwjhs.lanjuan.util.Format;
 
 import java.io.File;
@@ -66,6 +67,7 @@ public class CoreTests {
         testStreamingSearch();
         testPinyinFull();
         testFolderSize();
+        testTx();
         testPerformance();
 
         System.out.println();
@@ -637,6 +639,78 @@ public class CoreTests {
         }
         //noinspection ResultOfMethodCallIgnored
         target.delete();
+    }
+
+    /** 事务记账本：逆序撤销、单个撤销失败不影响其余、重复回滚无副作用 */
+    private static void testTx() {
+        final List<String> order = new ArrayList<>();
+        Tx tx = new Tx();
+        check("Tx 初始为空", tx.isEmpty() && tx.steps() == 0);
+        tx.onRollback(new Runnable() {
+            @Override
+            public void run() {
+                order.add("first");
+            }
+        });
+        tx.onRollback(new Runnable() {
+            @Override
+            public void run() {
+                order.add("second");
+            }
+        });
+        tx.onRollback(new Runnable() {
+            @Override
+            public void run() {
+                order.add("third");
+            }
+        });
+        eq("Tx 登记 3 步", 3, tx.steps());
+        check("Tx 回滚成功", tx.rollback());
+        eq("Tx 逆序撤销（最后做的先撤）", "third,second,first", join(order));
+        check("Tx 回滚后清空", tx.isEmpty() && tx.rolledBack());
+        check("Tx 重复回滚仍返回成功", tx.rollback());
+        eq("Tx 重复回滚不重复执行", 3, order.size());
+
+        // 单个撤销动作抛异常，不能把后面该撤的也丢掉
+        final List<String> partial = new ArrayList<>();
+        Tx brittle = new Tx();
+        brittle.onRollback(new Runnable() {
+            @Override
+            public void run() {
+                partial.add("keep1");
+            }
+        });
+        brittle.onRollback(new Runnable() {
+            @Override
+            public void run() {
+                throw new IllegalStateException("模拟撤回失败");
+            }
+        });
+        brittle.onRollback(new Runnable() {
+            @Override
+            public void run() {
+                partial.add("keep2");
+            }
+        });
+        check("Tx 撤回失败返回 false", !brittle.rollback());
+        eq("Tx 单个撤回失败不阻断其余", "keep2,keep1", join(partial));
+        eq("Tx 记录失败次数", 1, brittle.failedUndos());
+
+        // 空账本：回滚等于什么都没发生
+        Tx empty = new Tx();
+        check("Tx 空账本回滚视为成功", empty.rollback());
+        eq("Tx 空账本无失败", 0, empty.failedUndos());
+    }
+
+    private static String join(List<String> list) {
+        StringBuilder sb = new StringBuilder();
+        for (String item : list) {
+            if (sb.length() > 0) {
+                sb.append(',');
+            }
+            sb.append(item);
+        }
+        return sb.toString();
     }
 
     private static void testPerformance() {        List<FileEntry> big = new ArrayList<>();
