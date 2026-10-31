@@ -85,8 +85,6 @@ public final class DirPicker {
         final File[] current = {start};
         final List<File> dirs = new ArrayList<>();
         final List<StorageRoots.Root> roots = StorageRoots.list(activity);
-        final boolean[] editing = {false};
-        final boolean[] errorShowing = {false};
 
         final Dialog dialog = new Dialog(activity);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
