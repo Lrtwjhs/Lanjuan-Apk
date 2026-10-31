@@ -9,6 +9,7 @@ import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.text.InputFilter;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.view.Gravity;
@@ -457,12 +458,23 @@ public final class DirPicker {
         // 建不出来（重名/无权限/名字非法/空）就到此为止，不执行动作——否则名字白丢，
         // 人还被带到别的目录去，回来一看啥都没有
         committer[0] = new Committer() {
+            /**
+             * 已有一个 mkdir 在飞。连点勾、或点完勾立刻点「确认」时会再进来一次：
+             * 那一刻目录还没落到盘上，重名检查照样通过，于是两个线程都去 mkdirs——
+             * 后到的必然失败，弹出一句「新建失败，可能无权限」，可文件夹其实建成了。
+             * 所以建的过程中直接忽略后来的提交（第一次的 after 会照常执行）。
+             */
+            private boolean committing;
+
             @Override
             public void commit(final Action after) {
                 if (!editor.isOpen()) {
                     if (after != null) {
                         after.run();
                     }
+                    return;
+                }
+                if (committing) {
                     return;
                 }
                 final File dir = current[0];
@@ -477,18 +489,29 @@ public final class DirPicker {
                 }
                 editor.setError(null);
                 final File target = new File(dir, name);
+                committing = true;
                 new Thread(new Runnable() {
                     @Override
                     public void run() {
-                        final boolean ok = target.mkdirs();
-                        if (ok) {
-                            IndexStore index = IndexStore.get(activity);
-                            index.addSubtree(target);
-                            index.persist();
+                        // mkdirs 可能抛安全异常：按"没建出来"处理。
+                        // 索引写失败不回滚目录（已经建成的事实优先），但也不能让后台线程
+                        // 直接崩掉——崩了 committing 就永远挂在 true，编辑行再也提交不了
+                        boolean created = false;
+                        try {
+                            created = target.mkdirs();
+                            if (created) {
+                                IndexStore index = IndexStore.get(activity);
+                                index.addSubtree(target);
+                                index.persist();
+                            }
+                        } catch (Exception ignored) {
+                            // 落到下面按失败提示
                         }
+                        final boolean ok = created;
                         activity.runOnUiThread(new Runnable() {
                             @Override
                             public void run() {
+                                committing = false;
                                 if (!ok) {
                                     // 写盘才失败的这类（无权限、磁盘满）没法再标在框边上，
                                     // 此时编辑行还开着、名字还在，改个名或换个目录还能试
@@ -824,6 +847,11 @@ public final class DirPicker {
         if (name.startsWith(".")) {
             return "以点开头的文件夹不会显示";
         }
+        // 输入框已经有 LengthFilter 挡着，这条是兜底：中文输入法的组合串、粘贴长串
+        // 都可能在过滤之前先到一次，走到 mkdirs 就会失败并报成权限问题
+        if (name.length() > FileOps.NAME_MAX) {
+            return "名称不能超过 " + FileOps.NAME_MAX + " 个字符";
+        }
         File target = new File(dir, name);
         if (target.exists()) {
             // 与文件页共用一套提示，两处入口不各说一套
@@ -921,6 +949,11 @@ public final class DirPicker {
             input.setHintTextColor(color(activity, R.color.ink3));
             input.setHint("文件夹名称");
             input.setInputType(InputType.TYPE_CLASS_TEXT);
+            // 与文件页同一个上限：那边是 Dialogs.input(..., NAME_MAX) 的 LengthFilter 挡着。
+            // 不挡的话长名字能一路打到 mkdirs 才失败，报出来是「新建失败，可能无权限」，
+            // 把「名字太长」这个真正的原因说成了权限问题
+            input.setFilters(new InputFilter[]{
+                    new InputFilter.LengthFilter(FileOps.NAME_MAX)});
             input.setImeOptions(EditorInfo.IME_ACTION_DONE);
             input.setIncludeFontPadding(false);
             input.setPadding(dp(activity, 8), 0, dp(activity, 8), 0);
