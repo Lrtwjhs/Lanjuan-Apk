@@ -16,15 +16,19 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 索引实时监听器（索引升级第一期，2026-10-31 定案；二期扩到二级目录）。
+ * 索引实时监听器（索引升级第一期，2026-10-31 定案）。
  *
  * <p>Linux inotify 的硬约束：非递归、每目录一个 watch、每进程约 8192 个上限、事件队列会溢出。
  * 所以本类只监听<b>浅层热目录</b>——各存储根、一级子目录、二级子目录（{@link WatchPlan#MAX_DEPTH}），
- * 以及运行期间新出现的浅层目录；更深的变化靠浏览补挂、启动校准与手动重扫兜底。
+ * 白名单热目录（DCIM/Download 等）再多下探一层（{@link WatchPlan#MAX_HOT_DEPTH}），
+ * 以及运行期间新出现的浅层目录；更深的变化靠浏览补挂、浏览即对齐、启动校准与手动重扫兜底。
  *
- * <p>为什么二期要下探到二级：只挂一级时，{@code DCIM/Camera}、{@code Download/微信}
+ * <p>为什么下探到二级：只挂一级时，{@code DCIM/Camera}、{@code Download/微信}
  * 这类「一级目录的子文件夹」里的外部增删收不到事件——相机拍完的照片、下载器落到子文件夹的任务
- * 都会在索引里长期留着已删条目。监听到二级才盖住这些最常见的写入路径。
+ * 都会在索引里长期留着已删条目。
+ *
+ * <p>为什么只对白名单再下一层：第三层是相册按日期、下载按会话分的子目录，外部整目录清理
+ * 时最容易连文件一起消失；但一次解压就能造出成千上万个深层目录，全局放开会把 watch 预算吃光。
  *
  * <p>事件处理三条纪律（业界共识）：观察者必须被强引用（局部变量会被回收导致静默失效）；
  * {@code onEvent} 里只入队不做任何 I/O；批次在后台线程折叠成增量操作（{@link WatchOps}）
@@ -48,6 +52,9 @@ final class IndexWatcher {
     /** 折叠后的增量操作落地者（IndexStore 实现） */
     interface Host {
         void applyWatchOps(List<WatchOps.Op> ops);
+
+        /** 浏览某目录时对该目录做一次局部对齐（补漏、清死链），在监听线程上执行 */
+        void reconcileBrowsing(String dirPath);
     }
 
     private final Host host;
@@ -65,7 +72,7 @@ final class IndexWatcher {
         this.host = host;
     }
 
-    /** 挂载监听：各存储根本身 + 一级子目录 + 二级子目录（跳过私有、隐藏与内部目录） */
+    /** 挂载监听：各存储根本身 + 一级/二级子目录 + 白名单热目录的第三层（跳过私有、隐藏与内部目录） */
     synchronized void start(Context context, List<StorageRoots.Root> roots) {
         ensureThread();
         rootPaths.clear();
@@ -82,13 +89,14 @@ final class IndexWatcher {
     }
 
     /**
-     * 按深度向下补挂子目录：一级目录把子项挂上后再往里走一层，且不再深入。
+     * 按深度向下补挂子目录：普通目录挂到 2 层，白名单热目录（DCIM/Download 等）下探到 3 层。
      *
-     * <p>两级就够：inotify 挂一个目录能收到它的直接子项变化，所以挂到二级目录
-     * 就看得见「二级目录里的文件」增删，正好盖住 DCIM/Camera、Download/某应用 这类路径。
+     * <p>两级已盖住 {@code DCIM/Camera}、{@code Download/微信} 这类「一级目录的子文件夹」；
+     * 再下一层是相册按日期、下载按会话分的子目录，外部整目录清理时会连同里面的文件一起消失。
+     * 只对这几种热目录多挂一层，避免解压造出的深层目录把预算吃光。
      */
     private void watchShallow(File dir, int depth) {
-        if (depth > WatchPlan.MAX_DEPTH) {
+        if (depth > WatchPlan.MAX_HOT_DEPTH) {
             return;
         }
         File[] children = dir.listFiles();
@@ -107,7 +115,11 @@ final class IndexWatcher {
                 continue;
             }
             watchDir(path);
-            watchShallow(child, depth + 1);
+            // 普通目录枚举到二级为止；只有白名单热目录才再多走一层（枚举到三级）
+            if (depth < WatchPlan.MAX_HOT_DEPTH
+                    && (depth < WatchPlan.MAX_DEPTH || WatchPlan.isHot(path, rootPaths))) {
+                watchShallow(child, depth + 1);
+            }
         }
     }
 
@@ -157,8 +169,9 @@ final class IndexWatcher {
         if (watches.size() >= MAX_WATCHES) {
             return;
         }
-        // 深层目录不进常驻集：一次解压就能造出成千上万个，来者皆挂会把热目录挤出去
-        if (WatchPlan.depthOf(path, rootPaths) > WatchPlan.MAX_DEPTH) {
+        // 深层目录不进常驻集：一次解压就能造出成千上万个，来者皆挂会把热目录挤出去；
+        // 白名单热目录（DCIM/Download 等）例外，允许到第 3 层
+        if (!WatchPlan.allowedDepth(path, rootPaths)) {
             return;
         }
         watch(path, true);
@@ -187,6 +200,28 @@ final class IndexWatcher {
             unwatchDir(victim);
         }
         watch(path, false);
+    }
+
+    /**
+     * 用户浏览到某目录：挂上该目录的监听，并在监听线程上做一次目录级对齐。
+     *
+     * <p>只挂 watch 只能看见「之后」的增删，目录里本来就有的文件不会因此进索引；
+     * 深层目录又恰好在常驻监听的覆盖范围之外，所以这里顺手与磁盘求一次差，
+     * 让「刚打开过的目录」立刻与索引一致。listFiles 放后台线程，不占主线程。
+     */
+    synchronized void browsing(String path) {
+        if (path == null || path.isEmpty()) {
+            return;
+        }
+        watchBrowse(path);
+        ensureThread();
+        final String target = path;
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                host.reconcileBrowsing(target);
+            }
+        });
     }
 
     /** 真正挂上；pin 表示是否记入常驻基础集。失败时回滚预算账本，避免「记了却没挂」越攒越满 */

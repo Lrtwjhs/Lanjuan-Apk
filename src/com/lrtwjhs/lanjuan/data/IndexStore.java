@@ -924,11 +924,47 @@ public final class IndexStore implements IndexWatcher.Host {
         return appContext;
     }
 
-    /** 浏览到某目录时补挂监听：只挂该目录本身，其直接子项增删即时进索引 */
+    /** 浏览到某目录时补挂监听并做一次目录级对齐：只挂该目录本身，其直接子项增删即时进索引 */
     public void noteBrowsing(String dirPath) {
         IndexWatcher current = watcher;
         if (current != null) {
-            current.watchBrowse(dirPath);
+            current.browsing(dirPath);
+        }
+    }
+
+    /**
+     * 目录级对齐：把该目录的磁盘直接子项与索引直接子项求差，补缺、清死链。
+     *
+     * <p>跑在监听线程上（由 {@link IndexWatcher#browsing(String)} 投递），
+     * 复用 {@link #reconcile} 的「只补不删目录」安全口径，落地仍走单趟原子替换。
+     */
+    @Override
+    public void reconcileBrowsing(String dirPath) {
+        if (!ready || dirPath == null) {
+            return;
+        }
+        if (AppDirs.isInternalPath(dirPath) || excludedDir(dirPath)) {
+            return;
+        }
+        if (loading || indexer.running()) {
+            return;
+        }
+        ReconcilePlan plan = reconcile(Collections.singleton(dirPath));
+        if (plan == null || (plan.removes.isEmpty() && plan.adds.isEmpty())) {
+            return;
+        }
+        List<FileEntry> updated;
+        synchronized (this) {
+            updated = IndexBatch.apply(entries, plan.removes, plan.adds, FileIndexer.MAX_ENTRIES);
+            if (updated != null) {
+                entries = updated;
+                statsSource = null;
+                statsCache = null;
+            }
+        }
+        if (updated != null) {
+            snapshotSavedAt = System.currentTimeMillis();
+            saveSnapshotInBackground();
         }
     }
 

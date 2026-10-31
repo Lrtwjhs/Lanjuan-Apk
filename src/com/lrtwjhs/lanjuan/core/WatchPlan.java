@@ -31,7 +31,72 @@ public final class WatchPlan {
      */
     public static final int MAX_DEPTH = 2;
 
+    /** 白名单热目录允许再下一层（第 3 层），其余目录仍卡在 {@link #MAX_DEPTH} */
+    public static final int MAX_HOT_DEPTH = MAX_DEPTH + 1;
+
+    /**
+     * 值得多挂一层的一级目录名。
+     *
+     * <p>DCIM、Download 这类目录的「二级目录」才是真正的写入落点
+     * （{@code DCIM/Camera}、{@code Download/微信}），再往下一层是日期/会话子目录，
+     * 外部清空相册、清缓存时最常整目录删掉的就是这一层。只对这几个热目录下探，
+     * 而不是全局放开：一次解压能造出成千上万个深层目录，全部常驻会把预算吃光。
+     */
+    private static final String[] HOT_DIRS = {
+            "DCIM", "Pictures", "Download", "Documents", "Music", "Movies", "Recordings", "Tencent"
+    };
+
     private WatchPlan() {
+    }
+
+    /**
+     * 该路径是否允许常驻挂载：深度 ≤ {@link #MAX_DEPTH}，或深度 3 且属于白名单热目录。
+     *
+     * @return 不在任何存储根之下时返回 {@code false}
+     */
+    public static boolean allowedDepth(String path, List<String> roots) {
+        int depth = depthOf(path, roots);
+        if (depth < 0) {
+            return false;
+        }
+        if (depth <= MAX_DEPTH) {
+            return true;
+        }
+        return depth == MAX_HOT_DEPTH && isHot(path, roots);
+    }
+
+    /** 路径是否落在白名单热目录（只看存储根之下第一段） */
+    public static boolean isHot(String path, List<String> roots) {
+        if (roots == null) {
+            return false;
+        }
+        for (String root : roots) {
+            if (root == null || root.isEmpty() || !under(path, root)) {
+                continue;
+            }
+            String first = firstSegmentAfter(path, root.length());
+            if (first == null) {
+                continue;
+            }
+            for (String hot : HOT_DIRS) {
+                if (hot.equalsIgnoreCase(first)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static String firstSegmentAfter(String path, int from) {
+        int start = from;
+        while (start < path.length() && path.charAt(start) == '/') {
+            start++;
+        }
+        int end = path.indexOf('/', start);
+        if (end < 0) {
+            end = path.length();
+        }
+        return end > start ? path.substring(start, end) : null;
     }
 
     /**
