@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import com.lrtwjhs.lanjuan.core.RestorePlan;
+import com.lrtwjhs.lanjuan.core.TransferPlan;
 import com.lrtwjhs.lanjuan.core.Tx;
 import com.lrtwjhs.lanjuan.data.IndexStore;
 import com.lrtwjhs.lanjuan.data.StorageRoots;
@@ -42,6 +44,11 @@ public final class Trash {
          * 不能退化成相对路径的假 File——那会让调用方误判为「文件已丢失」而删掉记录。
          */
         public File trashFile(Context context) {
+            // 名字必须是纯文件名。记录损坏或被篡改（含 ../ 或 /）时，拼出来的路径会指到
+            // 回收站之外，彻底删除就会误删别处的文件——宁可当成「卷未就绪」原地不动。
+            if (!isPlainName(trashName)) {
+                return null;
+            }
             File dir = dirFor(context, originalPath);
             if (dir == null) {
                 dir = dirForTrashName(context, trashName);
@@ -97,6 +104,8 @@ public final class Trash {
     /** 保留期：60 天 */
     private static final long RETAIN_MILLIS = 60L * DAY_MILLIS;
     private static final String PREFS = "lanjuan_trash";
+    /** 回收站里的媒体屏蔽标记：别让系统媒体库把已删的照片重新扫回相册 */
+    private static final String NOMEDIA = ".nomedia";
 
     private Trash() {
     }
@@ -153,6 +162,10 @@ public final class Trash {
                 if (file == null || known.contains(file.getName())) {
                     continue;
                 }
+                // .nomedia 是我们自己放的标记，不是遗留文件
+                if (NOMEDIA.equals(file.getName())) {
+                    continue;
+                }
                 out.add(new Orphan(file.getName(), file, root.dir, root.label,
                         originalNameOf(file.getName())));
             }
@@ -187,7 +200,10 @@ public final class Trash {
             @Override
             public void run() {
                 final List<File> work = new ArrayList<>();
-                for (File file : files) {
+                // 同批里既选了父目录、又选了它里面的子目录时，只留父目录：
+                // 父目录先搬走后，子目录的源路径已经不存在，搬它会失败并把整批拖回滚
+                // （实测提示「删除失败：「b」移动失败，已全部还原」）。子目录本就随父目录一起进回收站。
+                for (File file : TransferPlan.dropNested(files)) {
                     if (file != null && file.exists()) {
                         work.add(file);
                     }
@@ -209,9 +225,7 @@ public final class Trash {
                 String failure = null;
                 for (File file : work) {
                     File dir = dirFor(activity, file.getAbsolutePath());
-                    //noinspection ResultOfMethodCallIgnored
-                    dir.mkdirs();
-                    if (!dir.isDirectory()) {
+                    if (!ensureTrashDir(dir)) {
                         failure = "无法创建回收站目录";
                         break;
                     }
@@ -224,8 +238,12 @@ public final class Trash {
                     tx.onRollback(new Runnable() {
                         @Override
                         public void run() {
-                            //noinspection ResultOfMethodCallIgnored
-                            target.renameTo(source);
+                            // 抛异常才算失败：Tx 只按异常计数，renameTo 返回 false 会被当成
+                            // 「已还原」，于是界面报「已全部还原」而文件还留在回收站里
+                            if (!target.renameTo(source)) {
+                                throw new IllegalStateException(
+                                        "还原失败：" + source.getAbsolutePath());
+                            }
                         }
                     });
                     sources.add(source);
@@ -485,9 +503,14 @@ public final class Trash {
                 String failure = null;
                 final int total = (items == null ? 0 : items.size())
                         + (orphans == null ? 0 : orphans.size());
+                // 浅的先放回：同批里既有父目录又有子目录时，父目录先落地，子目录才有位置可回。
+                // 顺序反过来会先 mkdirs 出一个空的父目录，等真正的父目录回来时只能改名成
+                // 「a (恢复)」——一棵树被打散成两棵（实测：a/b/c.txt 与 a (恢复)/x.txt）。
+                // 只排本地副本，不动调用方传进来的列表。
+                final List<Item> ordered = shallowFirst(items);
                 int processed = 0;
-                if (items != null) {
-                    for (Item item : items) {
+                if (ordered != null) {
+                    for (Item item : ordered) {
                         progress.update(nameOf(item.originalPath), processed, total);
                         failure = restoreOne(activity, item, tx, targets, dropRecords);
                         if (failure != null) {
@@ -529,6 +552,24 @@ public final class Trash {
                 finish(activity, done, "已放回 " + targets.size() + " 项");
             }
         }, "lanjuan-trash-restore").start();
+    }
+
+    /**
+     * 按原路径深度升序（浅先）排一份副本，用于整批放回。
+     * 同深度的保持原顺序（{@link java.util.Collections#sort} 是稳定排序）。
+     */
+    private static List<Item> shallowFirst(List<Item> items) {
+        if (items == null || items.size() < 2) {
+            return items;
+        }
+        List<Item> copy = new ArrayList<>(items);
+        java.util.Collections.sort(copy, new java.util.Comparator<Item>() {
+            @Override
+            public int compare(Item a, Item b) {
+                return RestorePlan.compareByDepth(a.originalPath, b.originalPath);
+            }
+        });
+        return copy;
     }
 
     /** 取路径最后一段当显示名：进度框里的「当前项」用它，不带回收站的时间前缀 */
@@ -573,8 +614,10 @@ public final class Trash {
         tx.onRollback(new Runnable() {
             @Override
             public void run() {
-                //noinspection ResultOfMethodCallIgnored
-                restored.renameTo(source);
+                // 抛异常才算失败：Tx 只按异常计数（renameTo 静默返回 false 会被误判为已退回）
+                if (!restored.renameTo(source)) {
+                    throw new IllegalStateException("放回项退回失败：" + source.getAbsolutePath());
+                }
             }
         });
         targets.add(target);
@@ -600,8 +643,10 @@ public final class Trash {
         tx.onRollback(new Runnable() {
             @Override
             public void run() {
-                //noinspection ResultOfMethodCallIgnored
-                restored.renameTo(source);
+                // 抛异常才算失败：Tx 只按异常计数（renameTo 静默返回 false 会被误判为已退回）
+                if (!restored.renameTo(source)) {
+                    throw new IllegalStateException("孤儿项退回失败：" + source.getAbsolutePath());
+                }
             }
         });
         targets.add(target);
@@ -788,14 +833,21 @@ public final class Trash {
         return new Runnable() {
             @Override
             public void run() {
-                //noinspection ResultOfMethodCallIgnored
-                staged.renameTo(origin);
+                // 失败必须抛：Tx 只认异常，renameTo 返回 false 会被当成「撤销成功」，
+                // 于是界面报「已全部还原」而文件其实还留在暂存区（详见 Tx 类注释）
+                if (!staged.renameTo(origin)) {
+                    throw new IllegalStateException("暂存项搬回失败：" + origin.getAbsolutePath());
+                }
             }
         };
     }
 
     /** 暂存路径：与源同卷（同一存储根的 .lanjuan_txn 下），点开头不进索引、不进回收站列表 */
     private static File stagingFile(File source, String stamp, String name) {
+        // 与 Item.trashFile 同一道闸：名字不是纯文件名就拒绝，免得暂存到回收站之外
+        if (!isPlainName(name)) {
+            return null;
+        }
         File trashDir = source.getParentFile();
         File root = trashDir == null ? null : trashDir.getParentFile();
         if (root == null) {
@@ -886,7 +938,7 @@ public final class Trash {
                             continue;
                         }
                         //noinspection ResultOfMethodCallIgnored
-                        trash.mkdirs();
+                        ensureTrashDir(trash);
                         if (item.renameTo(restored)) {
                             back++;
                         }
@@ -1067,7 +1119,47 @@ public final class Trash {
     }
 
     /**
-     * 从回收站文件名反推原名：剥掉 uniqueTarget 加的 13 位毫秒时间戳前缀。
+     * 是否是纯文件名：非空、不含路径分隔符、不是 . 或 ..（防记录污染越界删除）。
+     *
+     * <p>{@code .nomedia} 也算非法：那是我们自己放进回收站的屏蔽标记，不是删除项。
+     * 它每个卷的回收站里都有一份，若允许当记录名，{@code dirForTrashName} 的「按名字反查卷」
+     * 会误判到错误的卷上（实测：拔卡后本该保留的记录被当成可清项）。
+     */
+    private static boolean isPlainName(String name) {
+        if (name == null || name.isEmpty() || NOMEDIA.equals(name)) {
+            return false;
+        }
+        if (".".equals(name) || "..".equals(name)) {
+            return false;
+        }
+        return name.indexOf('/') < 0 && name.indexOf('\\') < 0;
+    }
+
+    /**
+     * 回收站目录：建好，并放一个 {@code .nomedia}。
+     * 不放的话系统媒体库会把回收站里的照片重新扫进相册，用户以为「删了还在」。
+     * 建不出来只影响这一点，不影响删除本身，所以失败不报错。
+     */
+    private static boolean ensureTrashDir(File dir) {
+        if (dir == null) {
+            return false;
+        }
+        if (!dir.isDirectory() && !dir.mkdirs()) {
+            return false;
+        }
+        File noMedia = new File(dir, NOMEDIA);
+        if (!noMedia.exists()) {
+            try {
+                //noinspection ResultOfMethodCallIgnored
+                noMedia.createNewFile();
+            } catch (Exception ignored) {
+                // 忽略：没权限就算了
+            }
+        }
+        return true;
+    }
+
+    /** 从回收站文件名反推原名：剥掉 uniqueTarget 加的 13 位毫秒时间戳前缀。
      * 冲突时还会多一段「序号_」，但那段与「原名本身以数字开头」无法区分——
      * 宁可留着（用户看得出不对，能自己改名），也不猜着剥（万一剥掉的是原名的一部分就真丢了）。
      */

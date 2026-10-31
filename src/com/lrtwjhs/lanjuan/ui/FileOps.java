@@ -513,7 +513,9 @@ public final class FileOps {
         final List<File> work = new ArrayList<>();
         int skipped = 0;
         int invalid = 0;
-        for (File source : sources) {
+        // 先剔掉「被同批祖先覆盖」的子项：父目录先搬走/拷走之后，子项的源路径就没了，
+        // 再处理它必然失败并把整批拖回滚（移动时表现为「移不动」，复制时是多一份冗余副本）
+        for (File source : com.lrtwjhs.lanjuan.core.TransferPlan.dropNested(sources)) {
             File parent = source.getParentFile();
             if (parent != null && parent.getAbsolutePath().equals(targetPath)) {
                 skipped++;
@@ -545,7 +547,6 @@ public final class FileOps {
                 int succeeded = 0;
                 List<String[]> moved = new ArrayList<>();
                 List<File> copied = new ArrayList<>();
-                List<File> resync = new ArrayList<>();
                 // 事务记账：每完成一项就登记它的撤销动作，任一项失败整批逆向撤销。
                 // 单选一个文件夹同样走这里——一棵树复制到一半失败，必须整棵清掉。
                 Tx tx = new Tx();
@@ -582,9 +583,16 @@ public final class FileOps {
                             tx.onRollback(renameBack(dst, source));
                         } else if (copyTree(source, dst, task)) {
                             if (move) {
-                                // 跨卷移动：先拷后删。撤销要把源还原回去，不能只删副本
-                                deleteTree(source);
+                                // 跨卷移动：先拷后删。撤销要把源还原回去，不能只删副本。
+                                // 先登记再删：下面若发现源没删净，回滚要靠它把源恢复原样
                                 tx.onRollback(moveBack(dst, source));
+                                deleteTree(source);
+                                if (source.exists()) {
+                                    // 源没删净（权限 / 占用）：副本完整不等于「移动完成」。
+                                    // 按失败处理整批回滚，别报「已移动 N 项」却给用户留下半棵源
+                                    failure = "「" + source.getName() + "」未能从原位置移除";
+                                    break;
+                                }
                             } else {
                                 tx.onRollback(deleteLater(dst));
                             }
@@ -609,9 +617,6 @@ public final class FileOps {
                         if (move) {
                             moved.add(new String[]{source.getAbsolutePath(),
                                     dst.getAbsolutePath()});
-                            if (source.exists()) {
-                                resync.add(source);
-                            }
                         } else {
                             copied.add(dst);
                         }
@@ -627,7 +632,6 @@ public final class FileOps {
                     succeeded = 0;
                     moved.clear();
                     copied.clear();
-                    resync.clear();
                 }
                 if (!rollback) {
                     IndexStore index = IndexStore.get(activity);
@@ -638,11 +642,6 @@ public final class FileOps {
                     }
                     for (File dst : copied) {
                         index.addSubtree(dst);
-                        indexChanged = true;
-                    }
-                    for (File source : resync) {
-                        index.removePath(source.getAbsolutePath());
-                        index.addSubtree(source);
                         indexChanged = true;
                     }
                     if (indexChanged) {
@@ -693,8 +692,11 @@ public final class FileOps {
         return new Runnable() {
             @Override
             public void run() {
-                //noinspection ResultOfMethodCallIgnored
-                dst.renameTo(source);
+                // 失败必须抛：Tx 只按异常计数，renameTo 返回 false 会被当成撤销成功，
+                // 界面就会报「已全部回滚」而文件其实还留在目标目录（详见 Tx 类注释）
+                if (!dst.renameTo(source)) {
+                    throw new IllegalStateException("移回原位失败：" + source.getAbsolutePath());
+                }
             }
         };
     }
@@ -725,6 +727,11 @@ public final class FileOps {
             @Override
             public void run() {
                 deleteTree(dst);
+                // 删完还在（权限 / 占用）说明回滚没成事，必须让这笔算作失败：
+                // 否则界面报「已全部回滚」，用户却能在目标目录里看见多出来的副本
+                if (dst.exists()) {
+                    throw new IllegalStateException("副本清理失败：" + dst.getAbsolutePath());
+                }
             }
         };
     }
@@ -797,6 +804,11 @@ public final class FileOps {
                 out.write(buffer, 0, read);
             }
             out.flush();
+            // 长度不符说明只写了半截（FUSE 短写、配额、IO 抖动）。此时必须算失败：
+            // 跨卷移动的下一步是删源，副本不完整就删源等于丢数据
+            if (target.length() != source.length()) {
+                return false;
+            }
             target.setLastModified(source.lastModified());
             success = true;
             return true;
