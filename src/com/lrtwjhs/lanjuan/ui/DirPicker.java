@@ -9,14 +9,20 @@ import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.text.InputType;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.AbsListView;
 import android.widget.BaseAdapter;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -37,8 +43,18 @@ import java.util.List;
 /**
  * 目录选择器：浏览子目录、就地新建文件夹，用于复制与移动的目标选择。
  *
- * <p>四个入口恒在：上一级、新建文件夹、取消、选此目录。列表最多显示屏幕允许的
- * 5 行，超出时出现细滑轨；路径用面包屑呈现，导航与工具固定在列表上方，不随内容滚走。</p>
+ * <p>四个入口恒在：上一级、新建文件夹、取消、复制到这里（移动时为「移到这里」）。列表最多显示
+ * 屏幕允许的 5 行，超出时出现细滑轨；路径用面包屑呈现，导航与工具固定在列表上方，不随内容滚走。</p>
+ *
+ * <p><b>「当前目录」是唯一的选中态。</b>底部那个按钮选的一直是面包屑上这条路径，点列表只是往下钻，
+ * 不产生选中。所以副标题写「当前目录」而不是「选择目标文件夹」——后者会让人以为要在列表里挑一项，
+ * 而列表里根本没有哪一项"被选中"。</p>
+ *
+ * <p><b>新建文件夹走内联行</b>（不弹输入框）：点导航行的「新建文件夹」，列表最顶端就地展开一行
+ * 输入框 + 绿勾 + 红十字，默认名按当前目录的空位递增并全选，直接打字即覆盖。规则是
+ * <b>只有输入框、红十字、底部取消、弹窗外这四处不创建</b>；卡片内点其他地方一律立即创建，
+ * 点的是控件就先创建、再执行它的原动作。创建失败（重名、无权限、名字非法、名字为空）时
+ * <b>不执行</b>那个动作——否则名字白丢、人还被带走了。</p>
  *
  * Author: 一苇杭之 · Copyright @Lrtwjhs
  */
@@ -52,14 +68,27 @@ public final class DirPicker {
     private static final int LIST_PAD_DP = 3;
     private static final int LIST_GAP_DP = 6;
 
+    /** 编辑行展开时的高度：无错误 52dp（与普通行同高），有错误时多让出 16dp 显示说明 */
+    private static final int EDIT_ROW_DP = 52;
+    private static final int EDIT_ROW_ERR_DP = 68;
+
+    /** 新文件夹的默认名前缀。递增后缀沿用 FileOps.uniqueTarget 的格式（半角括号带空格） */
+    private static final String NEW_FOLDER = "新建文件夹";
+
     private DirPicker() {
     }
 
-    public static void show(final Activity activity, final String title, File start,
+    /**
+     * @param move true 时标题为「移动到」、按钮为「移到这里」；false 时为「复制到」「复制到这里」
+     */
+    public static void show(final Activity activity, final boolean move, File start,
                             final Listener listener) {
+        final String verb = move ? "移动" : "复制";
         final File[] current = {start};
         final List<File> dirs = new ArrayList<>();
         final List<StorageRoots.Root> roots = StorageRoots.list(activity);
+        final boolean[] editing = {false};
+        final boolean[] errorShowing = {false};
 
         final Dialog dialog = new Dialog(activity);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -85,7 +114,7 @@ public final class DirPicker {
 
         // 标题与副标题：标题四向居中，副标题只做安静的说明
         TextView heading = new TextView(activity);
-        heading.setText(title);
+        heading.setText(verb + "到");
         heading.setTextSize(20);
         heading.setTypeface(Typeface.create("serif", Typeface.NORMAL));
         heading.setTextColor(color(activity, R.color.ink));
@@ -97,7 +126,9 @@ public final class DirPicker {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView subtitle = new TextView(activity);
-        subtitle.setText("选择目标文件夹");
+        // 「选择目标文件夹」会让人以为要在列表里挑一项，而列表里根本没有哪一项"被选中"；
+        // 真正的目标是面包屑那条路径，所以副标题只交代"这里是当前目录"，让它和标题连成一句
+        subtitle.setText("当前目录");
         subtitle.setTextSize(11.5f);
         subtitle.setTextColor(color(activity, R.color.ink3));
         subtitle.setGravity(Gravity.CENTER);
@@ -223,11 +254,17 @@ public final class DirPicker {
                 / activity.getResources().getDisplayMetrics().density);
         final int maxRows = screenHeightDp >= 600 ? 5 : (screenHeightDp >= 520 ? 4 : 3);
 
-        // 目录列表：圆角容器 + 内容底部的淡出 + 右侧细滑轨
-        final FrameLayout listWrap = new FrameLayout(activity);
+        // 目录列表：圆角容器 + 内容底部的淡出 + 右侧细滑轨。
+        // 结构改成竖向 [编辑行][列表区]：编辑行单独占一行，高度固定，列表区自己滚。
+        // 不用 ListView 的 headerView，是因为 header 会被回收/分离，EditText 一失焦
+        // 键盘就收起来了；固定在上面反而稳，也和「5 行里 1 行是编辑行」的预算对得上
+        final LinearLayout listWrap = new LinearLayout(activity);
+        listWrap.setOrientation(LinearLayout.VERTICAL);
         listWrap.setBackground(Ui.roundRect(activity, color(activity, R.color.card), 16,
                 Color.parseColor("#E7E0D4"), 1));
         listWrap.setClipToOutline(true);
+
+        final FrameLayout listArea = new FrameLayout(activity);
 
         final ListView list = new ListView(activity);
         list.setDividerHeight(0);
@@ -237,7 +274,7 @@ public final class DirPicker {
         list.setPadding(dp(activity, 5), dp(activity, LIST_PAD_DP),
                 dp(activity, 9), dp(activity, LIST_PAD_DP));
         list.setClipToPadding(false);
-        listWrap.addView(list, new FrameLayout.LayoutParams(
+        listArea.addView(list, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         final TextView emptyView = new TextView(activity);
@@ -246,7 +283,7 @@ public final class DirPicker {
         emptyView.setTextColor(color(activity, R.color.ink3));
         emptyView.setGravity(Gravity.CENTER);
         emptyView.setVisibility(View.GONE);
-        listWrap.addView(emptyView, new FrameLayout.LayoutParams(
+        listArea.addView(emptyView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         View fade = new View(activity);
@@ -262,22 +299,47 @@ public final class DirPicker {
         fadeParams.rightMargin = dp(activity, 12);
         // 让出底部 2dp：渐隐末端是不透明的卡片白，贴到最底会把容器 1dp 下边框整条盖掉
         fadeParams.bottomMargin = dp(activity, 2);
-        listWrap.addView(fade, fadeParams);
+        listArea.addView(fade, fadeParams);
 
         final ScrollRail rail = new ScrollRail(activity, list);
         FrameLayout.LayoutParams railParams = new FrameLayout.LayoutParams(
                 dp(activity, 12), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END);
         railParams.topMargin = dp(activity, 8);
         railParams.bottomMargin = dp(activity, 8);
-        listWrap.addView(rail, railParams);
+        listArea.addView(rail, railParams);
         rail.setVisibility(View.INVISIBLE);
 
+        listWrap.addView(listArea, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         LinearLayout.LayoutParams listParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                maxRows * dp(activity, ROW_DP) + dp(activity, LIST_GAP_DP));
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         // 导航行到列表的间距：10dp→4dp→2dp 都偏紧，当前 3dp；上下两处各留 1dp 气口
         listParams.topMargin = dp(activity, 3);
         card.addView(listWrap, listParams);
+
+        // 内联新建行：点勾提交、点叉放弃。
+        // reload 与 committer 都在后面才建得起来（它们要引用 editor），所以先用数组挂住
+        final Runnable[] reloadHolder = new Runnable[1];
+        final Editor[] editorRef = new Editor[1];
+        final Committer[] committer = new Committer[1];
+        final Editor editor = new Editor(activity, new Editor.Handler() {
+            @Override
+            public void onSubmit() {
+                if (committer[0] != null) {
+                    committer[0].commit(null);
+                }
+            }
+
+            @Override
+            public void onCancel() {
+                editorRef[0].close();
+                reloadHolder[0].run();
+            }
+        });
+        editorRef[0] = editor;
+        listWrap.addView(editor.view(), 0, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         final BaseAdapter adapter = new BaseAdapter() {
             @Override
@@ -389,24 +451,94 @@ public final class DirPicker {
             }
         });
 
-        final Runnable reload = reload(activity, current, dirs, roots, adapter, list, listWrap,
-                emptyView, crumbRoot, crumbSep, crumbCurrent, upButton, rail, maxRows);
+        final Runnable reload = reload(activity, current, dirs, roots, adapter, list, listArea,
+                emptyView, crumbRoot, crumbSep, crumbCurrent, upButton, rail, maxRows, editor);
+        reloadHolder[0] = reload;
+
+        // ---------------- 提交：先建，再执行控件的原动作 ----------------
+        // 规则：只有输入框、红十字、底部取消、弹窗外这四处不创建；卡片内点别处一律先建。
+        // 建不出来（重名/无权限/名字非法/空）就到此为止，不执行动作——否则名字白丢，
+        // 人还被带到别的目录去，回来一看啥都没有
+        committer[0] = new Committer() {
+            @Override
+            public void commit(final Action after) {
+                if (!editor.isOpen()) {
+                    if (after != null) {
+                        after.run();
+                    }
+                    return;
+                }
+                final File dir = current[0];
+                if (dir == null) {
+                    return;
+                }
+                final String name = editor.name();
+                String problem = problemOf(dir, name);
+                if (problem != null) {
+                    editor.setError(problem);
+                    return;
+                }
+                editor.setError(null);
+                final File target = new File(dir, name);
+                new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        final boolean ok = target.mkdirs();
+                        if (ok) {
+                            IndexStore index = IndexStore.get(activity);
+                            index.addSubtree(target);
+                            index.persist();
+                        }
+                        activity.runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (!ok) {
+                                    // 写盘才失败的这类（无权限、磁盘满）没法再标在框边上，
+                                    // 此时编辑行还开着、名字还在，改个名或换个目录还能试
+                                    Ui.toast(activity, "新建失败，可能无权限");
+                                    return;
+                                }
+                                editor.close();
+                                Ui.toast(activity, "已新建「" + target.getName() + "」");
+                                reload.run();
+                                if (after != null) {
+                                    after.run();
+                                }
+                            }
+                        });
+                    }
+                }, "lanjuan-mkdir").start();
+            }
+        };
 
         newFolder.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                promptNewFolder(activity, current[0], reload);
+                // 编辑态再点一次 = 先把手上这个建出来，再展开新的一行，可以连着建
+                committer[0].commit(new Action() {
+                    @Override
+                    public void run() {
+                        editor.open(current[0]);
+                        reload.run();
+                    }
+                });
             }
         });
 
         upButton.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                File parentDir = current[0] == null ? null : current[0].getParentFile();
-                if (canGoUp(parentDir, roots)) {
-                    current[0] = parentDir;
-                    reload.run();
+                final File parentDir = current[0] == null ? null : current[0].getParentFile();
+                if (!canGoUp(parentDir, roots)) {
+                    return;
                 }
+                committer[0].commit(new Action() {
+                    @Override
+                    public void run() {
+                        current[0] = parentDir;
+                        reload.run();
+                    }
+                });
             }
         });
 
@@ -414,10 +546,63 @@ public final class DirPicker {
             @Override
             public void onItemClick(android.widget.AdapterView<?> parent, View view,
                                     int position, long id) {
-                if (position >= 0 && position < dirs.size()) {
-                    current[0] = dirs.get(position);
-                    reload.run();
+                if (position < 0 || position >= dirs.size()) {
+                    return;
                 }
+                // 先把目标目录抓住：提交成功后 list 会刷新，position 可能已经指向别人了
+                final File next = dirs.get(position);
+                committer[0].commit(new Action() {
+                    @Override
+                    public void run() {
+                        current[0] = next;
+                        reload.run();
+                    }
+                });
+            }
+        });
+
+        // 列表里的空白：ListView 会把这类触摸自己吞掉，只能自己盯着。
+        // 不消费事件（返回 false），滚动和点行都还按 ListView 原来的走
+        final int slop = ViewConfiguration.get(activity).getScaledTouchSlop();
+        list.setOnTouchListener(new View.OnTouchListener() {
+            private float downX;
+            private float downY;
+            private boolean moved;
+
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        downX = event.getX();
+                        downY = event.getY();
+                        moved = false;
+                        break;
+                    case MotionEvent.ACTION_MOVE:
+                        if (Math.abs(event.getX() - downX) > slop
+                                || Math.abs(event.getY() - downY) > slop) {
+                            moved = true;
+                        }
+                        break;
+                    case MotionEvent.ACTION_UP:
+                        if (!moved && list.pointToPosition((int) downX, (int) downY)
+                                == android.widget.AdapterView.INVALID_POSITION) {
+                            committer[0].commit(null);
+                        }
+                        break;
+                    default:
+                        break;
+                }
+                return false;
+            }
+        });
+
+        // 卡片上所有没控件的地方（标题、副标题、面包屑、行间与四周留白）：
+        // 可点的父容只会接住子控件没消化的触摸，所以拿它当"外面"的总入口
+        card.setClickable(true);
+        card.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                committer[0].commit(null);
             }
         });
 
@@ -468,7 +653,10 @@ public final class DirPicker {
         confirm.addView(check, checkParams);
 
         TextView pick = new TextView(activity);
-        pick.setText("选此目录");
+        // 「选此目录」里的"选"字会让人以为要在列表里挑一项，而这里选的一直是面包屑那条路径；
+        // 「复制到这里」又和主标题「复制到」重复。标题已交代动作、副标题已交代对象，
+        // 按钮只剩"确认"一个语义，和左边的「取消」正好成对
+        pick.setText("确认");
         pick.setTextSize(14);
         pick.setTextColor(Color.WHITE);
         pick.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
@@ -483,8 +671,15 @@ public final class DirPicker {
                     Ui.toast(activity, "尚未选择目录");
                     return;
                 }
-                dialog.dismiss();
-                listener.onPicked(current[0]);
+                // 编辑态下先把手上的新文件夹建出来，再按"当前目录"往下走：
+                // 目标始终是面包屑这条路径，不是刚建的那个子目录
+                committer[0].commit(new Action() {
+                    @Override
+                    public void run() {
+                        dialog.dismiss();
+                        listener.onPicked(current[0]);
+                    }
+                });
             }
         });
         actions.addView(confirm, new LinearLayout.LayoutParams(0, dp(activity, 46), 1f));
@@ -506,10 +701,11 @@ public final class DirPicker {
     private static Runnable reload(final Activity activity, final File[] current,
                                    final List<File> dirs, final List<StorageRoots.Root> roots,
                                    final BaseAdapter adapter, final ListView list,
-                                   final FrameLayout listWrap, final TextView emptyView,
+                                   final FrameLayout listArea, final TextView emptyView,
                                    final TextView crumbRoot, final TextView crumbSep,
                                    final TextView crumbCurrent, final View upButton,
-                                   final ScrollRail rail, final int maxRows) {
+                                   final ScrollRail rail, final int maxRows,
+                                   final Editor editor) {
         return new Runnable() {
             @Override
             public void run() {
@@ -537,16 +733,19 @@ public final class DirPicker {
                 });
                 adapter.notifyDataSetChanged();
 
-                int rows = Math.min(dirs.size(), maxRows);
+                // 编辑行展开时它自己占掉一行，列表可视行数相应少一行，
+                // 保证整个弹窗的高度不跳（5 行里 1 行是编辑行，下面 4 个目录）
+                int cap = editor.isOpen() ? Math.max(1, maxRows - 1) : maxRows;
+                int rows = Math.min(dirs.size(), cap);
                 int height = rows == 0 ? dp(activity, 74)
                         : rows * dp(activity, ROW_DP) + dp(activity, LIST_GAP_DP);
-                ViewGroup.LayoutParams params = listWrap.getLayoutParams();
+                ViewGroup.LayoutParams params = listArea.getLayoutParams();
                 if (params != null) {
                     params.height = height;
-                    listWrap.setLayoutParams(params);
+                    listArea.setLayoutParams(params);
                 }
                 emptyView.setVisibility(dirs.isEmpty() ? View.VISIBLE : View.GONE);
-                rail.setVisibility(dirs.size() > maxRows ? View.VISIBLE : View.INVISIBLE);
+                rail.setVisibility(dirs.size() > cap ? View.VISIBLE : View.INVISIBLE);
                 rail.invalidate();
 
                 boolean canUp = current[0] != null && canGoUp(current[0].getParentFile(), roots);
@@ -609,56 +808,275 @@ public final class DirPicker {
         return (children == null ? 0 : children.length) + " 项";
     }
 
-    private static void promptNewFolder(final Activity activity, final File current,
-                                        final Runnable after) {
-        if (current == null) {
-            return;
+    /**
+     * 同步校验：能在写盘<b>之前</b>判出来的问题才走这里，报错直接标在输入框边上。
+     * 真正 mkdirs 才失败的（无权限、磁盘满）不在此列 —— 那时编辑行已经收了，
+     * 没有框可标，只能弹信息条。
+     *
+     * @return null 表示没问题
+     */
+    private static String problemOf(File dir, String name) {
+        if (name.isEmpty()) {
+            return "名称不能为空";
         }
-        Dialogs.input(activity, "新建文件夹", "新建文件夹", "文件夹名称", FileOps.NAME_MAX,
-                new Dialogs.InputHandler() {
-                    @Override
-                    public boolean onInput(String text) {
-                        String name = text.trim();
-                        // 与文件页的新建文件夹同一套校验，两处入口的提示不各说一套
-                        if (name.isEmpty()) {
-                            Ui.toast(activity, "名称不能为空");
-                            return false;
-                        }
-                        if (name.indexOf('/') >= 0 || name.indexOf('\\') >= 0) {
-                            Ui.toast(activity, "名称不能包含斜杠");
-                            return false;
-                        }
-                        File target = new File(current, name);
-                        if (target.exists()) {
-                            // 同一目录下文件与文件夹共用一个名字空间，判重同样拦全部同名项
-                            Ui.toast(activity, FileOps.nameTakenTip(target, false, false));
-                            return false;
-                        }
-                        new Thread(new Runnable() {
-                            @Override
-                            public void run() {
-                                final boolean ok = target.mkdirs();
-                                if (ok) {
-                                    IndexStore index = IndexStore.get(activity);
-                                    index.addSubtree(target);
-                                    index.persist();
-                                }
-                                activity.runOnUiThread(new Runnable() {
-                                    @Override
-                                    public void run() {
-                                        if (ok) {
-                                            Ui.toast(activity, "已新建「" + target.getName() + "」");
-                                            after.run();
-                                        } else {
-                                            Ui.toast(activity, "新建失败，可能无权限");
-                                        }
-                                    }
-                                });
-                            }
-                        }, "lanjuan-mkdir").start();
+        if (name.indexOf('/') >= 0 || name.indexOf('\\') >= 0) {
+            return "名称不能包含斜杠";
+        }
+        // 列表本来就把「.」开头的目录过滤掉了：这种名字 mkdirs 会成功，
+        // 但建完在列表里看不见，人会以为没建成
+        if (name.startsWith(".")) {
+            return "以点开头的文件夹不会显示";
+        }
+        File target = new File(dir, name);
+        if (target.exists()) {
+            // 与文件页共用一套提示，两处入口不各说一套
+            return FileOps.nameTakenTip(target, false, false);
+        }
+        return null;
+    }
+
+    /** 默认名：从「新建文件夹」起找第一个空位，序号从 2 起，后缀格式与 FileOps.uniqueTarget 一致 */
+    private static String nextFolderName(File dir) {
+        if (!new File(dir, NEW_FOLDER).exists()) {
+            return NEW_FOLDER;
+        }
+        for (int i = 2; i < 10000; i++) {
+            String candidate = NEW_FOLDER + " (" + i + ")";
+            if (!new File(dir, candidate).exists()) {
+                return candidate;
+            }
+        }
+        return NEW_FOLDER + " (" + System.currentTimeMillis() + ")";
+    }
+
+    /** 创建成功后才执行的动作 */
+    private interface Action {
+        void run();
+    }
+
+    /** 提交入口：要让某个控件先建后做，就把它原本的逻辑包进 commit 里 */
+    private interface Committer {
+        void commit(Action after);
+    }
+
+    /**
+     * 列表顶端的就地新建行：文件夹图标 + 输入框 + 绿勾 + 红十字。
+     *
+     * <p>不弹输入框，是因为这一屏本来就指着"当前离线目录"，弹一层输入框等于让用户
+     * 先离开列表再回来。就地展开的好处是：默认名就在眼前、全选、直接打字即覆盖，
+     * 报错也能标在框边上。</p>
+     */
+    private static final class Editor {
+
+        interface Handler {
+            void onSubmit();
+
+            void onCancel();
+        }
+
+        private final Activity activity;
+        private final Handler handler;
+        private final LinearLayout root;
+        private final EditText input;
+        private final TextView error;
+        private boolean open;
+
+        Editor(Activity activity, Handler handler) {
+            this.activity = activity;
+            this.handler = handler;
+
+            root = new LinearLayout(activity);
+            root.setOrientation(LinearLayout.VERTICAL);
+            root.setVisibility(View.GONE);
+
+            LinearLayout row = new LinearLayout(activity);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            // 左右 14/18dp = 列表的 5/9dp 内边距 + 行的 9/9dp，文件夹图标才能和下面各行对齐
+            row.setPadding(dp(activity, 14), dp(activity, 4), dp(activity, 18), dp(activity, 4));
+            root.addView(row, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            // 图标与普通行同款，一眼看出"这一行是个文件夹"，不是别的东西
+            LinearLayout box = new LinearLayout(activity);
+            box.setGravity(Gravity.CENTER);
+            box.setBackground(Ui.roundRect(activity, color(activity, R.color.jadeSoft), 10,
+                    Color.TRANSPARENT, 0));
+            LinearLayout.LayoutParams boxParams = new LinearLayout.LayoutParams(
+                    dp(activity, 34), dp(activity, 34));
+            boxParams.setMarginEnd(dp(activity, 11));
+            row.addView(box, boxParams);
+
+            ImageView folder = new ImageView(activity);
+            folder.setImageResource(R.drawable.ic_folder);
+            folder.setColorFilter(color(activity, R.color.jade));
+            box.addView(folder, new LinearLayout.LayoutParams(
+                    dp(activity, 19), dp(activity, 19)));
+
+            LinearLayout column = new LinearLayout(activity);
+            column.setOrientation(LinearLayout.VERTICAL);
+            row.addView(column, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            input = new EditText(activity);
+            input.setSingleLine(true);
+            input.setTextSize(14);
+            input.setTextColor(color(activity, R.color.ink));
+            input.setHintTextColor(color(activity, R.color.ink3));
+            input.setHint("文件夹名称");
+            input.setInputType(InputType.TYPE_CLASS_TEXT);
+            input.setImeOptions(EditorInfo.IME_ACTION_DONE);
+            input.setIncludeFontPadding(false);
+            input.setPadding(dp(activity, 8), 0, dp(activity, 8), 0);
+            // EditText 自带 48dp 的 minHeight，不放掉就会把这一行撑高
+            input.setMinHeight(0);
+            input.setMinimumHeight(0);
+            input.setBackground(roundRect(activity, false));
+            column.addView(input, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 31)));
+            input.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+                @Override
+                public boolean onEditorAction(TextView v, int actionId, android.view.KeyEvent e) {
+                    if (actionId == EditorInfo.IME_ACTION_DONE) {
+                        handler.onSubmit();
                         return true;
                     }
-                });
+                    return false;
+                }
+            });
+
+            error = new TextView(activity);
+            error.setTextSize(10.5f);
+            error.setTextColor(color(activity, R.color.vermilion));
+            error.setIncludeFontPadding(false);
+            error.setSingleLine(true);
+            error.setEllipsize(TextUtils.TruncateAt.END);
+            error.setVisibility(View.GONE);
+            LinearLayout.LayoutParams errorParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            errorParams.topMargin = dp(activity, 3);
+            column.addView(error, errorParams);
+
+            // 勾 / 叉：外层 38dp 是触摸区，里层 30dp 才是看得见的浅底方块；
+            // 28dp 的视觉尺寸照图做，但触摸区不到 38dp 就太难点
+            row.addView(touchBox(activity, R.drawable.ic_check, color(activity, R.color.jade),
+                    color(activity, R.color.jadeSoft), new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            handler.onSubmit();
+                        }
+                    }), new LinearLayout.LayoutParams(dp(activity, 38), dp(activity, 38)));
+
+            LinearLayout.LayoutParams crossParams = new LinearLayout.LayoutParams(
+                    dp(activity, 38), dp(activity, 38));
+            crossParams.setMarginStart(dp(activity, 2));
+            row.addView(touchBox(activity, R.drawable.ic_close,
+                    color(activity, R.color.vermilion),
+                    color(activity, R.color.vermilionSoft), new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            handler.onCancel();
+                        }
+                    }), crossParams);
+
+            // 与普通行之间补一条分隔线，起点对齐文字列，免得两行黏在一起
+            View sep = new View(activity);
+            sep.setBackgroundColor(color(activity, R.color.lineSoft));
+            LinearLayout.LayoutParams sepParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 1));
+            sepParams.leftMargin = dp(activity, 59);
+            sepParams.rightMargin = dp(activity, 18);
+            root.addView(sep, sepParams);
+        }
+
+        private static LinearLayout touchBox(Activity activity, int icon, int iconColor, int fill,
+                                             View.OnClickListener click) {
+            LinearLayout outer = new LinearLayout(activity);
+            outer.setGravity(Gravity.CENTER);
+            outer.setClickable(true);
+            outer.setFocusable(true);
+            outer.setOnClickListener(click);
+
+            LinearLayout box = new LinearLayout(activity);
+            box.setGravity(Gravity.CENTER);
+            box.setBackground(Ui.roundRect(activity, fill, 8, Color.TRANSPARENT, 0));
+            outer.addView(box, new LinearLayout.LayoutParams(dp(activity, 30), dp(activity, 30)));
+
+            ImageView view = new ImageView(activity);
+            view.setImageResource(icon);
+            view.setColorFilter(iconColor);
+            box.addView(view, new LinearLayout.LayoutParams(dp(activity, 17), dp(activity, 17)));
+            return outer;
+        }
+
+        private static GradientDrawable roundRect(Activity activity, boolean bad) {
+            return bad
+                    ? Ui.roundRect(activity, Color.parseColor("#FFF8F6"), 8,
+                            color(activity, R.color.vermilion), 1)
+                    : Ui.roundRect(activity, Color.WHITE, 8, color(activity, R.color.jade), 1);
+        }
+
+        View view() {
+            return root;
+        }
+
+        boolean isOpen() {
+            return open && root.getVisibility() == View.VISIBLE;
+        }
+
+        String name() {
+            CharSequence text = input.getText();
+            return text == null ? "" : text.toString().trim();
+        }
+
+        /** 展开并把默认名全选：直接打字就覆盖，不改就点勾 */
+        void open(File dir) {
+            if (dir == null) {
+                return;
+            }
+            String suggested = nextFolderName(dir);
+            input.setText(suggested);
+            input.setSelection(0, suggested.length());
+            setError(null);
+            open = true;
+            root.setVisibility(View.VISIBLE);
+            input.requestFocus();
+            // 等这一帧量完再点键盘，否则窗口还没让出空间，键盘会盖住输入框
+            input.post(new Runnable() {
+                @Override
+                public void run() {
+                    InputMethodManager imm = (InputMethodManager)
+                            activity.getSystemService(Activity.INPUT_METHOD_SERVICE);
+                    if (imm != null) {
+                        imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
+                    }
+                }
+            });
+        }
+
+        void close() {
+            InputMethodManager imm = (InputMethodManager)
+                    activity.getSystemService(Activity.INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                imm.hideSoftInputFromWindow(input.getWindowToken(), 0);
+            }
+            input.clearFocus();
+            open = false;
+            root.setVisibility(View.GONE);
+            setError(null);
+        }
+
+        /** @param message null 表示清掉错误态 */
+        void setError(String message) {
+            boolean bad = message != null;
+            input.setBackground(roundRect(activity, bad));
+            if (bad) {
+                error.setText(message);
+                error.setVisibility(View.VISIBLE);
+            } else {
+                error.setVisibility(View.GONE);
+            }
+        }
     }
 
     /** 只在存储根目录范围内允许上行，避免翻到 / 或不可读路径 */

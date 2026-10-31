@@ -927,7 +927,7 @@ public final class SearchPage {
                 return;
             }
             exitSelection();
-            DirPicker.show(activity, move ? "移动到" : "复制到", start,
+            DirPicker.show(activity, move, start,
                     new DirPicker.Listener() {
                         @Override
                         public void onPicked(File dir) {

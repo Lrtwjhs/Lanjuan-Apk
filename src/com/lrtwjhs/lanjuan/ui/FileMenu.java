@@ -143,7 +143,7 @@ public final class FileMenu {
             Ui.toast(activity, "无法定位所在目录");
             return;
         }
-        DirPicker.show(activity, move ? "移动到" : "复制到", start, new DirPicker.Listener() {
+        DirPicker.show(activity, move, start, new DirPicker.Listener() {
             @Override
             public void onPicked(File dir) {
                 if (file.isDirectory() && FileOps.isInside(dir, file)) {
