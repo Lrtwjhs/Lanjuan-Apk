@@ -304,15 +304,19 @@ public final class SearchMatcher {
         }
     }
 
-    /** 带预算的字符序列：正则回溯时 charAt 会被高频调用，超时立刻抛异常中止 */
+    /** 带预算的字符序列：正则回溯时 charAt 会被高频调用，超时立刻抛出中止 */
     private static final class DeadlineCharSequence implements CharSequence {
         private final String text;
         private final long deadline;
         private int calls;
 
         DeadlineCharSequence(String text) {
+            this(text, System.nanoTime() + MATCH_BUDGET_NANOS);
+        }
+
+        DeadlineCharSequence(String text, long deadline) {
             this.text = text;
-            this.deadline = System.nanoTime() + MATCH_BUDGET_NANOS;
+            this.deadline = deadline;
         }
 
         @Override
@@ -328,9 +332,10 @@ public final class SearchMatcher {
             return text.charAt(index);
         }
 
+        /** 子序列沿用同一个截止时间：lookbehind 等路径会走这里，不能就此脱离预算 */
         @Override
         public CharSequence subSequence(int start, int end) {
-            return text.subSequence(start, end);
+            return new DeadlineCharSequence(text.substring(start, end), deadline);
         }
     }
 
