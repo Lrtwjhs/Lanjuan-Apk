@@ -59,4 +59,34 @@ public final class RestorePlan {
     public static int flagged(int dup, int rebuild, int noPlace) {
         return dup + rebuild + noPlace;
     }
+
+    /**
+     * 路径深度 = 段数。{@code /a/b} 是 2，{@code /a} 是 1。
+     * 空路径或 null 记 0（排最前，交给上层按「无原位置」处理）。
+     */
+    public static int depthOf(String path) {
+        if (path == null || path.isEmpty()) {
+            return 0;
+        }
+        int depth = 0;
+        for (int i = 0; i < path.length(); i++) {
+            char c = path.charAt(i);
+            if ((c == '/' || c == '\\') && i > 0 && path.charAt(i - 1) != c) {
+                depth++;
+            }
+        }
+        return depth + 1;
+    }
+
+    /**
+     * 按原路径深度比较：浅的先放回。
+     *
+     * <p>为什么必须是这个顺序：同批里既删了父目录、又删了它的子目录时，回收站是扁平的
+     * （两条独立记录）。若子目录先回，它的父目录会被 {@code mkdirs} 凭空造出来，
+     * 等真正的父目录回来时目标已存在，只能改名成「a (恢复)」——一棵树被打散成两棵。
+     * 父目录先回就没有这个问题：子目录的目标位置本就在。
+     */
+    public static int compareByDepth(String a, String b) {
+        return Integer.compare(depthOf(a), depthOf(b));
+    }
 }

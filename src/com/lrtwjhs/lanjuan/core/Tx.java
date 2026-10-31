@@ -23,7 +23,14 @@ public final class Tx {
     private boolean rolledBack;
     private int failedUndos;
 
-    /** 登记一个撤销动作。整批成功后这些动作被丢弃，不会执行 */
+    /**
+     * 登记一个撤销动作。整批成功后这些动作被丢弃，不会执行。
+     *
+     * <p><b>约束：动作失败必须抛异常。</b>{@link #rollback} 只按「有没有抛」判定成败——
+     * 因为 {@code File.renameTo} / {@code File.delete} 失败时只是返回 {@code false}，
+     * 静默忽略就会被当成撤销成功，界面报「已全部还原」而文件其实没动
+     * （2026-10-31 实测：回收站搬回失败仍提示成功，那一项变成无记录的孤儿）。
+     */
     public void onRollback(Runnable action) {
         if (action != null) {
             undo.push(action);

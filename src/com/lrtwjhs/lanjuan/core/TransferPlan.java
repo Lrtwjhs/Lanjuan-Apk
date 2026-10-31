@@ -20,7 +20,8 @@ public final class TransferPlan {
 
     /**
      * 剔除不该进流程的项：
-     * 源本来就在目标目录里（无可复制）、目标落在源自身内部（会无限嵌套）。
+     * 被同批祖先覆盖的子项（父目录先搬走后它会失败）、源本来就在目标目录里（无可复制）、
+     * 目标落在源自身内部（会无限嵌套）。
      */
     public static List<File> workable(List<File> sources, File targetDir) {
         List<File> out = new ArrayList<>();
@@ -28,7 +29,7 @@ public final class TransferPlan {
             return out;
         }
         String targetPath = targetDir.getAbsolutePath();
-        for (File source : sources) {
+        for (File source : dropNested(sources)) {
             if (source == null) {
                 continue;
             }
@@ -72,10 +73,55 @@ public final class TransferPlan {
         return out;
     }
 
-    /** child 是否等于 parent 或落在 parent 之内（按绝对路径前缀判断） */
+    /**
+     * 剔除「被同批祖先覆盖」的项：同时选中 {@code /a} 与 {@code /a/b} 时只留 {@code /a}。
+     *
+     * <p>为什么必须剔：{@code /a} 先被搬走（移动 / 删进回收站）之后，{@code /a/b} 的源路径
+     * 已经不存在，再处理它必然失败——整批事务会因此回滚，用户看到的是「莫名其妙删不掉」
+     * （实测提示「删除失败：「b」移动失败，已全部还原」）。而 {@code /a/b} 本来就随
+     * {@code /a} 一起走了，不存在「漏掉一项」。
+     *
+     * <p>只按路径前缀判断，不做 IO；返回保持原有顺序。
+     */
+    public static List<File> dropNested(List<File> files) {
+        List<File> out = new ArrayList<>();
+        if (files == null) {
+            return out;
+        }
+        for (File file : files) {
+            if (file == null) {
+                continue;
+            }
+            boolean covered = false;
+            for (File other : files) {
+                if (other == null || other == file) {
+                    continue;
+                }
+                String mine = file.getAbsolutePath();
+                String theirs = other.getAbsolutePath();
+                // 严格包含才算覆盖：同一路径重复选中不算（去重交给各自的 exists 判断）
+                if (mine.length() > theirs.length() && isInside(file, other)) {
+                    covered = true;
+                    break;
+                }
+            }
+            if (!covered) {
+                out.add(file);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * child 是否等于 parent 或落在 parent 之内（按绝对路径前缀判断）。
+     * 同时认 {@code /} 与平台分隔符：Android 只有 {@code /}，兼容 Windows 是为了
+     * 桌面 JVM 测试能覆盖到这段判断（同 {@code Trash.dirFor} 的处理）。
+     */
     public static boolean isInside(File child, File parent) {
         String childPath = child.getAbsolutePath();
         String parentPath = parent.getAbsolutePath();
-        return childPath.equals(parentPath) || childPath.startsWith(parentPath + "/");
+        return childPath.equals(parentPath)
+                || childPath.startsWith(parentPath + "/")
+                || childPath.startsWith(parentPath + "\\");
     }
 }

@@ -98,6 +98,11 @@ public final class MoveRestore {
                 out.write(buffer, 0, read);
             }
             out.flush();
+            // 长度不符 = 只写了半截：恢复出来的东西不能算「源已完整恢复」，
+            // 否则上层会把副本当废物删掉，两边都不完整
+            if (target.length() != source.length()) {
+                return false;
+            }
             //noinspection ResultOfMethodCallIgnored
             target.setLastModified(source.lastModified());
             ok = true;
