@@ -93,6 +93,9 @@ public final class TransferProgress {
         bar.setMax(1000);
         bar.setProgressTintList(ColorStateList.valueOf(
                 activity.getResources().getColor(R.color.jade)));
+        // 轨道默认走主题的浅灰，在宣纸底上偏冷；显式给成 lineSoft，跟分隔线同一族颜色
+        bar.setProgressBackgroundTintList(ColorStateList.valueOf(
+                activity.getResources().getColor(R.color.lineSoft)));
         LinearLayout.LayoutParams barParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 6));
         barParams.topMargin = Ui.dp(activity, 14);
@@ -179,6 +182,15 @@ public final class TransferProgress {
         try {
             dialog.show();
         } catch (Exception ignored) {
+            return;
+        }
+        // 宽度必须 show 之后再设：窗口还没建起来时设的会被平台的默认值顶掉。
+        // 不设的话内容是 MATCH_PARENT，窗口会一路铺到接近满屏，比全站其他弹窗宽一截
+        Window window = dialog.getWindow();
+        if (window != null) {
+            int screen = activity.getResources().getDisplayMetrics().widthPixels;
+            window.setLayout(Math.min(Ui.dp(activity, 400), screen - Ui.dp(activity, 48)),
+                    WindowManager.LayoutParams.WRAP_CONTENT);
         }
     }
 
@@ -224,8 +236,9 @@ public final class TransferProgress {
                 if (!dialog.isShowing()) {
                     return;
                 }
+                // 进度条保留当前比例，不归零：撤销是往回撤，不是重新开始。
+                // 归零会让人以为"白干了要重来"，而这一刻恰恰是在把已经落地的项退回去
                 label.setText("正在撤销已完成的项…");
-                bar.setProgress(0);
             }
         });
     }
