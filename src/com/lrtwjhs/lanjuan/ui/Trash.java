@@ -626,10 +626,12 @@ public final class Trash {
                 } else if (outcome.stuck == null) {
                     message = "已彻底删除 " + outcome.deleted + " 项";
                 } else if (outcome.deleted == 0) {
-                    message = "彻底删除失败：「" + outcome.stuck + "」删不掉，已退回回收站";
+                    message = "彻底删除失败：「" + outcome.stuck + "」删不掉，已退回回收站"
+                            + (outcome.stuckPartial ? "（内容可能不完整）" : "");
                 } else {
                     message = "已彻底删除 " + outcome.deleted + " 项；「" + outcome.stuck
-                            + "」删不掉，已与其余项目一起退回回收站";
+                            + "」删不掉，已与其余项目一起退回回收站"
+                            + (outcome.stuckPartial ? "（内容可能不完整）" : "");
                 }
                 finish(activity, done, message);
             }
@@ -646,6 +648,8 @@ public final class Trash {
         int deleted;
         /** 真删阶段删不掉的项（已退回回收站）；null 表示全部删净 */
         String stuck;
+        /** 被退回的那一项是否已经被删掉了一部分（内容不完整） */
+        boolean stuckPartial;
     }
 
     /**
@@ -705,11 +709,16 @@ public final class Trash {
         List<String> dropRecords = new ArrayList<>(ghostRecords);
         int deleted = 0;
         String stuck = null;
+        boolean stuckPartial = false;
         for (int i = 0; i < staged.size(); i++) {
             Staged s = staged.get(i);
+            int before = nodeCount(s.staged);
             FileOps.deleteTree(s.staged);
             if (s.staged.exists()) {
                 stuck = s.staged.getName();
+                // deleteTree 可能删掉一部分才卡住：退回回收站的那一项内容已经不全，
+                // 提示里必须说出来，否则用户以为拿回了完整文件
+                stuckPartial = nodeCount(s.staged) < before;
                 for (int j = i; j < staged.size(); j++) {
                     //noinspection ResultOfMethodCallIgnored
                     staged.get(j).staged.renameTo(staged.get(j).origin);
@@ -731,6 +740,7 @@ public final class Trash {
         }
         result.deleted = deleted;
         result.stuck = stuck;
+        result.stuckPartial = stuckPartial;
         result.rollbackOk = true;
         // 收尾：暂存目录（含 .lanjuan_txn 本身）能删就删，别在用户存储根上留空壳。
         // delete() 只在目录为空时成功，被退回的项自然保留它所在的目录。
@@ -775,6 +785,26 @@ public final class Trash {
             return null;
         }
         return new File(dir, name);
+    }
+
+    /**
+     * 统计一棵树的节点数（含根），用来判断「删不动退回」的那一项是否已被删掉一部分。
+     * 只用在失败路径上（真删卡住时才调两次），不在热路径。
+     */
+    private static int nodeCount(File file) {
+        if (file == null || !file.exists()) {
+            return 0;
+        }
+        int count = 1;
+        if (file.isDirectory()) {
+            File[] children = file.listFiles();
+            if (children != null) {
+                for (File child : children) {
+                    count += nodeCount(child);
+                }
+            }
+        }
+        return count;
     }
 
     /** 暂存批次超过这个时长还没收尾，就算「上次被中断留下的」：更新的批次可能正在跑，不碰 */
