@@ -126,6 +126,7 @@ public final class TrashTests {
         t.group20_badRecordName();
         t.group21_purgeBatchLimit();
         t.group22_longName();
+        t.group23_tabInPath();
 
         System.out.println("======== 揽卷回收站数据层测试 ========");
         System.out.println("通过 " + passed + " 项，失败 " + FAILURES.size() + " 项");
@@ -1375,6 +1376,44 @@ public final class TrashTests {
                     new CountDownLatch(1), "restoreAll 超长名");
             check(longFile.exists(), "超长名文件已回到原位");
             eq(Trash.items(ctx).size(), 0, "恢复后记录清空");
+        } finally {
+            tearDown();
+        }
+    }
+
+    /**
+     * 23. 记录里的原路径含 TAB：必须从最后一个 TAB 切，不能按 split 切。
+     *
+     * <p>文件名里允许出现 TAB（Linux 与 Android 只禁 / 和 NUL），而记录格式是
+     * 「路径 TAB 时间戳」。按 split 拆会把路径截成两段、时间戳从路径残段里解析不出来，
+     * 于是 deletedAt 记成 0：面板显示「即将清除」，恢复时往一个不存在的路径写、
+     * 还顺手 mkdirs 出一串空目录。
+     *
+     * <p>Windows 的文件名不允许 TAB，没法造真文件，所以直接往记录存储里塞一条。
+     */
+    private void group23_tabInPath() throws Exception {
+        nextGroup("记录解析：原路径含 TAB 也不能截断时间戳");
+        setUp();
+        try {
+            String weirdName = "T_报告\t第二版.txt";     // 名字里真有一个制表符
+            String originalPath = new File(internal, weirdName).getAbsolutePath();
+            // 用一个「十天前」的时间戳：太老的会被 daysLeft 判成 0，验不出「时间没被读坏」
+            long stamp = System.currentTimeMillis() - 10L * 24 * 60 * 60 * 1000;
+            // 三个 TAB 分隔段的写入方式（旧格式就是这样拼的），解析必须只按最后一个切
+            ctx.trashStore.put("1751000000000_T_report.txt", originalPath + "\t" + stamp);
+
+            List<Trash.Item> items = Trash.items(ctx);
+            eq(items.size(), 1, "含 TAB 的记录仍能列出");
+            eq(items.get(0).originalPath, originalPath, "原路径完整读出（没有被 TAB 截断）");
+            eq(items.get(0).deletedAt, stamp, "删除时间正确（不是 0）");
+            check(items.get(0).daysLeft() > 0, "不会显示成「即将清除」");
+
+            // 记录损坏（缺时间戳）仍要列出来，不能藏起来
+            ctx.trashStore.clear();
+            ctx.trashStore.put("1751000000000_T_broken.txt", originalPath);
+            List<Trash.Item> broken = Trash.items(ctx);
+            eq(broken.size(), 1, "损坏记录照样列出");
+            eq(broken.get(0).deletedAt, 0L, "损坏记录时间记 0");
         } finally {
             tearDown();
         }

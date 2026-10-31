@@ -140,11 +140,11 @@ public final class Trash {
         List<Item> out = new ArrayList<>();
         SharedPreferences sp = prefs(context);
         for (java.util.Map.Entry<String, ?> e : sp.getAll().entrySet()) {
-            String[] parts = String.valueOf(e.getValue()).split("\t", -1);
+            String[] parts = parseRecord(String.valueOf(e.getValue()));
             // 记录损坏（缺时间戳）也要列出来：藏在后台不显示、又不会被清理，
             // 才是最糟的结果——用户看不见也就永远清不掉
-            String originalPath = parts.length > 0 ? parts[0] : "";
-            long at = parts.length >= 2 ? parse(parts[1], 0L) : 0L;
+            String originalPath = parts[0];
+            long at = parts[1].isEmpty() ? 0L : parse(parts[1], 0L);
             out.add(new Item(e.getKey(), originalPath, at));
         }
         java.util.Collections.sort(out, new java.util.Comparator<Item>() {
@@ -154,6 +154,27 @@ public final class Trash {
             }
         });
         return out;
+    }
+
+    /**
+     * 拆开一条回收记录：「原路径 TAB 删除时间」。
+     *
+     * <p>必须从<b>最后一个</b> TAB 切。文件名里允许有 TAB（Linux 与 Android 只禁 {@code /}
+     * 和 {@code \0}），{@code split("\t")} 会把路径里的 TAB 也当分隔符切成几段：路径只剩
+     * 前半截，时间戳又从大半截路径里解析不出来，于是 {@code deletedAt} 记成 0。
+     * 后果不是显示难看——恢复会往一个不存在的路径去写（还 mkdirs 出一串空目录），
+     * 而「0 秒删除」在面板上显示成「即将清除」。
+     *
+     * @return 长度为 2 的数组：{原路径, 时间戳文本}。没有 TAB 时时间戳为空串，
+     *         调用方据此当成损坏记录处理
+     */
+    private static String[] parseRecord(String value) {
+        String text = value == null ? "" : value;
+        int cut = text.lastIndexOf('\t');
+        if (cut < 0) {
+            return new String[]{text, ""};
+        }
+        return new String[]{text.substring(0, cut), text.substring(cut + 1)};
     }
 
     /**
@@ -1091,8 +1112,8 @@ public final class Trash {
         SharedPreferences sp = prefs(activity);
         List<Item> expired = new ArrayList<>();
         for (java.util.Map.Entry<String, ?> e : sp.getAll().entrySet()) {
-            String[] parts = String.valueOf(e.getValue()).split("\t", -1);
-            if (parts.length < 2) {
+            String[] parts = parseRecord(String.valueOf(e.getValue()));
+            if (parts[1].isEmpty()) {
                 // 记录损坏：宁可留着让人看见，也不能当成「早已过期」删文件
                 continue;
             }
