@@ -8,6 +8,7 @@ import com.lrtwjhs.lanjuan.core.RestorePlan;
 import com.lrtwjhs.lanjuan.core.SafeRename;
 import com.lrtwjhs.lanjuan.core.TransferPlan;
 import com.lrtwjhs.lanjuan.core.Tx;
+import com.lrtwjhs.lanjuan.data.AppDirs;
 import com.lrtwjhs.lanjuan.data.IndexStore;
 import com.lrtwjhs.lanjuan.data.StorageRoots;
 
@@ -168,7 +169,7 @@ public final class Trash {
             if (root.dir == null) {
                 continue;
             }
-            File[] files = new File(root.dir, ".lanjuan_trash").listFiles();
+            File[] files = new File(root.dir, AppDirs.TRASH).listFiles();
             if (files == null) {
                 continue;
             }
@@ -895,7 +896,7 @@ public final class Trash {
         if (root == null) {
             return null;
         }
-        File dir = new File(new File(root, ".lanjuan_txn"), stamp);
+        File dir = new File(new File(root, AppDirs.STAGING), stamp);
         if (!dir.isDirectory() && !dir.mkdirs()) {
             return null;
         }
@@ -1150,7 +1151,7 @@ public final class Trash {
         if (best == null) {
             return null;
         }
-        return new File(best.dir, ".lanjuan_trash");
+        return new File(best.dir, AppDirs.TRASH);
     }
 
     /** 只有记录名时，按名字前缀无法反推卷，退化到各根目录找一遍 */
