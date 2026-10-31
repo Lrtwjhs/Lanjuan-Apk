@@ -1,9 +1,6 @@
 package com.lrtwjhs.lanjuan.core;
 
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
-import java.io.IOException;
 
 /**
  * 跨卷移动的撤销：把「副本已拷到目标、源已被删掉（可能只删了一半）」恢复成原样。
@@ -13,6 +10,11 @@ import java.io.IOException;
  * 跨卷移动是先 {@code copyTree} 再 {@code deleteTree(source)}，删除中途失败（权限、IO 抖动）
  * 会让源变成<b>残骸</b>。此时 {@code exists()} 为真、拷回被跳过，紧接着删掉完整副本，
  * 用户拿到的就是「半截源、零副本」——数据真的没了。
+ *
+ * <p>复制算法本身不在这里：统一走 {@link TreeCopy}，与复制/移动共用一份实现。
+ * 早先这里自带一份，比 {@code FileOps} 那份少了长度校验与取消检查，两处行为悄悄分叉；
+ * 其中一处的「{@code listFiles()} 返回 null 当空目录」会让本类在撤销时删掉完整副本，
+ * 是真正丢数据的路径，所以两份必须合一。
  *
  * <p>纯 {@code java.io}，不依赖 Android，可被 JVM 测试直接覆盖（见 CoreTests#testMoveRestore）。
  */
@@ -42,89 +44,21 @@ public final class MoveRestore {
         if (dst.getAbsolutePath().equals(source.getAbsolutePath())) {
             return true;
         }
-        deleteTree(source);
-        boolean copied = copyTree(dst, source);
+        TreeCopy.deleteTree(source);
+        boolean copied = TreeCopy.copy(dst, source, null);
         if (copied) {
-            deleteTree(dst);
+            TreeCopy.deleteTree(dst);
         }
         return copied;
     }
 
-    /** 递归删除，返回实际删掉的条目数（与 FileOps.deleteTree 同算法，失败静默） */
+    /** 递归删除，与 {@link TreeCopy#deleteTree} 同一实现（保留入口供测试直接调用） */
     static int deleteTree(File file) {
-        int count = 0;
-        if (file.isDirectory()) {
-            File[] children = file.listFiles();
-            if (children != null) {
-                for (File child : children) {
-                    count += deleteTree(child);
-                }
-            }
-        }
-        return file.delete() ? count + 1 : count;
+        return TreeCopy.deleteTree(file);
     }
 
-    /** 递归复制，任一层失败立即返回 false（已写出的半成品留给上层清理） */
+    /** 递归复制，与 {@link TreeCopy#copy} 同一实现（保留入口供测试直接调用） */
     static boolean copyTree(File source, File target) {
-        if (source.isDirectory()) {
-            if (!target.exists() && !target.mkdirs()) {
-                return false;
-            }
-            File[] children = source.listFiles();
-            if (children != null) {
-                for (File child : children) {
-                    if (!copyTree(child, new File(target, child.getName()))) {
-                        return false;
-                    }
-                }
-            }
-            //noinspection ResultOfMethodCallIgnored
-            target.setLastModified(source.lastModified());
-            return true;
-        }
-        return copyFile(source, target);
-    }
-
-    private static boolean copyFile(File source, File target) {
-        FileInputStream in = null;
-        FileOutputStream out = null;
-        boolean ok = false;
-        try {
-            in = new FileInputStream(source);
-            out = new FileOutputStream(target);
-            byte[] buffer = new byte[64 * 1024];
-            int read;
-            while ((read = in.read(buffer)) != -1) {
-                out.write(buffer, 0, read);
-            }
-            out.flush();
-            // 长度不符 = 只写了半截：恢复出来的东西不能算「源已完整恢复」，
-            // 否则上层会把副本当废物删掉，两边都不完整
-            if (target.length() != source.length()) {
-                return false;
-            }
-            //noinspection ResultOfMethodCallIgnored
-            target.setLastModified(source.lastModified());
-            ok = true;
-            return true;
-        } catch (IOException e) {
-            return false;
-        } finally {
-            closeQuietly(in);
-            closeQuietly(out);
-            if (!ok) {
-                //noinspection ResultOfMethodCallIgnored
-                target.delete();
-            }
-        }
-    }
-
-    private static void closeQuietly(java.io.Closeable closeable) {
-        if (closeable != null) {
-            try {
-                closeable.close();
-            } catch (IOException ignored) {
-            }
-        }
+        return TreeCopy.copy(source, target, null);
     }
 }

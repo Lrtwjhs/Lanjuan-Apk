@@ -19,11 +19,7 @@ import com.lrtwjhs.lanjuan.data.AccessLogStore;
 import com.lrtwjhs.lanjuan.data.IndexStore;
 import com.lrtwjhs.lanjuan.data.ShareProvider;
 
-import java.io.Closeable;
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -182,12 +178,19 @@ public final class FileOps {
                 new Thread(new Runnable() {
                     @Override
                     public void run() {
-                        final boolean ok = renameNow(source, target, caseOnly);
+                        final String why = renameNow(source, target, caseOnly);
+                        final boolean ok = why == null;
                         if (ok) {
                             IndexStore index = IndexStore.get(activity);
                             index.renamePath(entry.path, target.getAbsolutePath());
                             index.persist();
                         }
+                        // 目标在落地那一刻被占：按重名说话（复用现成的重名文案），
+                        // 别笼统报「无写入权限」——那是完全不同的一件事
+                        final String failTip = why != null
+                                && why.startsWith(com.lrtwjhs.lanjuan.core.SafeRename.REASON_OCCUPIED)
+                                ? nameTakenTip(target, true, !entry.directory)
+                                : "重命名失败，可能无写入权限";
                         activity.runOnUiThread(new Runnable() {
                             @Override
                             public void run() {
@@ -197,7 +200,7 @@ public final class FileOps {
                                         done.onDone();
                                     }
                                 } else {
-                                    Ui.toast(activity, "重命名失败，可能无写入权限");
+                                    Ui.toast(activity, failTip);
                                 }
                             }
                         });
@@ -251,24 +254,33 @@ public final class FileOps {
                 : "目录下已存在该名字的文件，请重新命名！";
     }
 
-    private static boolean renameNow(File source, File target, boolean caseOnly) {
+    /**
+     * 落地改名。
+     *
+     * @return {@code null} 表示已改成；否则是失败原因，供界面分清「重名」与「无权限」
+     */
+    private static String renameNow(File source, File target, boolean caseOnly) {
         if (!caseOnly) {
-            return source.renameTo(target);
+            // 重名是在输入框里那一刻判的，真正落地可能已隔了几十秒（用户慢慢打字、接了个电话）。
+            // 这期间相机、同步工具、另一个应用都可能落地同名文件，而 POSIX 的 rename 会
+            // 静默覆盖目标——用户只会发现自己刚拍的照片不见了。交给 SafeRename 把闸门架在
+            // rename 前一刻，被占就拒绝。
+            return SafeRename.back(source, target);
         }
         File temp = new File(source.getParentFile(),
                 ".lanjuan-rename-" + System.currentTimeMillis());
         if (!source.renameTo(temp)) {
-            return false;
+            return "改名失败：" + source.getAbsolutePath();
         }
         if (temp.renameTo(target)) {
-            return true;
+            return null;
         }
         // 改回原名也过同一道闸：失败要留痕，别让「.lanjuan-rename-*」悄悄留在用户目录里
         String why = SafeRename.back(temp, source);
         if (why != null) {
             android.util.Log.w("LanjuanRename", "rename rollback failed: " + why);
         }
-        return false;
+        return "改名失败：" + source.getAbsolutePath();
     }
 
     // ---------------- 新建文件夹 ----------------
@@ -445,18 +457,9 @@ public final class FileOps {
         });
     }
 
-    /** 递归删除，返回实际删除的条目数 */
+    /** 递归删除，返回实际删除的条目数（与 {@link com.lrtwjhs.lanjuan.core.TreeCopy} 同一实现） */
     public static int deleteTree(File file) {
-        int count = 0;
-        if (file.isDirectory()) {
-            File[] children = file.listFiles();
-            if (children != null) {
-                for (File child : children) {
-                    count += deleteTree(child);
-                }
-            }
-        }
-        return file.delete() ? count + 1 : count;
+        return com.lrtwjhs.lanjuan.core.TreeCopy.deleteTree(file);
     }
 
     // ---------------- 复制与移动 ----------------
@@ -772,66 +775,16 @@ public final class FileOps {
         return count;
     }
 
+    /**
+     * 递归复制：算法统一走 {@link com.lrtwjhs.lanjuan.core.TreeCopy}，这里只把 Task 当进度回调传进去。
+     *
+     * <p>为什么不在这里再写一份：这段与 {@code MoveRestore} 曾经各有一份，行为悄悄分叉，
+     * 而分叉点正好是「源目录读不出子项时 {@code listFiles()} 返回 null」——旧写法当空目录、
+     * 返回成功，于是复制报「已复制 1 项」但目标是个空文件夹。现在两份合到 TreeCopy 一处，
+     * 任何一侧的修复都同时生效。
+     */
     private static boolean copyTree(File source, File target, Task task) {
-        if (task.cancelled()) {
-            return false;
-        }
-        if (source.isDirectory()) {
-            if (!target.exists() && !target.mkdirs()) {
-                return false;
-            }
-            File[] children = source.listFiles();
-            if (children != null) {
-                for (File child : children) {
-                    if (!copyTree(child, new File(target, child.getName()), task)) {
-                        return false;
-                    }
-                }
-            }
-            target.setLastModified(source.lastModified());
-            task.step(source.getName());
-            return true;
-        }
-        if (!copyFile(source, target, task)) {
-            return false;
-        }
-        task.step(source.getName());
-        return true;
-    }
-
-    private static boolean copyFile(File source, File target, Task task) {
-        FileInputStream in = null;
-        FileOutputStream out = null;
-        boolean success = false;
-        try {
-            in = new FileInputStream(source);
-            out = new FileOutputStream(target);
-            byte[] buffer = new byte[64 * 1024];
-            int read;
-            while ((read = in.read(buffer)) != -1) {
-                if (task.cancelled()) {
-                    return false;
-                }
-                out.write(buffer, 0, read);
-            }
-            out.flush();
-            // 长度不符说明只写了半截（FUSE 短写、配额、IO 抖动）。此时必须算失败：
-            // 跨卷移动的下一步是删源，副本不完整就删源等于丢数据
-            if (target.length() != source.length()) {
-                return false;
-            }
-            target.setLastModified(source.lastModified());
-            success = true;
-            return true;
-        } catch (IOException e) {
-            return false;
-        } finally {
-            closeQuietly(in);
-            closeQuietly(out);
-            if (!success) {
-                target.delete();
-            }
-        }
+        return com.lrtwjhs.lanjuan.core.TreeCopy.copy(source, target, task);
     }
 
     private static File uniqueTarget(File dir, String name) {
@@ -860,18 +813,9 @@ public final class FileOps {
         return dot > 0 ? name.substring(0, dot) : name;
     }
 
-    private static void closeQuietly(Closeable closeable) {
-        if (closeable != null) {
-            try {
-                closeable.close();
-            } catch (IOException ignored) {
-            }
-        }
-    }
-
     // ---------------- 进度 ----------------
 
-    private static final class Task {
+    private static final class Task implements com.lrtwjhs.lanjuan.core.TreeCopy.Step {
         private final TransferProgress progress;
         private final int total;
         private int done;
@@ -881,11 +825,13 @@ public final class FileOps {
             this.total = total;
         }
 
-        boolean cancelled() {
+        @Override
+        public boolean cancelled() {
             return progress != null && progress.cancelled;
         }
 
-        void step(String name) {
+        @Override
+        public void step(String name) {
             done++;
             if (progress != null) {
                 // 节流放在 TransferProgress.update 里（90ms 一帧，跑满那一帧必刷）
