@@ -126,12 +126,17 @@ public final class SearchMatcher {
         }
         Matcher matcher = query.pattern.matcher(entry.name);
         List<int[]> ranges = new ArrayList<>();
+        // 命中判定与高亮范围要分开看：`^`、`\b`、`(?=a)` 这类零长度模式确实匹配，
+        // 但匹配区间是空的。旧写法只把「非空区间」当成命中，于是用户搜 `^` 得到「无结果」，
+        // 明明每一条都该命中。空区间不算高亮，但必须算命中。
+        boolean found = false;
         while (matcher.find() && ranges.size() < 8) {
+            found = true;
             if (matcher.end() > matcher.start()) {
                 ranges.add(new int[]{matcher.start(), matcher.end()});
             }
         }
-        if (ranges.isEmpty()) {
+        if (!found) {
             return null;
         }
         return new SearchHit(entry, 88, ranges, false, false);
