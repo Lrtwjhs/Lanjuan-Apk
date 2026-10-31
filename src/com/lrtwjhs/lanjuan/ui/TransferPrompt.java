@@ -122,8 +122,10 @@ public final class TransferPrompt {
             card.addView(buildBody(activity, total, bad, move),
                     marginTop(activity, ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.WRAP_CONTENT, 14));
+            // 冲突名单：高度按实际条数自适应，并补上列表 3dp 上下内边距，行高刚好填满
             card.addView(buildList(activity, clash), marginTop(activity,
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, ROW_DP * VISIBLE_ROWS), 14));
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    dp(activity, Math.min(clash.size(), VISIBLE_ROWS) * ROW_DP + 6), 14));
         }
 
         LinearLayout actions = new LinearLayout(activity);
@@ -236,6 +238,7 @@ public final class TransferPrompt {
                     row = new LinearLayout(activity);
                     row.setOrientation(LinearLayout.HORIZONTAL);
                     row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setMinimumHeight(dp(activity, ROW_DP));
                     row.setPadding(dp(activity, 13), 0, dp(activity, 13), 0);
                     row.addView(iconHost(activity), new LinearLayout.LayoutParams(
                             dp(activity, 30), dp(activity, 30)));
