@@ -672,7 +672,9 @@ public final class Trash {
             return "无法重建原目录 " + parent.getAbsolutePath();
         }
         target = uniqueRestoreTarget(parent, target.getName(), source.isDirectory());
-        if (!source.renameTo(target)) {
+        // 避让名是「rename 前一刻」算的，与单条 restore 走同一道闸：
+        // 目标这一刻被外部占用就拒绝，绝不静默覆盖别人的文件
+        if (SafeRename.back(source, target) != null) {
             return "「" + source.getName() + "」放回失败";
         }
         final File restored = target;
@@ -700,7 +702,8 @@ public final class Trash {
         }
         File target = uniqueRestoreTarget(orphan.rootDir, orphan.originalName,
                 source.isDirectory());
-        if (!source.renameTo(target)) {
+        // 与单条 restoreOrphan 同一道闸：目标被占即拒绝，不覆盖别人刚落地的文件
+        if (SafeRename.back(source, target) != null) {
             return "「" + orphan.trashName + "」放回失败";
         }
         final File restored = target;

@@ -588,41 +588,60 @@ public final class FileOps {
                             cancelled = true;
                             break;
                         }
-                        final File dst = uniqueTarget(targetDir, source.getName());
-                        if (move && source.renameTo(dst)) {
+                        File dst = uniqueTarget(targetDir, source.getName());
+                        boolean renamed = false;
+                        if (move) {
+                            // 同卷移动也走安全改名：目标在「算空位」之后被外部占用时绝不覆盖，
+                            // 换一个空位重试一次；仍失败则退回跨卷复制路径
+                            String why = SafeRename.back(source, dst);
+                            if (why == null) {
+                                renamed = true;
+                            } else if (why.startsWith(SafeRename.REASON_OCCUPIED)) {
+                                dst = uniqueTarget(targetDir, source.getName());
+                                renamed = SafeRename.back(source, dst) == null;
+                            }
+                        }
+                        if (renamed) {
                             task.step(source.getName());
                             tx.onRollback(renameBack(dst, source));
-                        } else if (copyTree(source, dst, task)) {
-                            if (move) {
-                                // 跨卷移动：先拷后删。撤销要把源还原回去，不能只删副本。
-                                // 先登记再删：下面若发现源没删净，回滚要靠它把源恢复原样
-                                tx.onRollback(moveBack(dst, source));
-                                deleteTree(source);
-                                if (source.exists()) {
-                                    // 源没删净（权限 / 占用）：副本完整不等于「移动完成」。
-                                    // 按失败处理整批回滚，别报「已移动 N 项」却给用户留下半棵源
-                                    failure = "「" + source.getName() + "」未能从原位置移除";
-                                    break;
+                        } else {
+                            if (dst.exists()) {
+                                // FileOutputStream 会截断已存在的目标：复制/跨卷移动落地前
+                                // 再确认一次空位，绝不吃掉别人刚建的同名文件
+                                dst = uniqueTarget(targetDir, source.getName());
+                            }
+                            if (copyTree(source, dst, task)) {
+                                if (move) {
+                                    // 跨卷移动：先拷后删。撤销要把源还原回去，不能只删副本。
+                                    // 先登记再删：下面若发现源没删净，回滚要靠它把源恢复原样
+                                    tx.onRollback(moveBack(dst, source));
+                                    deleteTree(source);
+                                    if (source.exists()) {
+                                        // 源没删净（权限 / 占用）：副本完整不等于「移动完成」。
+                                        // 按失败处理整批回滚，别报「已移动 N 项」却给用户留下半棵源
+                                        failure = "「" + source.getName() + "」未能从原位置移除";
+                                        break;
+                                    }
+                                } else {
+                                    tx.onRollback(deleteLater(dst));
                                 }
                             } else {
-                                tx.onRollback(deleteLater(dst));
-                            }
-                        } else {
-                            // 本项复制失败可能留下半成品，先清掉再整批回滚。
-                            // 但要先记下「它确实动过」——整棵树拷了一半才被取消时，
-                            // 半棵已经在目标里了，虽未完成也算动过文件
-                            final boolean partial = dst.exists();
-                            deleteTree(dst);
-                            if (progress.cancelled) {
-                                // 用户点的是「取消」，不是失败：别把「我主动停了」
-                                // 报成「复制失败」，那会让人以为出了错
-                                cancelled = true;
-                                touched = touched || partial;
+                                // 本项复制失败可能留下半成品，先清掉再整批回滚。
+                                // 但要先记下「它确实动过」——整棵树拷了一半才被取消时，
+                                // 半棵已经在目标里了，虽未完成也算动过文件
+                                final boolean partial = dst.exists();
+                                deleteTree(dst);
+                                if (progress.cancelled) {
+                                    // 用户点的是「取消」，不是失败：别把「我主动停了」
+                                    // 报成「复制失败」，那会让人以为出了错
+                                    cancelled = true;
+                                    touched = touched || partial;
+                                    break;
+                                }
+                                failure = "「" + source.getName() + "」" + (move ? "移动" : "复制")
+                                        + "失败";
                                 break;
                             }
-                            failure = "「" + source.getName() + "」" + (move ? "移动" : "复制")
-                                    + "失败";
-                            break;
                         }
                         succeeded++;
                         if (move) {
