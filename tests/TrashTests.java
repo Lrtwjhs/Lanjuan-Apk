@@ -8,6 +8,7 @@ import android.os.storage.StorageVolume;
 
 import com.lrtwjhs.lanjuan.core.NameLimit;
 import com.lrtwjhs.lanjuan.core.RestorePlan;
+import com.lrtwjhs.lanjuan.data.AppDirs;
 import com.lrtwjhs.lanjuan.data.IndexStore;
 import com.lrtwjhs.lanjuan.data.StorageRoots;
 
@@ -127,6 +128,7 @@ public final class TrashTests {
         t.group21_purgeBatchLimit();
         t.group22_longName();
         t.group23_tabInPath();
+        t.group24_pruneGhosts();
 
         System.out.println("======== 揽卷回收站数据层测试 ========");
         System.out.println("通过 " + passed + " 项，失败 " + FAILURES.size() + " 项");
@@ -1334,7 +1336,7 @@ public final class TrashTests {
     /**
      * 22. 超长文件名：回收站内的名字要压进单段名上限（255 <b>字节</b>），否则直接删不掉。
      *
-     * <p>App 自己的新建/改名限制 20 个字符，但用户存储里的名字不一定来自 App——电脑拷来的、
+     * <p>App 自己的新建/改名限制 30 个字符，但用户存储里的名字不一定来自 App——电脑拷来的、
      * 浏览器下载的、压缩包解开的，八十字很常见。回收站内要存成「13 位时间戳_原名」，
      * 前缀 14 字节一加就过 255，{@code renameTo} 返回 false，用户点删除只看到「删除失败」。
      *
@@ -1414,6 +1416,67 @@ public final class TrashTests {
             List<Trash.Item> broken = Trash.items(ctx);
             eq(broken.size(), 1, "损坏记录照样列出");
             eq(broken.get(0).deletedAt, 0L, "损坏记录时间记 0");
+        } finally {
+            tearDown();
+        }
+    }
+
+    /**
+     * 24. 幽灵记录（记录在、文件不在）：只有卷可用且不在暂存区时才摘掉。
+     *
+     * <p>外部清理工具（手机管家「深度清理」、连电脑删隐藏目录、第三方文件管理器清空隐藏目录）
+     * 绕过 App 直接清空 {@code .lanjuan_trash}，记录却还在：面板数字虚高、行点进去是空壳。
+     * 进回收站页时 {@link Trash#pruneGhosts} 把它们摘掉。但有两种「看不见文件」绝不能摘：
+     * 卷拔出（文件只是暂时看不见）与正在彻底删除（实体已在 {@code .lanjuan_txn} 暂存区，
+     * 摘了记录，删不掉回滚回来的文件就再也不知道原位置了）。
+     */
+    private void group24_pruneGhosts() throws Exception {
+        nextGroup("幽灵记录：卷可用时摘掉；卷拔出/暂存中/坏记录一律保留");
+        setUp();
+        try {
+            // 1) 正常项：文件还在，一条都不摘（不能把「读盘失败」误当成「文件没了」）
+            File keep = fileIn(internal, "Docs/keep.txt");
+            moveToAsync(Collections.singletonList(keep), new CountDownLatch(1), "moveTo 正常项");
+            String keepName = Trash.items(ctx).get(0).trashName;
+            eq(0, Trash.pruneGhosts(ctx), "文件还在：一条都不摘");
+            eq(1, ctx.trashStore.size(), "记录原样保留");
+            eq(1, Trash.count(ctx), "面板计数不变");
+
+            // 2) 外部把回收站里的实体删了 → 幽灵：摘掉记录，计数归零
+            check(new File(trashDir(internal), keepName).delete(), "模拟清理工具删掉回收站实体");
+            eq(1, Trash.pruneGhosts(ctx), "幽灵记录被摘掉");
+            eq(0, ctx.trashStore.size(), "摘掉的记录已写回 prefs");
+            eq(0, Trash.count(ctx), "面板计数归零");
+            eq(0, Trash.pruneGhosts(ctx), "再扫一遍无事可做（幂等）");
+
+            // 3) 存储卡拔出：卷不可用，文件只是暂时看不见，记录必须留
+            setRoots(true, true);
+            File sdFile = fileIn(sd, "卡/照片.jpg");
+            moveToAsync(Collections.singletonList(sdFile), new CountDownLatch(1), "moveTo SD");
+            eq(1, ctx.trashStore.size(), "SD 文件已登记");
+            setRoots(true, false); // 拔卡
+            eq(0, Trash.pruneGhosts(ctx), "卷拔出：一条都不摘");
+            eq(1, ctx.trashStore.size(), "卷拔出：记录保留");
+            setRoots(true, true); // 插回
+            eq(0, Trash.pruneGhosts(ctx), "插回卡：文件在，不摘");
+            eq(1, ctx.trashStore.size(), "插回卡：记录仍在");
+
+            // 4) 正在彻底删除：实体已改名进暂存区，此刻在回收站里同样「不存在」
+            String staged = Trash.items(ctx).get(0).trashName;
+            File origin = new File(trashDir(sd), staged);
+            File batch = new File(new File(sd, AppDirs.STAGING), "1751000000000");
+            check(batch.isDirectory() || batch.mkdirs(), "建暂存批次目录");
+            check(origin.renameTo(new File(batch, staged)), "实体已进暂存区（删除第一段）");
+            eq(0, Trash.pruneGhosts(ctx), "暂存中：记录保留（回滚后仍知道原位置）");
+            eq(1, ctx.trashStore.size(), "暂存中：记录没被摘");
+            check(new File(batch, staged).renameTo(origin), "实体退回回收站（删除失败回滚）");
+
+            // 5) 坏记录名（含 /）：trashFile 返回 null，按「卷未就绪」保留，不误摘
+            ctx.trashStore.put("../victim.txt",
+                    new File(internal, "x.txt").getAbsolutePath() + "\t"
+                            + System.currentTimeMillis());
+            eq(0, Trash.pruneGhosts(ctx), "非法记录名：保留（不当作幽灵）");
+            eq(2, ctx.trashStore.size(), "坏记录仍在");
         } finally {
             tearDown();
         }

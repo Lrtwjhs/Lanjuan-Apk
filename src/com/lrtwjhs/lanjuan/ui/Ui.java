@@ -120,8 +120,11 @@ public final class Ui {
         float iconRatio = cols <= 3 ? 0.66f : (cols == 4 ? 0.58f : 0.50f);
         int icon = Math.max(22, Math.round(tile * iconRatio));
         int radius = cols <= 3 ? 16 : (cols == 4 ? 12 : 10);
-        float badge = 13f * (float) Math.sqrt(tile / 56f);
-        badge = Math.max(11f, Math.min(18f, badge));
+        // 后缀徽标随底板等比缩放：4 列（82dp 底板）为设计基准 13sp，
+        // 3 列放大约 17sp、5 列收到约 10sp——3 最大、4 次之、5 最小。
+        // 原先是按底板开平方再封顶 18，三档被压成 18 / 15.6 / 13.9，肉眼看着几乎一样大
+        float badge = 13f * (tile / 82f);
+        badge = Math.max(10f, Math.min(30f, badge));
         float nameSp = cols <= 3 ? 13f : (cols == 4 ? 12f : 11f);
         float metaSp = cols <= 3 ? 11f : (cols == 4 ? 10f : 9.5f);
         int check = cols <= 3 ? 22 : (cols == 4 ? 20 : 18);

@@ -218,6 +218,79 @@ public final class Trash {
     }
 
     /**
+     * 摘掉幽灵记录：记录还在，{@code .lanjuan_trash} 里的文件已被外部清掉
+     * （手机管家「深度清理」、连电脑删隐藏目录、第三方文件管理器清空隐藏目录等）。
+     * 这类记录不摘的话，面板数字永远虚高，行点进去是空壳：彻底删除只会说
+     * 「文件已不在回收站，记录已清理」。
+     *
+     * <p>两条必须守住的例外，否则就是从「数字难看」变成「真丢东西」：
+     * <ol>
+     *   <li>卷不可用（存储卡拔出）：{@code trashFile()} 返回 null，文件只是暂时看不见，记录一律保留；
+     *       记录名损坏、原路径不可解析的也走这条。</li>
+     *   <li>正在彻底删除的项：两段式删除的第一步会把文件改名进 {@code <root>/.lanjuan_txn/<stamp>/}，
+     *       这一瞬间它在回收站里同样「不存在」。若把记录摘了，删除失败回滚回回收站的文件
+     *       就再也不知道原位置了。暂存区里有同名文件时保留。</li>
+     * </ol>
+     *
+     * <p>只在进回收站页时调用（{@link TrashPage#reload()}）：读盘判定要花钱，不该放在
+     * {@link #count(Context)} 这种纯记账的地方。摘掉的记录写回 prefs 用 commit，
+     * 与删除/恢复同一条规则——记录层面的改动不留「下次再说」。
+     *
+     * @return 摘掉的条数
+     */
+    public static int pruneGhosts(Context context) {
+        SharedPreferences sp = prefs(context);
+        List<String> dead = new ArrayList<>();
+        for (java.util.Map.Entry<String, ?> e : sp.getAll().entrySet()) {
+            String name = e.getKey();
+            String[] parts = parseRecord(String.valueOf(e.getValue()));
+            Item item = new Item(name, parts[0], parts[1].isEmpty() ? 0L : parse(parts[1], 0L));
+            File file = item.trashFile(context);
+            if (file == null) {
+                // 卷未就绪 / 记录名不合法：文件只是暂时（或永远）定位不到，保留记录
+                continue;
+            }
+            if (file.exists()) {
+                continue;
+            }
+            if (inStaging(context, name)) {
+                // 正被彻底删除：真正的归属尚未落定，别替用户做决定
+                continue;
+            }
+            dead.add(name);
+        }
+        if (dead.isEmpty()) {
+            return 0;
+        }
+        SharedPreferences.Editor editor = sp.edit();
+        for (String name : dead) {
+            editor.remove(name);
+        }
+        //noinspection ResultOfMethodCallIgnored
+        editor.commit();
+        return dead.size();
+    }
+
+    /** 回收站里的这一项是否正躺在暂存区（彻底删除的第一段还没删完） */
+    private static boolean inStaging(Context context, String trashName) {
+        for (StorageRoots.Root root : StorageRoots.list(context)) {
+            if (root.dir == null) {
+                continue;
+            }
+            File[] batches = new File(root.dir, AppDirs.STAGING).listFiles();
+            if (batches == null) {
+                continue;
+            }
+            for (File batch : batches) {
+                if (batch != null && new File(batch, trashName).exists()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
      * 删除入口：把文件移入回收站并登记。移动失败（跨卷等）时保留原位并报失败。
      * 迁移在后台线程执行，回调回主线程。
      */

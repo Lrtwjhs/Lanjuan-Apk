@@ -745,6 +745,9 @@ public final class TrashPage {
 
     /** 重读回收站记录与实体（回到前台时由 MainActivity 调用，不退出多选） */
     public void reload() {
+        // 先摘掉「记录在、文件不在」的幽灵记录（外部清理工具删了 .lanjuan_trash 里的文件）：
+        // 不摘的话面板数字永远虚高，行点进去是空壳。卷未就绪与正在彻底删除的项由内部保留
+        Trash.pruneGhosts(activity);
         items.clear();
         items.addAll(Trash.items(activity));
         orphans.clear();

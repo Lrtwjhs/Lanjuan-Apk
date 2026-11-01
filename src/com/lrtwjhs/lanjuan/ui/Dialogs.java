@@ -793,7 +793,7 @@ public final class Dialogs {
 
     /**
      * 单行文字输入，maxLength 大于 0 时限制可输入的字符数（0 表示不限）。
-     * 文件名不宜过长：超过 20 字在列表里会被省略号吃掉，也难在不同 App 间传递。
+     * 文件名不宜过长：超过 30 字在列表里会被省略号吃掉，也难在不同 App 间传递。
      */
     public static void input(Activity activity, String title, String initial, String hint,
                              int maxLength, final InputHandler handler) {
@@ -861,6 +861,11 @@ public final class Dialogs {
 
         final EditText edit = new EditText(activity);
         edit.setSingleLine(true);
+        // 过滤先于赋值：重命名超长文件名时，预填的初始名也会被截到上限，
+        // 否则输入框里能留着几十字的旧名，一按确定又写回磁盘
+        if (maxLength > 0) {
+            edit.setFilters(new InputFilter[]{new InputFilter.LengthFilter(maxLength)});
+        }
         edit.setText(initial);
         edit.setHint(hint);
         edit.setSelection(edit.getText().length());
@@ -872,9 +877,6 @@ public final class Dialogs {
         edit.setMinHeight(Ui.dp(activity, 46));
         edit.setPadding(Ui.dp(activity, 12), Ui.dp(activity, 12),
                 Ui.dp(activity, 12), Ui.dp(activity, 12));
-        if (maxLength > 0) {
-            edit.setFilters(new InputFilter[]{new InputFilter.LengthFilter(maxLength)});
-        }
         row.addView(edit, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 

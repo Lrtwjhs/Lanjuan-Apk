@@ -402,18 +402,30 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 按下时只让图标淡到 0.6，松开恢复；44dp 热区本身不留痕迹 */
-    private void attachIconPress(View v) {
+    /**
+     * 按下时只让图标淡到 0.55，抬起 180ms 渐回；44dp 热区本身不留痕迹。
+     *
+     * <p>按下必须零延迟（先变才算「即时反馈」），恢复才用渐变——一次点击只有
+     * 五六十毫秒，瞬变的淡入淡出根本抓不住，看起来就跟没反应一样。手指滑出热区
+     * 立即算抬起，否则会出现「手已经离开、图标还淡着」的假按住态。</p>
+     */
+    private void attachIconPress(final View v) {
         v.setOnTouchListener(new View.OnTouchListener() {
             @Override
             public boolean onTouch(View view, MotionEvent event) {
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
-                        view.setAlpha(0.6f);
+                        view.animate().cancel();
+                        view.setAlpha(0.55f);
                         break;
                     case MotionEvent.ACTION_UP:
                     case MotionEvent.ACTION_CANCEL:
-                        view.setAlpha(1f);
+                        fadeBack(view);
+                        break;
+                    case MotionEvent.ACTION_MOVE:
+                        if (view.getAlpha() < 1f && isOutside(view, event)) {
+                            fadeBack(view);
+                        }
                         break;
                     default:
                         break;
@@ -421,6 +433,19 @@ public class MainActivity extends Activity {
                 return false;
             }
         });
+    }
+
+    /** 手指是否已滑出视图边界：出界后仍会继续收到 MOVE，用坐标判断更可靠 */
+    private static boolean isOutside(View view, MotionEvent event) {
+        return event.getX() < 0 || event.getY() < 0
+                || event.getX() > view.getWidth() || event.getY() > view.getHeight();
+    }
+
+    /** 恢复：180ms 缓出，快了抓不住、慢了拖手 */
+    private static void fadeBack(View view) {
+        view.animate().cancel();
+        view.animate().alpha(1f).setDuration(180)
+                .setInterpolator(new DecelerateInterpolator()).start();
     }
 
     private void bindHeader() {
