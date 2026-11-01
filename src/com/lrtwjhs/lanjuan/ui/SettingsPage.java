@@ -129,7 +129,7 @@ public final class SettingsPage {
         String updated = store.scannedAt() > 0
                 ? Format.relativeTime(store.scannedAt(), System.currentTimeMillis())
                 : "尚未建立";
-        addInfo(index, "已收录", count(store.size()) + " 项 · "
+        addInfo(index, "已收录", count(store.size()) + " 项 · 索引 "
                 + Format.size(store.sizeBytes()), false);
         addInfo(index, "更新时间", updated, true);
         addInfo(index, "状态", store.scanning() ? "正在索引编目全盘文件…"
