@@ -7,6 +7,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.StatFs;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
@@ -401,8 +402,31 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 按下时只让图标淡到 0.6，松开恢复；44dp 热区本身不留痕迹 */
+    private void attachIconPress(View v) {
+        v.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View view, MotionEvent event) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        view.setAlpha(0.6f);
+                        break;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        view.setAlpha(1f);
+                        break;
+                    default:
+                        break;
+                }
+                return false;
+            }
+        });
+    }
+
     private void bindHeader() {
         ImageButton search = findViewById(R.id.btnHeaderSearch);
+        // 44dp 热区不变，按下只让图标自身淡一点：外圈无痕，又不会让人怀疑没点中
+        attachIconPress(search);
         search.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -416,6 +440,7 @@ public class MainActivity extends Activity {
             }
         });
         ImageButton more = findViewById(R.id.btnHeaderMore);
+        attachIconPress(more);
         more.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
