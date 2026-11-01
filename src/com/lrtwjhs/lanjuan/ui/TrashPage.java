@@ -72,6 +72,8 @@ public final class TrashPage {
     private boolean allSelected;
     private BaseAdapter listAdapter;
     private BaseAdapter gridAdapter;
+    /** 换类型/日期/排序后，等新清单落位再把列表滚回顶部 */
+    private boolean resetScrollPending = false;
     private ImageButton btnViewToggle;
     /** 升降序按钮，放在宫格按钮左边；图标随 sortAsc 切换 */
     private ImageButton btnSortDir;
@@ -276,6 +278,7 @@ public final class TrashPage {
             public void onClick(View v) {
                 sortAsc = !sortAsc;
                 refreshSortDirIcon();
+                resetScrollPending = true;
                 rebuildShown();
             }
         });
@@ -317,6 +320,7 @@ public final class TrashPage {
                     @Override
                     public void onChosen(int index) {
                         typeFilter = TYPE_KINDS[index];
+                        resetScrollPending = true;
                         rebuildShown();
                     }
                 });
@@ -331,6 +335,7 @@ public final class TrashPage {
                     @Override
                     public void onChosen(int index) {
                         dateFilter = index;
+                        resetScrollPending = true;
                         rebuildShown();
                     }
                 });
@@ -347,6 +352,7 @@ public final class TrashPage {
                         sortField = index;
                         // 删除时间惯用倒序（新删的在前），名称与类型惯用正序
                         sortAsc = index != 0;
+                        resetScrollPending = true;
                         rebuildShown();
                     }
                 });
@@ -467,6 +473,11 @@ public final class TrashPage {
         }
         if (gridAdapter != null) {
             gridAdapter.notifyDataSetChanged();
+        }
+        if (resetScrollPending) {
+            resetScrollPending = false;
+            list.setSelectionFromTop(0, 0);
+            grid.setSelectionFromTop(0, 0);
         }
         updateContentVisibility();
         updateSelectionBar();

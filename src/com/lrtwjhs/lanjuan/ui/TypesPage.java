@@ -105,6 +105,8 @@ public final class TypesPage {
     private int detailGeneration = 0;
     private int detailViewMode = 0;
     private int lastDetailGridMode = 2;
+    /** 换分类或换日期后，等新清单落位再把详情滚回顶部 */
+    private boolean resetDetailScroll = false;
     private boolean visible = false;
 
     public TypesPage(Activity activity, Shell shell, FrameLayout contentHost, IndexStore store) {
@@ -605,6 +607,7 @@ public final class TypesPage {
                 // 概览多选态直接点类型卡片：先退多选，避免操作条带着旧选中跨到详情页
                 exitSelection();
                 selectedKind = kind;
+                resetDetailScroll = true;
                 Ui.crossFade(overviewScroll, detailBox);
                 loadDetail();
             }
@@ -923,6 +926,11 @@ public final class TypesPage {
                             boolean wasHidden = detailStack.getVisibility() != View.VISIBLE;
                             detailStack.setVisibility(View.VISIBLE);
                             applyDetailMode(false);
+                            if (resetDetailScroll) {
+                                resetDetailScroll = false;
+                                detailList.setSelectionFromTop(0, 0);
+                                detailGrid.setSelectionFromTop(0, 0);
+                            }
                             if (wasHidden) {
                                 Ui.riseIn(activeDetailView(), 6);
                             }
@@ -1234,6 +1242,7 @@ public final class TypesPage {
                 public void onClick(View v) {
                     dateMode = index;
                     updateDateChips();
+                    resetDetailScroll = true;
                     refresh();
                 }
             });
