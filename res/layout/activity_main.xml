@@ -38,12 +38,13 @@
                 android:text="@string/tagline" />
         </LinearLayout>
 
-        <!-- 点击热区 44dp（无障碍最小值），内边距同步 +2dp，图标仍是 22dp，视觉不变 -->
+        <!-- 点击热区 44dp（无障碍最小值），内边距同步 +2dp，图标仍是 22dp，视觉不变；
+             去掉水波纹背景：热区扩大后按下会露出一圈灰影，等于把 44dp 热区暴露给用户 -->
         <ImageButton
             android:id="@+id/btnHeaderSearch"
             android:layout_width="44dp"
             android:layout_height="44dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:background="@null"
             android:contentDescription="@string/tab_search"
             android:padding="11dp"
             android:scaleType="centerInside"
@@ -53,7 +54,7 @@
             android:id="@+id/btnHeaderMore"
             android:layout_width="44dp"
             android:layout_height="44dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:background="@null"
             android:contentDescription="工具"
             android:padding="11dp"
             android:scaleType="centerInside"
