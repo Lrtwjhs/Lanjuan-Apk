@@ -90,6 +90,8 @@ public final class FilesPage {
     private boolean showHidden = false;
     /** 刚切到新目录，等这一批数据落位时做一次入场过渡 */
     private boolean enterPending = false;
+    /** 切目录/换排序/换筛选后，等新数据落位再把列表滚回顶部（异步加载时立即 setSelection 会被旧数据吞掉） */
+    private boolean resetScrollPending = false;
 
     public FilesPage(Activity activity, Shell shell, FrameLayout contentHost,
                      TextView chipType, TextView chipDate, TextView chipSort, TextView chipView,
@@ -186,6 +188,7 @@ public final class FilesPage {
             public void onClick(View v) {
                 sort = sort.toggled();
                 updateChips();
+                resetScrollPending = true;
                 refresh();
             }
         });
@@ -332,6 +335,11 @@ public final class FilesPage {
         listAdapter.setEntries(current);
         gridAdapter.setEntries(current);
         updateContentVisibility();
+        if (resetScrollPending) {
+            resetScrollPending = false;
+            listView.setSelectionFromTop(0, 0);
+            gridView.setSelectionFromTop(0, 0);
+        }
         if (enterPending) {
             enterPending = false;
             if (!visibleEntries.isEmpty()) {
@@ -419,6 +427,7 @@ public final class FilesPage {
         exitSelection();
         currentDir = dir;
         enterPending = true;
+        resetScrollPending = true;
         // 浏览到哪就监听到哪：该目录的直接子项增删即时进索引（分类页/搜索页跳目录也走这里）
         IndexStore.get(activity).noteBrowsing(dir.getAbsolutePath());
         rebuildCrumbs();
@@ -749,6 +758,7 @@ public final class FilesPage {
                     public void onChosen(int index) {
                         typeKind = TYPE_KINDS[index];
                         updateChips();
+                        resetScrollPending = true;
                         refresh();
                     }
                 });
@@ -762,6 +772,7 @@ public final class FilesPage {
                     public void onChosen(int index) {
                         dateMode = index;
                         updateChips();
+                        resetScrollPending = true;
                         refresh();
                     }
                 });
@@ -776,6 +787,7 @@ public final class FilesPage {
                             public void onChosen(int index) {
                                 sort = sortForField(fieldAt(index));
                                 updateChips();
+                                resetScrollPending = true;
                                 refresh();
                             }
                         });
