@@ -842,7 +842,7 @@ public final class Dialogs {
     }
 
     /**
-     * 输入卡片的骨架：标题 + 一行输入（右侧可挂附加控件）+ 取消 / 确定。
+     * 输入卡片的骨架：标题 + 一行输入（右侧可挂附加控件）+ 确定 / 取消。
      * 重命名、新建文件夹、新建文件共用这一套，免得三处各写一遍按钮行。
      */
     private static void inputCard(Activity activity, String title, String initial, String hint,
@@ -893,20 +893,7 @@ public final class Dialogs {
         LinearLayout btnRow = new LinearLayout(activity);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
 
-        TextView cancel = action(activity, "取消", color(activity, R.color.vermilion));
-        cancel.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                card.dialog.dismiss();
-            }
-        });
-        btnRow.addView(cancel, new LinearLayout.LayoutParams(0, Ui.dp(activity, ROW_HEIGHT), 1f));
-
-        View split = new View(activity);
-        split.setBackgroundColor(color(activity, R.color.lineSoft));
-        btnRow.addView(split, new LinearLayout.LayoutParams(
-                Ui.dp(activity, 1), Ui.dp(activity, ROW_HEIGHT)));
-
+        // 与确认弹窗同一方向：执行动作居左，取消作为退路居右
         TextView ok = action(activity, "确定", color(activity, R.color.ink));
         ok.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -918,6 +905,20 @@ public final class Dialogs {
             }
         });
         btnRow.addView(ok, new LinearLayout.LayoutParams(0, Ui.dp(activity, ROW_HEIGHT), 1f));
+
+        View split = new View(activity);
+        split.setBackgroundColor(color(activity, R.color.lineSoft));
+        btnRow.addView(split, new LinearLayout.LayoutParams(
+                Ui.dp(activity, 1), Ui.dp(activity, ROW_HEIGHT)));
+
+        TextView cancel = action(activity, "取消", color(activity, R.color.vermilion));
+        cancel.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                card.dialog.dismiss();
+            }
+        });
+        btnRow.addView(cancel, new LinearLayout.LayoutParams(0, Ui.dp(activity, ROW_HEIGHT), 1f));
 
         card.column.addView(btnRow, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
