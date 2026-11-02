@@ -5,7 +5,7 @@ import java.util.Locale;
 /**
  * 一条文件记录（纯 Java，索引与搜索共用）。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class FileEntry {
 

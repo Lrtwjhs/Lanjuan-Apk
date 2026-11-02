@@ -16,7 +16,7 @@ import java.util.LinkedHashSet;
  * <b>其直接子项</b>的增删改名，二级目录正好盖住 DCIM/Camera、Download/某应用 这类
  * 最常见的写入路径。更深的变化不常驻，靠浏览补挂（LRU）与启动校准、重扫兜底。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class WatchBudget {
 

@@ -44,7 +44,7 @@ import java.util.Map;
 /**
  * 主界面：文件浏览、分类、搜索、设置四区共用一屏。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public class MainActivity extends Activity {
 
@@ -485,19 +485,7 @@ public class MainActivity extends Activity {
                 if (filesPage == null) {
                     return;
                 }
-                Dialogs.menu(MainActivity.this, "新建",
-                        new String[]{"新建文件夹", "新建文件"},
-                        new int[]{R.drawable.ic_folder, R.drawable.ic_file_blank},
-                        new Dialogs.Chooser() {
-                            @Override
-                            public void onChosen(int index) {
-                                if (index == 0) {
-                                    filesPage.newFolderHere();
-                                } else if (index == 1) {
-                                    filesPage.newFileHere();
-                                }
-                            }
-                        });
+                filesPage.showNewMenu();
             }
         });
     }

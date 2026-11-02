@@ -24,7 +24,7 @@ import java.util.Set;
  *       （分类统计缓存靠引用相等命中，不乱失效）。</li>
  * </ul>
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class IndexBatch {
 

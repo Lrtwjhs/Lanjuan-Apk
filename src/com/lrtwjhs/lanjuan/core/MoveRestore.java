@@ -17,6 +17,8 @@ import java.io.File;
  * 是真正丢数据的路径，所以两份必须合一。
  *
  * <p>纯 {@code java.io}，不依赖 Android，可被 JVM 测试直接覆盖（见 CoreTests#testMoveRestore）。
+ *
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class MoveRestore {
 

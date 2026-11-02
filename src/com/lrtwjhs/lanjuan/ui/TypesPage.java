@@ -38,7 +38,7 @@ import java.util.Set;
 /**
  * 分类页：按类型统计、日期筛选、最近文件，以及单个分类的文件清单。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class TypesPage {
 

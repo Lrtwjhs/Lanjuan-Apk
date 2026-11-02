@@ -15,7 +15,7 @@ import java.util.Map;
 /**
  * 可用存储卷：内部存储与可移除存储卡。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class StorageRoots {
 

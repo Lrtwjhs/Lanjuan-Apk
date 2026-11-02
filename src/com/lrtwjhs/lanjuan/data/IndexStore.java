@@ -33,7 +33,7 @@ import java.util.Set;
  * 索引仓：负责快照的载入/落盘、检索入口与分类统计。
  * 单例，所有对外方法均可在主线程调用，耗时工作自行转到后台。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class IndexStore implements IndexWatcher.Host {
 

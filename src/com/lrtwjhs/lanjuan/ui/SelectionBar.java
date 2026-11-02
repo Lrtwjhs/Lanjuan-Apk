@@ -16,7 +16,7 @@ import com.lrtwjhs.lanjuan.R;
  * 文件页、分类详情页、搜索页共用同一份实现，避免各写一套导致行为与样式漂移。
  * 页面只需实现 {@link Host} 并在自己的根 FrameLayout 上 {@link #attach}。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class SelectionBar {
 
@@ -117,9 +117,10 @@ public final class SelectionBar {
             chip.setTextSize(12);
             chip.setSingleLine(true);
             chip.setGravity(Gravity.CENTER);
-            // 内边距 7dp（原 12dp）：最宽态「取消全选」时八枚芯片也要在一屏 1080px 内排完
-            chip.setPadding(Ui.dp(activity, 7), Ui.dp(activity, 6),
-                    Ui.dp(activity, 7), Ui.dp(activity, 6));
+            // 内边距 10dp：八枚芯片在 1080px 内基本排得下，比 7dp 更宽；
+            // 翻成「取消全选」时最宽，允许横向滑动补足
+            chip.setPadding(Ui.dp(activity, 10), Ui.dp(activity, 6),
+                    Ui.dp(activity, 10), Ui.dp(activity, 6));
             Ui.styleChip(chip, false);
             if (action == ACTION_DELETE) {
                 chip.setTextColor(color(R.color.vermilion));
@@ -133,8 +134,9 @@ public final class SelectionBar {
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT);
-            // 芯片间距 4dp（原 6dp），首枚留 6dp 起头，与页面 18dp 的左基准对齐
-            params.setMarginStart(Ui.dp(activity, chipIndex == 0 ? 6 : 4));
+            // 芯片间距 3dp（原 6dp）：内边距放到 10dp 后靠间距回收几像素，
+            // 首枚留 6dp 起头，与页面 18dp 的左基准对齐
+            params.setMarginStart(Ui.dp(activity, chipIndex == 0 ? 6 : 3));
             row.addView(chip, params);
             chipIndex++;
         }
@@ -156,8 +158,8 @@ public final class SelectionBar {
         selectAll.setText("全选");
         selectAll.setTextSize(12);
         selectAll.setGravity(Gravity.CENTER);
-        selectAll.setPadding(Ui.dp(activity, 7), Ui.dp(activity, 6),
-                Ui.dp(activity, 7), Ui.dp(activity, 6));
+        selectAll.setPadding(Ui.dp(activity, 10), Ui.dp(activity, 6),
+                Ui.dp(activity, 10), Ui.dp(activity, 6));
         // 初始态是「未全选」，所以不带激活底色；全选后才点亮
         Ui.styleChip(selectAll, false);
         selectAll.setOnClickListener(new View.OnClickListener() {
@@ -169,7 +171,7 @@ public final class SelectionBar {
         LinearLayout.LayoutParams allParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         if (leading) {
-            allParams.setMarginStart(Ui.dp(activity, 4));
+            allParams.setMarginStart(Ui.dp(activity, 3));
         }
         row.addView(selectAll, allParams);
     }

@@ -35,7 +35,7 @@ import java.util.Locale;
  * 翻页拖垮；只有用户主动点开此弹窗时才算，且分两段：先带预算在 UI 线程当场算（普通目录
  * 几毫秒，数字随弹窗一起出现），预算用尽的超大目录才转后台，弹窗关掉即中止。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class FileInfo {
 

@@ -14,7 +14,7 @@ import java.util.Map;
  * <p>容量固定 2000 条，按插入序淘汰最旧（note 时 remove+put 把该条移到末尾）。
  * 线程安全：note 在主线程、weight 在检索线程，全部 synchronized。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class AccessLog {
 

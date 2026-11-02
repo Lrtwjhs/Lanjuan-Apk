@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * 图片缩略图缓存：内存 LRU + 两个后台解码线程，主线程回填。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class ThumbCache {
 

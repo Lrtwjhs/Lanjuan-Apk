@@ -31,6 +31,8 @@ import com.lrtwjhs.lanjuan.R;
  *       把数的到底是什么说穿。用户拿它和二次确认弹窗里的「1 项」对比时就不会以为算错了；</li>
  *   <li><b>放回原处</b>是整项 {@code renameTo}，一项就是一步，按顶层项数、用「项」。</li>
  * </ul>
+ *
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class TransferProgress {
 

@@ -18,7 +18,7 @@ import java.util.Locale;
  *
  * <p>纯 Java，无 Android 依赖，可直接 JVM 单测。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class SearchFold {
 

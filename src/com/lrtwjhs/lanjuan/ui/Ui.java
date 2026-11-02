@@ -19,7 +19,7 @@ import com.lrtwjhs.lanjuan.R;
 /**
  * 通用界面工具：尺寸换算、圆角底板、图标着色、系统栏配色。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class Ui {
 

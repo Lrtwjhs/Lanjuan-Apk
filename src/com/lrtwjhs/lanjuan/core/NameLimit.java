@@ -14,7 +14,7 @@ package com.lrtwjhs.lanjuan.core;
  *
  * <p>纯 Java，桌面可直接测。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class NameLimit {
 

@@ -12,7 +12,7 @@ import java.util.List;
  * 条命中就把快照回调给调用方，让大库首字也能「首批即现」，不必等全量扫完——
  * 外抛的是磁盘序的未排序快照，相关度排序仍只在全量扫完后做一次。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class SearchEngine {
 

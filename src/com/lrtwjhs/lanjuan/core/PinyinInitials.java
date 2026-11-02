@@ -6,7 +6,7 @@ import java.io.UnsupportedEncodingException;
  * 拼音首字母：借助 GB2312 一级字库按拼音排序的特性，用 23 个边界字定位声母。
  * 支持「文件」→ wj、「测试」→ cs 这类首字母检索，无需外置词库。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class PinyinInitials {
 

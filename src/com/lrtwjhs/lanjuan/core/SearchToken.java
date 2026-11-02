@@ -10,7 +10,7 @@ package com.lrtwjhs.lanjuan.core;
  * <p>约定：被取消的检索返回的是<b>部分结果、未排序</b>，调用方必须按自己的
  * generation 丢弃它，不得直接上屏。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class SearchToken {
 

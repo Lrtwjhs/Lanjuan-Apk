@@ -8,7 +8,7 @@ import java.util.regex.PatternSyntaxException;
 /**
  * 搜索词：支持关键词分词、排除词（-前缀）、通配符、正则、拼音首字母。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class SearchQuery {
 

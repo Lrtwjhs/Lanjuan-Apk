@@ -37,7 +37,7 @@ import java.util.Set;
 /**
  * 文件列表 / 宫格适配器：类型色签、图片缩略图、名称与元信息。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class FileAdapter extends BaseAdapter {
 

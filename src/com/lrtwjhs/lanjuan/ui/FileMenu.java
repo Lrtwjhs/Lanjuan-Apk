@@ -25,7 +25,7 @@ import java.util.Locale;
  * 版式为图标操作菜单（Dialogs.chooseMenu）：标题下带对象小签，
  * 每行浅底图标容器；「删除」整行（容器 + 图标 + 文案）着朱砂。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class FileMenu {
 
@@ -33,7 +33,7 @@ public final class FileMenu {
         /** 打开该项：文件走系统打开，目录则进入该目录 */
         void onOpen(FileEntry entry);
 
-        /** 打开指定目录（「回到所在目录」跳转） */
+        /** 打开指定目录（「所在目录」跳转） */
         void onOpenFolder(String path);
 
         /** 操作完成后的刷新 */
@@ -43,21 +43,21 @@ public final class FileMenu {
         void onSelectAll(FileEntry entry);
     }
 
-    /** 通用动作（文件与目录共用），顺序：打开、重命名、复制、移动、删除、复制路径、回到所在目录、详细信息、分享 */
+    /** 通用动作（文件与目录共用），顺序：打开、重命名、复制、移动、删除、所在目录、复制路径、详细信息、分享 */
     private static final String[] ACTIONS = {
-            "打开", "重命名", "复制", "移动", "删除", "复制路径", "回到所在目录", "详细信息", "分享"};
+            "打开", "重命名", "复制", "移动", "删除", "所在目录", "复制路径", "详细信息", "分享"};
     private static final int[] FILE_ICONS = {
             R.drawable.ic_menu_open, R.drawable.ic_menu_rename, R.drawable.ic_menu_copy,
-            R.drawable.ic_menu_move, R.drawable.ic_trash, R.drawable.ic_menu_copypath,
-            R.drawable.ic_menu_updir, R.drawable.ic_info, R.drawable.ic_menu_share};
+            R.drawable.ic_menu_move, R.drawable.ic_trash, R.drawable.ic_menu_updir,
+            R.drawable.ic_menu_copypath, R.drawable.ic_info, R.drawable.ic_menu_share};
 
     /** 目录菜单在「重命名」之后插入「全选」；文件菜单不含此项 */
     private static final String[] DIR_ACTIONS = {
-            "打开", "重命名", "全选", "复制", "移动", "删除", "复制路径", "回到所在目录", "详细信息", "分享"};
+            "打开", "重命名", "全选", "复制", "移动", "删除", "所在目录", "复制路径", "详细信息", "分享"};
     private static final int[] DIR_ICONS = {
             R.drawable.ic_menu_open, R.drawable.ic_menu_rename, R.drawable.ic_menu_select_all,
             R.drawable.ic_menu_copy, R.drawable.ic_menu_move, R.drawable.ic_trash,
-            R.drawable.ic_menu_copypath, R.drawable.ic_menu_updir, R.drawable.ic_info,
+            R.drawable.ic_menu_updir, R.drawable.ic_menu_copypath, R.drawable.ic_info,
             R.drawable.ic_menu_share};
 
     private FileMenu() {
@@ -71,13 +71,13 @@ public final class FileMenu {
         final int dangerIndex = dir ? 5 : 4;
         // 对象小签：目录就是「文件夹」，文件带类型与扩展名
         final String subtitle = dir ? "文件夹" : typeLabel(entry.name);
-        Dialogs.chooseMenu(activity, entry.name, subtitle, items, icons, dangerIndex,
-                new Dialogs.Chooser() {
+        Dialogs.chooseMenu(activity, entry.name, parentPathOf(entry), subtitle, items, icons,
+                dangerIndex, new Dialogs.Chooser() {
             @Override
             public void onChosen(int index) {
                 final File file = new File(entry.path);
-                // 「回到所在目录」「复制路径」不依赖文件存在（路径字符串本身有效），跳过存在性检查
-                boolean skipCheck = "回到所在目录".equals(items[index]) || "复制路径".equals(items[index]);
+                // 「所在目录」「复制路径」不依赖文件存在（路径字符串本身有效），跳过存在性检查
+                boolean skipCheck = "所在目录".equals(items[index]) || "复制路径".equals(items[index]);
                 if (!skipCheck && !file.exists()) {
                     Ui.toast(activity, "文件已不存在，请刷新索引");
                     return;
@@ -107,7 +107,7 @@ public final class FileMenu {
                     });
                 } else if ("详细信息".equals(action)) {
                     FileInfo.show(activity, file);
-                } else if ("回到所在目录".equals(action)) {
+                } else if ("所在目录".equals(action)) {
                     host.onOpenFolder(entry.parentPath());
                 } else if ("复制路径".equals(action)) {
                     ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
@@ -124,6 +124,15 @@ public final class FileMenu {
                 }
             }
         });
+    }
+
+    /** 头部那行所在目录：与详细信息同源的父目录路径，末尾补分隔符，一眼看出这是目录 */
+    private static String parentPathOf(FileEntry entry) {
+        String parent = entry.parentPath();
+        if (parent == null || parent.length() == 0) {
+            return "/";
+        }
+        return parent.endsWith("/") ? parent : parent + "/";
     }
 
     /** 对象小签的文件类型文案：如「图片（JPG）」；无扩展名时只给类型名 */

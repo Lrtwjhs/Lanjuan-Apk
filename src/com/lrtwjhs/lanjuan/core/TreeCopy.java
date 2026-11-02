@@ -27,7 +27,7 @@ import java.io.IOException;
  *
  * <p>纯 {@code java.io}，不依赖 Android，桌面 JVM 测试可直接覆盖。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class TreeCopy {
 

@@ -48,7 +48,7 @@ import java.util.Locale;
  * <p>按钮规则：有问题且有正常项才出现「跳过」（忽略全部带签项，只放回正常项）；
  * 全正常或全都有问题时只有「继续 / 取消」。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class RestorePrompt {
 

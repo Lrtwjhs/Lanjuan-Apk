@@ -14,7 +14,7 @@ import java.util.List;
  * 索引快照的紧凑二进制读写（纯 Java，可桌面测试）。
  * 结构：魔数 + 版本 + 保存时间 + 条数 + 每条（名、路径、是否目录、大小、修改时间）。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class IndexCodec {
 

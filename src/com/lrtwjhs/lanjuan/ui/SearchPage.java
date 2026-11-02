@@ -51,7 +51,7 @@ import java.util.Set;
 /**
  * 搜索页：实时检索、五种匹配模式、组合筛选、搜索历史与命中高亮。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class SearchPage {
 

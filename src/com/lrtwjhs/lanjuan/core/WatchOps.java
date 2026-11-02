@@ -18,7 +18,7 @@ import java.util.Map;
  * <p>边界约定：操作全部幂等——ADD 对已存在的同路径条目等效于刷新元数据，
  * REMOVE 对不存在的路径是空操作，因此 App 自己的操作触发的回调事件重复处理无副作用。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class WatchOps {
 

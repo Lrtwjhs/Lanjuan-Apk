@@ -27,7 +27,7 @@ import java.util.Set;
  * <p>正文索引仍以文件系统与 FileWatcher 为准；本类只是让**分类页的媒体类目**
  * 在系统媒体库变化时也能及时跟上，而不用等全盘重扫。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 final class MediaObserver {
 

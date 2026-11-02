@@ -9,7 +9,7 @@ import java.util.TimeZone;
 /**
  * 数值与时间的统一格式化（纯 Java，可桌面测试）。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class Format {
 

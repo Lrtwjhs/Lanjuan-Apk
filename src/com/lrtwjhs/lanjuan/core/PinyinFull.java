@@ -8,7 +8,7 @@ package com.lrtwjhs.lanjuan.core;
  *
  * 由工具脚本生成，请勿手工编辑单字读法；整表更新请重跑生成脚本。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class PinyinFull {
 

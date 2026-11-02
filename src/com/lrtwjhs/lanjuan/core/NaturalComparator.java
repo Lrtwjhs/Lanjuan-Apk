@@ -7,7 +7,7 @@ import java.util.Locale;
 /**
  * 自然名排序：数字段按数值比较（文件2 在 文件10 之前），中文按拼音序。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class NaturalComparator implements Comparator<String> {
 

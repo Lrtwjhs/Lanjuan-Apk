@@ -33,7 +33,7 @@ import java.util.Set;
 /**
  * 文件页：目录浏览、面包屑、列表与 3/4/5 宫格、类型与日期筛选、排序、缩略图。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class FilesPage {
 
@@ -269,23 +269,31 @@ public final class FilesPage {
             shell.toast("没有可切换的存储空间");
             return;
         }
-        final String[] labels = new String[roots.size()];
+        final String[] names = new String[roots.size()];
+        final String[] metas = new String[roots.size()];
+        final int[] icons = new int[roots.size()];
         int checked = 0;
         String path = currentDir == null ? "" : currentDir.getAbsolutePath();
         for (int i = 0; i < roots.size(); i++) {
             StorageRoots.Root root = roots.get(i);
-            labels[i] = root.label + " · 可用 " + Format.size(StorageRoots.freeBytes(root.dir));
+            names[i] = root.label;
+            metas[i] = "可用 " + Format.size(StorageRoots.freeBytes(root.dir))
+                    + " · 共 " + Format.size(StorageRoots.totalBytes(root.dir));
+            icons[i] = root.removable
+                    ? com.lrtwjhs.lanjuan.R.drawable.ic_sd_card
+                    : com.lrtwjhs.lanjuan.R.drawable.ic_storage;
             String rootPath = root.dir.getAbsolutePath();
             if (!path.isEmpty() && (path.equals(rootPath) || path.startsWith(rootPath + "/"))) {
                 checked = i;
             }
         }
-        Dialogs.choose(activity, "存储位置", labels, checked, new Dialogs.Chooser() {
-            @Override
-            public void onChosen(int index) {
-                navigate(roots.get(index).dir);
-            }
-        });
+        Dialogs.volumes(activity, "存储位置", "点击切换卷", names, metas, icons, checked,
+                new Dialogs.Chooser() {
+                    @Override
+                    public void onChosen(int index) {
+                        navigate(roots.get(index).dir);
+                    }
+                });
     }
 
     // ---------------- 目录与列表 ----------------
@@ -711,6 +719,28 @@ public final class FilesPage {
     }
 
     // ---------------- 文件操作 ----------------
+
+    /** 顶栏「+」的新建菜单：两个入口，副标题交代建在哪 */
+    public void showNewMenu() {
+        if (currentDir == null) {
+            shell.toast("尚未定位当前目录");
+            return;
+        }
+        Dialogs.menu(activity, "新建", FileOps.atLocation(activity, currentDir),
+                new String[]{"新建文件夹", "新建文件"},
+                new int[]{com.lrtwjhs.lanjuan.R.drawable.ic_folder,
+                        com.lrtwjhs.lanjuan.R.drawable.ic_file_blank},
+                new Dialogs.Chooser() {
+                    @Override
+                    public void onChosen(int index) {
+                        if (index == 0) {
+                            newFolderHere();
+                        } else {
+                            newFileHere();
+                        }
+                    }
+                });
+    }
 
     /** 新建文件夹到当前目录 */
     public void newFolderHere() {

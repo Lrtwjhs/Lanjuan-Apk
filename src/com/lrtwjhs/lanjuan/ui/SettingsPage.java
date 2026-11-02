@@ -21,7 +21,7 @@ import java.util.Locale;
 /**
  * 设置页：权限状态、索引维护、浏览偏好、搜索历史与关于。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class SettingsPage {
 

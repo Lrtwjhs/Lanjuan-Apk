@@ -18,6 +18,7 @@ import com.lrtwjhs.lanjuan.core.TypeRegistry;
 import com.lrtwjhs.lanjuan.data.AccessLogStore;
 import com.lrtwjhs.lanjuan.data.IndexStore;
 import com.lrtwjhs.lanjuan.data.ShareProvider;
+import com.lrtwjhs.lanjuan.data.StorageRoots;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -27,7 +28,7 @@ import java.util.Locale;
 /**
  * 文件操作：打开、分享、重命名、删除、新建文件夹、复制与移动。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class FileOps {
 
@@ -148,7 +149,11 @@ public final class FileOps {
         // 类型不在这里改，只在右侧标出后缀；文件夹与无后缀文件不占位，输入框自己铺满
         String shown = (entry.directory || entry.ext.isEmpty())
                 ? null : "." + entry.ext.toUpperCase(Locale.US);
-        Dialogs.inputWithSuffix(activity, "重命名", initial, "输入新名称", shown, NAME_MAX,
+        Dialogs.inputWithSuffix(activity, "重命名", "原名 " + entry.name,
+                entry.directory ? R.drawable.ic_folder : R.drawable.ic_file_blank,
+                initial, "输入新名称",
+                shown == null ? "1–30 个字符" : "1–30 个字符，扩展名保持不变",
+                shown, NAME_MAX,
                 new Dialogs.InputHandler() {
             @Override
             public boolean onInput(String text) {
@@ -305,9 +310,47 @@ public final class FileOps {
         return base + " (" + System.currentTimeMillis() + ")";
     }
 
+    /**
+     * 输入弹窗副标题里的位置：卷名 + 相对路径，段与段之间用「›」。
+     * 交代「建在哪里」，也是副标题倒金字塔换行的唯一素材。
+     */
+    static String locationOf(Activity activity, File dir) {
+        return "创建于 " + volumePath(activity, dir);
+    }
+
+    static String atLocation(Activity activity, File dir) {
+        return "在 " + volumePath(activity, dir);
+    }
+
+    /** 卷名与逐级目录，如「内部存储 › baidu」；不在已知卷时退回最后一级目录名 */
+    private static String volumePath(Activity activity, File dir) {
+        if (dir == null) {
+            return "当前目录";
+        }
+        String path = dir.getAbsolutePath();
+        for (StorageRoots.Root root : StorageRoots.list(activity)) {
+            String base = root.dir.getAbsolutePath();
+            if (path.equals(base)) {
+                return root.label;
+            }
+            if (path.startsWith(base + File.separator)) {
+                StringBuilder text = new StringBuilder(root.label);
+                for (String seg : path.substring(base.length() + 1).split(File.separator)) {
+                    if (!seg.isEmpty()) {
+                        text.append(" › ").append(seg);
+                    }
+                }
+                return text.toString();
+            }
+        }
+        return dir.getName().isEmpty() ? "当前目录" : dir.getName();
+    }
+
     public static void newFolder(final Activity activity, final File parent, final Done done) {
         // 预填按空位递增的名字：撞名时用户只需点确定，不用自己数到几了
-        Dialogs.input(activity, "新建文件夹", nextFolderName(parent), "文件夹名称", NAME_MAX,
+        Dialogs.input(activity, "新建文件夹", locationOf(activity, parent),
+                R.drawable.ic_folder, nextFolderName(parent), "文件夹名称",
+                "同名文件夹会自动追加序号", NAME_MAX,
                 new Dialogs.InputHandler() {
                     @Override
                     public boolean onInput(String text) {
@@ -360,7 +403,9 @@ public final class FileOps {
      * 建出来的文件既不被本 App 归类、也调不起能打开它的 App，所以改由类型定后缀。
      */
     public static void newFile(final Activity activity, final File parent, final Done done) {
-        Dialogs.inputWithType(activity, "新建文件", "", "文件名称",
+        Dialogs.inputWithType(activity, "新建文件", locationOf(activity, parent),
+                R.drawable.ic_file_blank, "", "文件名称",
+                "点 .TXT 切换类型 · 名称最多 30 字",
                 NEW_FILE_LABELS, NEW_FILE_EXTS, 0, NAME_MAX,
                 new Dialogs.TypedInputHandler() {
                     @Override

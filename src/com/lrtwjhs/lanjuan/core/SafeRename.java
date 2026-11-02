@@ -21,6 +21,8 @@ import java.io.File;
  * rename 会覆盖这个事实并防住了恢复方向，这里补的是撤销方向。
  *
  * <p>纯 {@code java.io}，不依赖 Android，可被 JVM 测试直接覆盖。
+ *
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class SafeRename {
 

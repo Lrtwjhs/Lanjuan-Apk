@@ -6,7 +6,7 @@ import java.util.Set;
 /**
  * 组合筛选条件：类型、扩展名、大小区间、日期区间、目录范围、隐藏文件。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class FileFilterSpec {
 

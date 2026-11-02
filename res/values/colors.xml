@@ -9,6 +9,12 @@
     <color name="ink3">#666F65</color>
     <color name="line">#E3DCCB</color>
     <color name="lineSoft">#EDE6D8</color>
+    <!-- 输入类弹窗：字段容器比卡片描边再浅一档，小签用纸色托底 -->
+    <color name="fieldLine">#E7E0D4</color>
+    <color name="buttonLine">#DED7CA</color>
+    <color name="chip">#F1EDE4</color>
+    <color name="chipPressed">#E8E1D2</color>
+    <color name="suffixMute">#8A9086</color>
 
     <!-- 青玉主色 -->
     <color name="jade">#3F6C5B</color>

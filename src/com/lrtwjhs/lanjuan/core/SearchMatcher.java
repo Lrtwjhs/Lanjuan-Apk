@@ -11,7 +11,7 @@ import java.util.regex.Matcher;
  *
  * 打分上限：完全同名 100、前缀 85、包含 70、扩展名 55、首字母 40~62、路径 25。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class SearchMatcher {
 

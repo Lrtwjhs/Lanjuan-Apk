@@ -35,7 +35,7 @@ import java.util.Map;
  * 后一次性应用并落盘。App 自己的操作也会触发事件，但操作全部幂等，重复应用无副作用。
  * 进程重启后的漏事件由启动校准（ensureReady 快照时效）天然对账，这里不额外处理。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 final class IndexWatcher {
 

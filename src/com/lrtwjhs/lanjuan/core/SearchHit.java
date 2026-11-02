@@ -5,7 +5,7 @@ import java.util.List;
 /**
  * 一条命中结果：记录相关度得分、命中方式与需要高亮的字符区间。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class SearchHit {
 

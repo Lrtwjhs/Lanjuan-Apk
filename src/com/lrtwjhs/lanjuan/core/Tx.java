@@ -15,7 +15,7 @@ import java.util.ArrayDeque;
  *
  * <p>本类刻意不碰线程与 UI：调用方在自己的后台线程里跑，回滚完成后由它决定怎么提示。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class Tx {
 

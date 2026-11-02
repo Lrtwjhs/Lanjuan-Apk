@@ -14,7 +14,7 @@ import java.io.File;
  * 数字和弹窗同一帧出现；预算用尽说明是几万文件的大目录，才落到第二段——后台低优先级线程
  * 接着算，先占位「计算中…」，算完回 UI 线程回填，弹窗关掉立刻中止。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 final class FolderSizeFill {
 

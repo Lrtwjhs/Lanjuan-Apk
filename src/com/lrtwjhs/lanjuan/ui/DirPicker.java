@@ -57,7 +57,7 @@ import java.util.List;
  * 点的是控件就先创建、再执行它的原动作。创建失败（重名、无权限、名字非法、名字为空）时
  * <b>不执行</b>那个动作——否则名字白丢、人还被带走了。</p>
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class DirPicker {
 
@@ -631,27 +631,10 @@ public final class DirPicker {
             }
         });
 
-        // 底部双按钮：等宽等高；取消是退路，选此目录是执行
+        // 底部双按钮：等宽等高；与输入、确认弹窗同一方向，执行动作居左，取消作为退路居右
         LinearLayout actions = new LinearLayout(activity);
         actions.setOrientation(LinearLayout.HORIZONTAL);
         actions.setGravity(Gravity.CENTER_VERTICAL);
-
-        TextView cancel = new TextView(activity);
-        cancel.setText("取消");
-        cancel.setTextSize(14);
-        cancel.setTextColor(color(activity, R.color.ink2));
-        cancel.setGravity(Gravity.CENTER);
-        cancel.setBackground(Ui.roundRect(activity, color(activity, R.color.card), 14,
-                Color.parseColor("#DED7CA"), 1));
-        cancel.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                dialog.dismiss();
-            }
-        });
-        actions.addView(cancel, new LinearLayout.LayoutParams(0, dp(activity, 46), 1f));
-
-        actions.addView(new View(activity), new LinearLayout.LayoutParams(dp(activity, 11), 1));
 
         LinearLayout confirm = new LinearLayout(activity);
         confirm.setOrientation(LinearLayout.HORIZONTAL);
@@ -673,7 +656,7 @@ public final class DirPicker {
         TextView pick = new TextView(activity);
         // 「选此目录」里的"选"字会让人以为要在列表里挑一项，而这里选的一直是面包屑那条路径；
         // 「复制到这里」又和主标题「复制到」重复。标题已交代动作、副标题已交代对象，
-        // 按钮只剩"确认"一个语义，和左边的「取消」正好成对
+        // 按钮只剩"确认"一个语义，和右边的「取消」正好成对
         pick.setText("确认");
         pick.setTextSize(14);
         pick.setTextColor(Color.WHITE);
@@ -701,6 +684,23 @@ public final class DirPicker {
             }
         });
         actions.addView(confirm, new LinearLayout.LayoutParams(0, dp(activity, 46), 1f));
+
+        actions.addView(new View(activity), new LinearLayout.LayoutParams(dp(activity, 11), 1));
+
+        TextView cancel = new TextView(activity);
+        cancel.setText("取消");
+        cancel.setTextSize(14);
+        cancel.setTextColor(color(activity, R.color.ink2));
+        cancel.setGravity(Gravity.CENTER);
+        cancel.setBackground(Ui.roundRect(activity, color(activity, R.color.card), 14,
+                Color.parseColor("#DED7CA"), 1));
+        cancel.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+            }
+        });
+        actions.addView(cancel, new LinearLayout.LayoutParams(0, dp(activity, 46), 1f));
 
         LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);

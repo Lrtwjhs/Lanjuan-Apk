@@ -18,7 +18,7 @@ import java.io.File;
  * 所以 {@link #REBUILD} 优先于 {@link #DUP}。列表展示也按此值升序稳定排序——
  * 用户定案（2026-10-30）：重 → 创 → 无原位置依次置顶，正常项（{@link #NORMAL}）随后。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class RestorePlan {
 

@@ -12,7 +12,7 @@ import java.util.List;
 /**
  * 目录实时浏览：始终以磁盘当前状态为准，不依赖索引。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class LocalBrowser {
 

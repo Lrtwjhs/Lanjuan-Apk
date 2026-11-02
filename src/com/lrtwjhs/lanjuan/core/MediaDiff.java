@@ -13,7 +13,7 @@ import java.util.Set;
  * 只对比路径集合，内容修改（mtime/size 变化）不触发更新：媒体文件改内容不影响
  * 搜索与分类，不值得为此多做 I/O。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class MediaDiff {
 

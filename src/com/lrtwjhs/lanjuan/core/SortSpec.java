@@ -5,7 +5,7 @@ import java.util.Comparator;
 /**
  * 排序规则：名称、大小、修改时间、类型，可升可降，文件夹可优先。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class SortSpec {
 

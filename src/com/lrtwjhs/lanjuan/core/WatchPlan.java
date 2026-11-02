@@ -18,7 +18,7 @@ import java.util.List;
  * 预算会被一堆没人看的目录吃光，真正要紧的热目录反而挂不上。上限之外的变化
  * 由启动校准与手动重扫兜底。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class WatchPlan {
 

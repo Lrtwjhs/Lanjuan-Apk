@@ -44,6 +44,8 @@ import java.util.List;
  *
  * <p>视觉沿用 DirPicker：卡片 24dp 圆角 + 描边、标题 20sp 衬线、名单独立圆角容器、
  * 底部三枚 46dp 胶囊按钮。名单用 ListView 承载，上百项也不会一次性 inflate。
+ *
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class TransferPrompt {
 

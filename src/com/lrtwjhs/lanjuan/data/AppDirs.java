@@ -11,7 +11,7 @@ package com.lrtwjhs.lanjuan.data;
  *
  * <p>名字集中在这里，是为了让「改名时漏掉一处」不再可能：Trash 与 LocalBrowser 都引这里。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class AppDirs {
 

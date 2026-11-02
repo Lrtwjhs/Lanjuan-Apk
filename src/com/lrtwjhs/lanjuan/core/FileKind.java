@@ -3,7 +3,7 @@ package com.lrtwjhs.lanjuan.core;
 /**
  * 文件大类：用于分类页、类型筛选与图标配色。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public enum FileKind {
     FOLDER("文件夹"),

@@ -20,7 +20,7 @@ import java.io.IOException;
  * <p>落盘节流：距上次写盘不足 30 秒只记内存，避免连点若干文件就反复写盘；
  * {@link #flush()} 供切后台时补写，别把最后几笔丢在内存里。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class AccessLogStore {
 

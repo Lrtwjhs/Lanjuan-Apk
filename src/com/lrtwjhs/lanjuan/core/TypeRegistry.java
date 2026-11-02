@@ -9,7 +9,7 @@ import java.util.Set;
 /**
  * 扩展名到文件大类的映射，以及各大类的常见 MIME 提示。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class TypeRegistry {
 

@@ -12,6 +12,8 @@ import java.util.Set;
  *
  * <p>纯 {@code java.io}，不碰 Android，桌面测试（CoreTests）可以直接跑。
  * 界面层只负责把结果画成弹窗，不再自己判重——判重规则只有这一份。
+ *
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class TransferPlan {
 

@@ -32,7 +32,7 @@ import java.util.Locale;
 /**
  * SAF 目录浏览：在未获全盘权限时，通过系统文件选择器挑选目录并只读浏览。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class SafPage {
 

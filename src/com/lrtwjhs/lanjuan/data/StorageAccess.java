@@ -12,7 +12,7 @@ import android.provider.Settings;
 /**
  * 存储权限：Android 11+ 用「所有文件访问权限」，低版本用传统读写权限，均可回退 SAF。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class StorageAccess {
 

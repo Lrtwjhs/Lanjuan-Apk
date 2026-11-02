@@ -16,7 +16,7 @@ import java.util.Locale;
 /**
  * 最小文件共享提供者：把 file:// 转成 content://，供打开与分享时授权读取。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class ShareProvider extends ContentProvider {
 

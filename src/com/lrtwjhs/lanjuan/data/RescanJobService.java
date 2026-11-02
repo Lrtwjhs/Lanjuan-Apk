@@ -19,7 +19,7 @@ import android.content.Context;
  * 但零依赖——揽卷无 Gradle，不引 androidx。调度幂等：已登记的 job 不会重复排。
  * minSdk 24 起才支持闲置约束，与项目下限一致，无需版本分支。
  *
- * Author: 一苇杭之 · Copyright @Lrtwjhs
+ * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
 public final class RescanJobService extends JobService {
 
