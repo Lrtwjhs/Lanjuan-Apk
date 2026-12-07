@@ -4,6 +4,7 @@ import java.util.Calendar;
 
 /**
  * 版本信息：build.ps1 从这里读取版本号与版本码。
+ * 本项目为原生 Java Android 应用，不依赖 Gradle。
  *
  * Author: 一苇杭之 · Copyright ©2026 Lrtwjhs
  */
