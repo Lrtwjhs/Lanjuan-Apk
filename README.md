@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/screenshots/banner.png" alt="揽卷 LanJuan" width="100%">
+  <img src="docs/screenshots/banner.png?v=a96ee117" alt="揽卷 LanJuan" width="100%">
 </p>
 
 <h1 align="center">揽卷 · LanJuan</h1>
@@ -57,7 +57,7 @@
 
 - JDK 17
 - Android SDK：platform `android-34`、build-tools `34.0.0`
-- 脚本默认读取 `JAVA_HOME` / `ANDROID_HOME`，未设置时回退到本机 `D:\jdk17`、`D:\android-sdk`
+- 构建脚本优先读取 `JAVA_HOME` / `ANDROID_HOME`（或 `ANDROID_SDK_ROOT`）；检测不到时，修改 `build.ps1` 顶部的 `$JavaHome`、`$SdkDir` 为你的实际路径
 
 ```powershell
 # 本地编译校验，产物留在 build\
