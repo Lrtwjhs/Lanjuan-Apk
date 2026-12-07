@@ -27,3 +27,15 @@ Thumbs.db
 tests/out/
 tests/out_old*/
 tests/reports/
+
+# 内部过程文档与草稿图（不推送）
+docs/lanjuan_*.md
+docs/揽卷交接报告_*.md
+docs/揽卷工作纪要_*.md
+docs/真机测试报告_*.md
+docs/发布前针对性补测报告_*.md
+docs/待办与决议.md
+docs/UI评审报告.md
+docs/发版记录_*.md
+docs/揽卷_*.png
+docs/*弹窗版式*.png
